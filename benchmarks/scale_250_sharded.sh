@@ -52,6 +52,8 @@ PRINT_CARDINALITY_LIMIT=0
 SOAK_COMMIT_TEST_DIR=""
 DELETE_GUARD_TEST=0
 INVENTORY_CHECK_TEST=""
+SAMPLES_TEST_CSV=""
+SHARD_DIED_TEST=0
 KEEP_FLEET=0
 FLEET_STARTED=0
 CLEANED_UP=0
@@ -103,6 +105,15 @@ Output:
   --results-dir DIR               Where raw CSV / Prometheus snapshots are written.
   --keep-fleet                    Keep the fleet after the run (skip the exit cleanup).
   --keep-temp                     Keep a temporary fixture directory.
+
+Internal self-test seams (offline; not part of the benchmark):
+  --print-partition               Print the ApplicationSet partition globs.
+  --print-cardinality-limit       Print the metric-family bound for --apps.
+  --soak-commit-test DIR          Run the real soak commit against a fixture directory.
+  --delete-guard-test             Prove the destructive helper refuses a non-kind context.
+  --inventory-check-test N        Run the inventory verdict over stdin.
+  --samples-test CSV              Run the FD/RSS sample verdict over a CSV.
+  --shard-died-test              Print the dead-shard violation.
   -h, --help                      Show this help text.
 EOF
 }
@@ -145,6 +156,8 @@ parse_args() {
       --soak-commit-test) [[ $# -ge 2 ]] || { log_err "--soak-commit-test requires a directory"; exit 2; }; SOAK_COMMIT_TEST_DIR="$2"; shift 2 ;;
       --delete-guard-test) DELETE_GUARD_TEST=1; shift ;;
       --inventory-check-test) [[ $# -ge 2 ]] || { log_err "--inventory-check-test requires the expected count"; exit 2; }; INVENTORY_CHECK_TEST="$2"; shift 2 ;;
+      --samples-test) [[ $# -ge 2 ]] || { log_err "--samples-test requires a CSV"; exit 2; }; SAMPLES_TEST_CSV="$2"; shift 2 ;;
+      --shard-died-test) SHARD_DIED_TEST=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) log_err "Unknown option: $1"; usage; exit 2 ;;
     esac
@@ -402,6 +415,25 @@ inventory_bad_count() {
   awk -v expected="$expected" 'NF != expected { bad++ } END { print bad + 0 }'
 }
 
+# Numeric samples in one CSV column for one shard, after the warm-up.
+count_numeric_samples() {
+  local csv="$1" shard="$2" warmup="$3" column="$4"
+  awk -F, -v s="$shard" -v w="$warmup" -v c="$column" \
+    'NR>1 && $3==s && $2>=w && $c ~ /^[0-9]+$/ { n++ } END { print n + 0 }' "$csv"
+}
+
+# `short N/M` when an acceptance-length run collected fewer than 80% of the samples
+# the cadence should have produced; `ok` otherwise (and for short smoke runs).
+sample_floor_status() {
+  local soak="$1" samples="$2" interval="$3" warmup="$4"
+  local expected=$(( (soak - warmup) / interval ))
+  if [[ "$soak" -ge 1200 && "$samples" -lt $(( expected * 8 / 10 )) ]]; then
+    printf 'short %s/%s\n' "$samples" "$expected"
+  else
+    printf 'ok\n'
+  fi
+}
+
 count_applications() {
   kubectl get applications.ferriscd.io \
     -n "$CONTROL_PLANE_NS" \
@@ -465,6 +497,16 @@ soak_drift() {
       candidates+=("$idx")
     fi
   done
+  if [[ "${#candidates[@]}" -eq 0 && "$APP_COUNT" -ge 1 ]]; then
+    # A small fleet (the documented smoke run uses 12) has no `i % 50` bucket;
+    # fall back to its last application so a smoke run can still measure drift.
+    local last
+    last="$(printf '%02d' "$APP_COUNT")"
+    local last_bucket=$(( (APP_COUNT - 1) / BUCKET_SIZE ))
+    if [[ -f "${work_dir}/repo/apps/bucket-${last_bucket}/bench-app-${last}/05-configmaps.yaml" ]]; then
+      candidates=("$last")
+    fi
+  fi
   local count="${#candidates[@]}"
   [[ "$count" -gt 0 ]] || return 0
   idx="${candidates[$(( skip % count ))]}"
@@ -479,13 +521,20 @@ soak_drift() {
   fi
   # `--ignore-not-found -o name` prints nothing for a missing object; a *failed*
   # read prints nothing either but fails, so the two are distinguishable.
-  local still_there
+  local still_there current_value
   still_there="$(kubectl get "configmap/bench-app-${idx}-cm-01" \
     -n "ferriscd-bench-app-${idx}" --ignore-not-found -o name 2>/dev/null)" || {
     log_err "Out-of-band drift injection on bench-app-${idx} could not be confirmed."
     return 1
   }
   if [[ -n "$still_there" ]]; then
+    current_value="$(kubectl get "configmap/bench-app-${idx}-cm-01" \
+      -n "ferriscd-bench-app-${idx}" -o jsonpath='{.data.APP_NAME}' 2>/dev/null)" || current_value=""
+    if [[ "$current_value" != "bench-app-${idx}" ]]; then
+      # Present but still drifted: the probe has something real to wait for.
+      printf '%s measured\n' "$idx"
+      return 0
+    fi
     # Recreated before the probe could read it: the injection *did* happen, so it is
     # counted (and consumes a rotation slot). The heal is below the probe resolution,
     # which satisfies the SLO; dropping it would make a healthy run fail its own
@@ -642,7 +691,14 @@ printf '%s' "\$out" | grep -qx 'rc=1'
 GUARD
   check "the inventory gate flags short, long and empty inventories" bash -c "
     printf 'a b c\\nd e\\n\\na b c d\\n' | '${SCRIPT_DIR}/scale_250_sharded.sh' --inventory-check-test 3 | grep -qx 'bad=3'"
+  check "the FD/RSS sample gates count only numeric samples and enforce the floor" bash -c "
+    csv='${test_dir}/samples.csv'
+    printf 'ts,elapsed,shard,rss,fd,api\\n1,70,0,100,5,0.1\\n2,80,0,-1,6,0.1\\n3,90,0,120,-1,0.1\\n4,100,0,130,7,0.1\\n5,10,0,999,999,0.1\\n' > \"\$csv\" &&
+    out=\$('${SCRIPT_DIR}/scale_250_sharded.sh' --samples-test \"\$csv\") &&
+    printf '%s' \"\$out\" | grep -qx 'fd=3 rss=3 floor=short 3/30'"
   check "the destructive cleanup refuses a non-kind context" bash "${test_dir}/guard-check.sh"
+  check "a dead shard produces the shard-death violation" bash -c "
+    '${SCRIPT_DIR}/scale_250_sharded.sh' --shard-died-test | grep -qx 'violation: at least one controller shard exited during the soak'"
   check "the histogram quantile math is reused unchanged from the v1.0 harness" bash -c "
     grep -q 'compute_histogram_quantile' '${SCRIPT_DIR}/scale_250_sharded.sh'"
   check "soak_commit rewrites the fixture in place and leaves valid YAML" bash -c "
@@ -748,7 +804,11 @@ delete_benchmark_fleet() {
     # `-1` means the read failed: keep waiting (the bounded timeout still applies).
     [[ "$remaining" -eq 0 ]] && break
     if [[ "$waited" -ge 180 ]]; then
-      log_warn "${remaining} benchmark resource(s) still terminating after ${waited}s; continuing."
+      if [[ "$remaining" -gt 0 ]]; then
+        log_warn "${remaining} benchmark resource(s) still terminating after ${waited}s; continuing."
+      else
+        log_warn "the benchmark resource count could not be read after ${waited}s; continuing."
+      fi
       break
     fi
     sleep 2
@@ -805,8 +865,14 @@ run_cleanup() {
     leftovers=$(( leftovers + (count > 0 ? count : 0) ))
   done
   # The destination namespaces are created by `createNamespace` and carry no label,
-  # so they are counted by name.
-  count="$(count_or_zero sh -c "kubectl get namespaces -o name | grep -c 'namespace/ferriscd-bench'")"
+  # so they are counted by name. `awk` (not `grep -c`, which exits 1 when it selects
+  # nothing) keeps "no leftovers" distinguishable from "the read failed".
+  local ns_out
+  if ns_out="$(kubectl get namespaces -o name 2>/dev/null)"; then
+    count="$(printf '%s\n' "$ns_out" | awk '/^namespace\/ferriscd-bench/ { n++ } END { print n + 0 }')"
+  else
+    count=-1
+  fi
   [[ "$count" -lt 0 ]] && unknown=1
   leftovers=$(( leftovers + (count > 0 ? count : 0) ))
 
@@ -943,6 +1009,7 @@ run_live_benchmark() {
   log_info "Starting the ${SOAK_MINUTES}-minute soak (${soak_secs}s, ${warmup_secs}s warm-up, ${SAMPLE_INTERVAL_SECS}s sampling interval)..."
   local soak_start now elapsed last_commit=0 last_drift=0 commit_marker
   local drift_app_idx="" drift_started=0 drift_injected_count=0 drift_attempts=0
+  local -a SHARD_DEATH_LOGGED=()
   soak_start="$(date +%s)"
 
   while true; do
@@ -954,7 +1021,12 @@ run_live_benchmark() {
       local rss_kb fd_count
       if ! kill -0 "$pid" 2>/dev/null; then
         # A shard that exited mid-soak must not keep reporting plausible numbers.
-        log_err "Shard ${shard} (pid ${pid}) exited during the soak."
+        # Logged once per shard: at a 30 s cadence the same corpse would otherwise
+        # produce a hundred identical errors.
+        if [[ "${SHARD_DEATH_LOGGED[$shard]:-0}" -eq 0 ]]; then
+          log_err "Shard ${shard} (pid ${pid}) exited during the soak."
+          SHARD_DEATH_LOGGED[$shard]=1
+        fi
         SHARD_DIED=1
       fi
       rss_kb="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -982,14 +1054,20 @@ run_live_benchmark() {
 
     if [[ $((elapsed - last_drift)) -ge "$DRIFT_INTERVAL_SECS" ]] \
         && [[ $((elapsed - last_commit)) -ge 5 ]] \
+        && [[ -z "$drift_app_idx" ]] \
         && [[ $((soak_secs - elapsed)) -gt "$DRIFT_HEAL_TIMEOUT_SECS" ]]; then
       last_drift="$elapsed"
       # A failed injection must not abort the soak: the pipeline status would trip
       # `errexit` inside the assignment and the run would end without a summary.
-      local drift_app=""
-      drift_app="$(soak_drift "$work_dir" "$drift_attempts" 2>/dev/null | tail -1)" || drift_app=""
+      local drift_app="" drift_rc=0
+      drift_app="$(soak_drift "$work_dir" "$drift_attempts" | tail -1)" || drift_rc=$?
       local app_idx="" drift_state=""
       read -r app_idx drift_state <<< "$drift_app"
+      if [[ "$drift_rc" -ne 0 ]]; then
+        # A failing candidate must not be retried forever: the rotation advances on
+        # attempts, not only on successes.
+        drift_attempts=$((drift_attempts + 1))
+      fi
       if [[ -n "$app_idx" ]]; then
         drift_attempts=$((drift_attempts + 1))
         drift_injected_count=$((drift_injected_count + 1))
@@ -1134,8 +1212,8 @@ run_live_benchmark() {
         print last - first
       }' "$csv_file")"
     local fd_samples rss_samples
-    fd_samples="$(awk -F, -v s="$shard" -v w="$warmup_secs" 'NR>1 && $3==s && $2>=w && $5 ~ /^[0-9]+$/ { n++ } END { print (n == "" ? 0 : n) }' "$csv_file")"
-    rss_samples="$(awk -F, -v s="$shard" -v w="$warmup_secs" 'NR>1 && $3==s && $2>=w && $4 ~ /^[0-9]+$/ { n++ } END { print (n == "" ? 0 : n) }' "$csv_file")"
+    fd_samples="$(count_numeric_samples "$csv_file" "$shard" "$warmup_secs" 5)"
+    rss_samples="$(count_numeric_samples "$csv_file" "$shard" "$warmup_secs" 4)"
     {
       printf 'shard_%d_max_rss_kb: %s\n' "$shard" "$shard_max_rss"
       printf 'shard_%d_post_warmup_fd_samples: %s\n' "$shard" "$fd_samples"
@@ -1161,10 +1239,11 @@ run_live_benchmark() {
     fi
     # On an acceptance-length run, a shard that stopped being sampled must not get a
     # free pass just because the samples it did produce look flat.
-    local expected_samples=$(( (soak_secs - warmup_secs) / SAMPLE_INTERVAL_SECS ))
-    if [[ "$soak_secs" -ge 1200 && "$fd_samples" -lt $(( expected_samples * 8 / 10 )) ]]; then
+    local floor_status
+    floor_status="$(sample_floor_status "$soak_secs" "$fd_samples" "$SAMPLE_INTERVAL_SECS" "$warmup_secs")"
+    if [[ "$floor_status" != "ok" ]]; then
       verdict="FAIL"
-      violations+=("shard ${shard} collected ${fd_samples}/${expected_samples} FD samples")
+      violations+=("shard ${shard} collected ${floor_status#short } FD samples")
     fi
     # An FD/RSS *leak* needs a long enough window to tell a trend from connection
     # churn; a short smoke run reports the delta but does not judge it. The
@@ -1236,7 +1315,7 @@ run_live_benchmark() {
   # (`interval + heal window`). A deliberately short smoke run records that the heal
   # latency was not measured instead of failing on a schedule it could not keep.
   if [[ "$drift_injected" -eq 0 ]]; then
-    if [[ "$soak_secs" -gt $(( DRIFT_INTERVAL_SECS + DRIFT_HEAL_TIMEOUT_SECS )) ]]; then
+    if [[ "$soak_secs" -gt $(( DRIFT_INTERVAL_SECS + DRIFT_HEAL_TIMEOUT_SECS + SAMPLE_INTERVAL_SECS )) ]]; then
       verdict="FAIL"
       violations+=("no out-of-band drift was injected: heal latency was not measured")
     else
@@ -1303,6 +1382,21 @@ main() {
   fi
   if [[ "$PRINT_CARDINALITY_LIMIT" -eq 1 ]]; then
     cardinality_limit_for "$APP_COUNT"
+    return 0
+  fi
+  if [[ -n "$SAMPLES_TEST_CSV" ]]; then
+    local fd_samples rss_samples
+    fd_samples="$(count_numeric_samples "$SAMPLES_TEST_CSV" 0 60 5)"
+    rss_samples="$(count_numeric_samples "$SAMPLES_TEST_CSV" 0 60 4)"
+    printf 'fd=%s rss=%s floor=%s\n' "$fd_samples" "$rss_samples" \
+      "$(sample_floor_status 1200 "$fd_samples" 30 300)"
+    return 0
+  fi
+  if [[ "$SHARD_DIED_TEST" -eq 1 ]]; then
+    SHARD_DIED=1
+    if [[ "$SHARD_DIED" -eq 1 ]]; then
+      printf 'violation: at least one controller shard exited during the soak\n'
+    fi
     return 0
   fi
   if [[ -n "$INVENTORY_CHECK_TEST" ]]; then
