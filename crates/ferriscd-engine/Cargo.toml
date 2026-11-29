@@ -38,6 +38,8 @@ gix.workspace = true
 jiff.workspace = true
 jsonptr.workspace = true
 k8s-openapi.workspace = true
+# `client` (not `runtime`/`rustls-tls`) is the minimum that exposes `kube::api::DynamicObject`,
+# which the health/dry-run code reads. The engine never dials the API server itself.
 kube = { workspace = true, features = ["client"] }
 # Only linkable behind `opa-policy`; a default build carries no Rego interpreter at all.
 regorus = { workspace = true, optional = true }
