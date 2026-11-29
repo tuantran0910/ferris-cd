@@ -1,5 +1,5 @@
 import { FileDiff, Layers, Shield, X } from "lucide-react";
-import { useEffect } from "react";
+import { useRef } from "react";
 import { createPortal } from "react-dom";
 import type { ResourceNodeView } from "../../api/types";
 import { Badge } from "../../ui/Badge";
@@ -7,6 +7,7 @@ import { Button } from "../../ui/Button";
 import { CopyText } from "../../ui/CopyText";
 import { kindTone } from "../../ui/kindTone";
 import { HealthStatusBadge, SyncStatusBadge } from "../../ui/StatusBadges";
+import { useModalBehavior } from "../../ui/useModalBehavior";
 
 export interface ResourceInspectorProps {
   resource: ResourceNodeView | null;
@@ -21,18 +22,8 @@ export function ResourceInspector({
   onClose,
   onInspectDiff,
 }: ResourceInspectorProps) {
-  useEffect(() => {
-    if (!resource) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [resource, onClose]);
+  const dialogRef = useRef<HTMLElement>(null);
+  useModalBehavior(resource !== null, dialogRef, onClose);
 
   if (!resource) {
     return null;
@@ -52,6 +43,10 @@ export function ResourceInspector({
         className="motion-fade-in fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px]"
       />
       <aside
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        tabIndex={-1}
         aria-label="Resource Inspector"
         data-testid="resource-inspector"
         className="motion-slide-in-right fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-line bg-surface shadow-2xl"
@@ -71,7 +66,7 @@ export function ResourceInspector({
           aria-label="Close resource inspector"
           className="rounded-lg p-1.5 text-ink-muted transition-colors hover:bg-elevated hover:text-ink-strong"
         >
-          <X className="h-4 w-4" />
+          <X className="h-4 w-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -127,15 +122,6 @@ export function ResourceInspector({
               </dd>
             </div>
             <div className="flex justify-between gap-4 px-3 py-2">
-              <dt className="shrink-0 text-ink-muted">Sync Wave</dt>
-              <dd
-                data-testid="inspector-sync-wave"
-                className="font-mono text-ink-muted"
-              >
-                — (not reported by API)
-              </dd>
-            </div>
-            <div className="flex justify-between gap-4 px-3 py-2">
               <dt className="shrink-0 text-ink-muted">Present in Cluster</dt>
               <dd className="font-mono text-ink">
                 {resource.present ? "Yes" : "No (Missing)"}
@@ -143,7 +129,7 @@ export function ResourceInspector({
             </div>
             <div className="flex justify-between gap-4 px-3 py-2">
               <dt className="flex shrink-0 items-center gap-1 text-ink-muted">
-                <Shield className="h-3.5 w-3.5" />
+                <Shield className="h-3.5 w-3.5" aria-hidden="true" />
                 Ownership
               </dt>
               <dd className="min-w-0 break-all text-right font-mono text-ink">
@@ -153,7 +139,7 @@ export function ResourceInspector({
             {resource.parent && (
               <div className="flex flex-col gap-1 px-3 py-2">
                 <dt className="flex items-center gap-1 text-ink-muted">
-                  <Layers className="h-3.5 w-3.5" />
+                  <Layers className="h-3.5 w-3.5" aria-hidden="true" />
                   Owner Reference (Parent)
                 </dt>
                 <dd className="break-all font-mono text-ink">

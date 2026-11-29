@@ -9,7 +9,7 @@ import { Button } from "../../ui/Button";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "../../ui/Modal";
 import { describeOperationError } from "../../utils/apiErrorText";
 import { SyncWindowNotice } from "./SyncWindows";
-import { useModalBehavior } from "./useModalBehavior";
+import { useModalBehavior } from "../../ui/useModalBehavior";
 
 export interface SyncModalProps {
   open: boolean;
@@ -48,7 +48,7 @@ export function SyncModal({
   const [error, setError] = useState<{ title: string; detail: string } | null>(
     null,
   );
-  const [forbidden, setForbidden] = useState(disabledByRbac);
+  const [forbidden, setForbidden] = useState(false);
   const [successResponse, setSuccessResponse] =
     useState<OperationResponse | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -58,11 +58,8 @@ export function SyncModal({
       setDryRun(false);
       setError(null);
       setSuccessResponse(null);
-      setForbidden(disabledByRbac);
+      setForbidden(false);
     }
-    // Only reset transient modal state when the dialog opens, not when
-    // disabledByRbac flips true in response to a 403 inside the open modal.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useModalBehavior(open, dialogRef, onClose, { dismissible: !submitting });
@@ -115,6 +112,7 @@ export function SyncModal({
         icon={<RefreshCw className="h-4 w-4 text-accent" />}
         onClose={onClose}
         closeLabel="Close sync modal"
+        closeDisabled={submitting}
       />
 
       <ModalBody>
@@ -133,42 +131,48 @@ export function SyncModal({
         <SyncWindowNotice syncWindow={syncWindow} />
 
         <div className="space-y-2.5 rounded-xl border border-line bg-canvas p-3.5 text-xs">
-          <label className="flex items-start gap-2.5 text-ink-muted">
+          <div className="flex items-start gap-2.5 text-ink-muted">
             <input
               type="checkbox"
+              id="sync-modal-prune"
+              aria-describedby="sync-modal-prune-help"
               checked={false}
               disabled
               className="mt-0.5 cursor-not-allowed rounded border-control bg-surface text-accent opacity-60"
             />
             <span>
-              <strong className="block font-medium text-ink-body">
+              <label htmlFor="sync-modal-prune" className="block font-medium text-ink-body">
                 Prune orphaned resources
-              </strong>
-              <span className="text-ink-muted">
+              </label>
+              <span id="sync-modal-prune-help" className="text-ink-muted">
                 Configured via{" "}
                 <code className="font-mono">spec.syncPolicy.automated.prune</code>{" "}
                 (v1.0).
               </span>
             </span>
-          </label>
+          </div>
 
-          <label className="flex items-start gap-2.5 text-ink">
+          <div className="flex items-start gap-2.5 text-ink">
             <input
               type="checkbox"
+              id="sync-modal-dry-run"
+              aria-describedby="sync-modal-dry-run-help"
               checked={dryRun}
               disabled={submitting}
               onChange={(e) => setDryRun(e.target.checked)}
               className="mt-0.5 rounded border-control bg-surface text-accent"
             />
             <span>
-              <strong className="block font-medium">Dry-run preview</strong>
-              <span className="text-ink-muted">
+              <label htmlFor="sync-modal-dry-run" className="block font-medium">
+                Dry-run preview
+              </label>
+              <span id="sync-modal-dry-run-help" className="text-ink-muted">
                 Opens the live SSA dry-run Diff tab powered by{" "}
                 <code className="font-mono">GET .../diff</code> without
                 triggering a sync.
               </span>
             </span>
-          </label>
+          </div>
 
           {onPreviewDiff && (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2.5 text-ink-muted">
@@ -248,7 +252,7 @@ export function SyncModal({
       </ModalBody>
 
       <ModalFooter>
-        <Button variant="secondary" size="md" onClick={onClose}>
+        <Button variant="secondary" size="md" onClick={onClose} disabled={submitting}>
           {successResponse ? "Done" : "Cancel"}
         </Button>
         {!successResponse && (

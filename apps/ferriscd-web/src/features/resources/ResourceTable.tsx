@@ -59,7 +59,7 @@ export function ResourceTable({ nodes, graph, onSelect }: ResourceTableProps) {
     <div data-testid="resource-table-view" className="space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-[240px] flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
+          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" />
           <input
             type="search"
             aria-label="Search resources"
@@ -102,19 +102,7 @@ export function ResourceTable({ nodes, graph, onSelect }: ResourceTableProps) {
                 ? "Missing"
                 : node.health ?? "Unknown";
               return (
-                <tr
-                  key={node.key}
-                  tabIndex={0}
-                  aria-label={`Inspect ${node.kind} ${node.name}`}
-                  onClick={() => onSelect(node.key)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      onSelect(node.key);
-                    }
-                  }}
-                  className="cursor-pointer transition-colors hover:bg-elevated focus-visible:bg-elevated"
-                >
+                <tr key={node.key} className="transition-colors hover:bg-elevated focus-within:bg-elevated">
                   <td className="whitespace-nowrap px-4 py-2.5">
                     <Badge tone={kindTone(node.kind)} size="sm" className="font-mono">
                       {node.kind}
@@ -124,7 +112,14 @@ export function ResourceTable({ nodes, graph, onSelect }: ResourceTableProps) {
                     className="max-w-[220px] truncate px-4 py-2.5 font-mono text-ink-strong"
                     title={node.name}
                   >
-                    {node.name}
+                    <button
+                      type="button"
+                      onClick={() => onSelect(node.key)}
+                      aria-label={`Inspect ${node.kind} ${node.name}`}
+                      className="max-w-full truncate rounded text-left hover:underline"
+                    >
+                      {node.name}
+                    </button>
                   </td>
                   <td
                     className="max-w-[160px] truncate px-4 py-2.5 font-mono text-ink-muted"

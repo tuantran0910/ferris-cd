@@ -11,7 +11,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { Modal, ModalBody, ModalFooter, ModalHeader } from "../../ui/Modal";
 import { describeOperationError } from "../../utils/apiErrorText";
 import { shortRevision } from "../../utils/format";
-import { useModalBehavior } from "./useModalBehavior";
+import { useModalBehavior } from "../../ui/useModalBehavior";
 
 export interface RollbackModalProps {
   open: boolean;
@@ -48,21 +48,23 @@ export function RollbackModal({
   const [error, setError] = useState<{ title: string; detail: string } | null>(
     null,
   );
-  const [forbidden, setForbidden] = useState(disabledByRbac);
+  const [forbidden, setForbidden] = useState(false);
   const [successResponse, setSuccessResponse] =
     useState<OperationResponse | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const latestHistoryId = useRef(sortedHistory[0]?.id ?? null);
+
+  useEffect(() => {
+    latestHistoryId.current = sortedHistory[0]?.id ?? null;
+  }, [sortedHistory]);
 
   useEffect(() => {
     if (open) {
-      setSelectedId(initialHistoryId ?? sortedHistory[0]?.id ?? null);
+      setSelectedId(initialHistoryId ?? latestHistoryId.current);
       setError(null);
       setSuccessResponse(null);
-      setForbidden(disabledByRbac);
+      setForbidden(false);
     }
-    // Only reset transient modal state when the dialog opens, not when
-    // disabledByRbac flips true in response to a 403 inside the open modal.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialHistoryId]);
 
   useModalBehavior(open, dialogRef, onClose, { dismissible: !submitting });
@@ -109,6 +111,7 @@ export function RollbackModal({
         icon={<RotateCcw className="h-4 w-4 text-warning" />}
         onClose={onClose}
         closeLabel="Close rollback modal"
+        closeDisabled={submitting}
       />
 
       <ModalBody>
@@ -263,7 +266,7 @@ export function RollbackModal({
       </ModalBody>
 
       <ModalFooter>
-        <Button variant="secondary" size="md" onClick={onClose}>
+        <Button variant="secondary" size="md" onClick={onClose} disabled={submitting}>
           {successResponse ? "Done" : "Cancel"}
         </Button>
         {!successResponse && (
