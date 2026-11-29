@@ -67,6 +67,12 @@ pub const DEFAULT_MAX_ENTRIES: usize = 64;
 /// Default maximum idle age of a cached worktree before it becomes eligible for eviction.
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
+/// Default lifetime of a cached revision resolution.
+///
+/// Long enough to coalesce the burst of reconciles a webhook wakes, short enough that a moved
+/// branch/tag is noticed well inside the default 3-minute requeue interval.
+pub const DEFAULT_RESOLVE_TTL: Duration = Duration::from_secs(30);
+
 /// FNV-1a 64-bit offset basis (seed used for the primary hash half).
 const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
 
@@ -112,6 +118,16 @@ pub struct RepoCacheConfig {
     /// Symlink / resource budgets enforced on every materialized worktree before it is
     /// published into the cache. Defaults to [`WorktreeLimits::default`].
     pub worktree_limits: WorktreeLimits,
+    /// How long a resolved revision may be reused before Git is consulted again.
+    ///
+    /// `resolve_revision` is the Git round-trip every reconcile pays, and on a remote monorepo it is
+    /// the dominant cost. A short TTL lets a burst of reconciles for one commit share a single
+    /// `ls-remote`/fetch, while still noticing a moved tag/branch within
+    /// [`DEFAULT_RESOLVE_TTL`]. [`Duration::ZERO`] disables it (every call hits Git).
+    ///
+    /// A hard refresh (`ferriscd.io/refresh`, a webhook) must bypass the cache — the controller
+    /// calls [`RepoCache::resolve_revision_fresh`] for exactly that.
+    pub resolve_ttl: Duration,
 }
 
 impl RepoCacheConfig {
@@ -124,7 +140,15 @@ impl RepoCacheConfig {
             max_entries: DEFAULT_MAX_ENTRIES,
             max_age: DEFAULT_MAX_AGE,
             worktree_limits: WorktreeLimits::default(),
+            resolve_ttl: DEFAULT_RESOLVE_TTL,
         }
+    }
+
+    /// Sets how long a resolved revision is reused before Git is consulted again.
+    #[must_use]
+    pub fn with_resolve_ttl(mut self, resolve_ttl: Duration) -> Self {
+        self.resolve_ttl = resolve_ttl;
+        self
     }
 
     /// Sets the maximum number of retained cached worktrees.
@@ -287,6 +311,70 @@ pub struct RepoCache {
     repo_locks: DashMap<String, Arc<AsyncMutex<()>>>,
     /// Shared cache bookkeeping. `Arc` so blocking tasks can consult the entry table.
     state: Arc<Mutex<CacheState>>,
+    /// Short-TTL revision resolutions, keyed by repository + revision + a credential fingerprint.
+    ///
+    /// Stores only the resolved commits (public information) — never the credential itself — and
+    /// the credential is part of the key, so two callers fetching the same URL with different
+    /// tokens can never share an answer that one of them is not entitled to see.
+    resolved: DashMap<ResolvedKey, ResolvedEntry>,
+}
+
+/// Key of one cached revision resolution.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ResolvedKey {
+    repo: String,
+    revision: String,
+    /// FNV-1a digest of the credential material; the secret never leaves `fingerprint_credentials`.
+    credentials: u64,
+}
+
+/// One cached revision resolution and when it was stored.
+#[derive(Debug, Clone)]
+struct ResolvedEntry {
+    resolved: ResolvedRevision,
+    stored_at: Instant,
+}
+
+/// Hashes the credential material so it can key a cache without being retained.
+///
+/// A hash, not the value: the map is debug-printed and lives for the process lifetime. Collisions
+/// only cost a stale-but-correct-shaped answer inside one TTL window, and the input includes the
+/// variant tag so `Anonymous` cannot collide with an empty token.
+fn fingerprint_credentials(creds: &RepoCredentials) -> u64 {
+    let mut digest = FNV_OFFSET_BASIS;
+    let mut feed = |bytes: &[u8]| {
+        for byte in bytes {
+            digest ^= u64::from(*byte);
+            digest = digest.wrapping_mul(FNV_PRIME);
+        }
+    };
+    match creds {
+        RepoCredentials::Anonymous => feed(b"anon"),
+        RepoCredentials::HttpToken { token } => {
+            feed(b"token");
+            feed(token.as_bytes());
+        }
+        RepoCredentials::HttpBasic { username, password } => {
+            feed(b"basic");
+            feed(username.as_bytes());
+            feed(password.as_bytes());
+        }
+        RepoCredentials::SshKey {
+            private_key_pem,
+            passphrase,
+            known_hosts,
+        } => {
+            feed(b"ssh");
+            feed(private_key_pem.as_bytes());
+            if let Some(passphrase) = passphrase {
+                feed(passphrase.as_bytes());
+            }
+            if let Some(known_hosts) = known_hosts {
+                feed(known_hosts.as_bytes());
+            }
+        }
+    }
+    digest
 }
 
 impl fmt::Debug for RepoCache {
@@ -315,6 +403,7 @@ impl RepoCache {
             config,
             repo_locks: DashMap::new(),
             state: Arc::new(Mutex::new(CacheState::default())),
+            resolved: DashMap::new(),
         }
     }
 
@@ -324,13 +413,73 @@ impl RepoCache {
         &self.config
     }
 
-    /// Resolves `src.target_revision` to a canonical commit SHA (delegated to the client).
+    /// Resolves `src.target_revision` to a canonical commit SHA.
+    ///
+    /// Coalesced through a short TTL ([`RepoCacheConfig::resolve_ttl`]) because this is the Git
+    /// round-trip every reconcile pays, and a webhook wakes the whole fleet at once. Use
+    /// [`Self::resolve_revision_fresh`] for a pass that must see a moved ref immediately.
     pub async fn resolve_revision(
         &self,
         src: &GitSource,
         creds: &RepoCredentials,
     ) -> Result<ResolvedRevision, RepoError> {
-        self.client.resolve_revision(src, creds).await
+        if self.config.resolve_ttl.is_zero() {
+            return self.client.resolve_revision(src, creds).await;
+        }
+        let key = ResolvedKey {
+            repo: normalize_repo_url(&src.repo_url),
+            revision: src.target_revision.clone(),
+            credentials: fingerprint_credentials(creds),
+        };
+        if let Some(hit) = self.resolved.get(&key)
+            && hit.stored_at.elapsed() < self.config.resolve_ttl
+        {
+            return Ok(hit.resolved.clone());
+        }
+        // Single-flight: serialize the miss on the same per-repository lock `checkout` uses, then
+        // re-check, so a burst of reconciles for one commit performs exactly one Git round-trip.
+        let repo_lock = self.repo_lock(&key.repo);
+        let _guard = repo_lock.lock_owned().await;
+        if let Some(hit) = self.resolved.get(&key)
+            && hit.stored_at.elapsed() < self.config.resolve_ttl
+        {
+            return Ok(hit.resolved.clone());
+        }
+        let resolved = self.client.resolve_revision(src, creds).await?;
+        self.resolved.insert(
+            key,
+            ResolvedEntry {
+                resolved: resolved.clone(),
+                stored_at: Instant::now(),
+            },
+        );
+        Ok(resolved)
+    }
+
+    /// Resolves a revision, bypassing and refreshing the TTL cache.
+    ///
+    /// A hard refresh (`ferriscd.io/refresh`, a webhook) must never be answered from a value the
+    /// cache stored up to a TTL earlier.
+    pub async fn resolve_revision_fresh(
+        &self,
+        src: &GitSource,
+        creds: &RepoCredentials,
+    ) -> Result<ResolvedRevision, RepoError> {
+        let resolved = self.client.resolve_revision(src, creds).await?;
+        if !self.config.resolve_ttl.is_zero() {
+            self.resolved.insert(
+                ResolvedKey {
+                    repo: normalize_repo_url(&src.repo_url),
+                    revision: src.target_revision.clone(),
+                    credentials: fingerprint_credentials(creds),
+                },
+                ResolvedEntry {
+                    resolved: resolved.clone(),
+                    stored_at: Instant::now(),
+                },
+            );
+        }
+        Ok(resolved)
     }
 
     /// Returns an immutable worktree for the exact commit `sha`, materializing and caching it
@@ -1321,6 +1470,92 @@ mod tests {
         let mut map = BTreeMap::new();
         walk(root, root, &mut map);
         map
+    }
+
+    /// `resolve_revision` is coalesced for the TTL and bypassed by the fresh path (`AUD-005`).
+    #[tokio::test]
+    async fn resolve_revision_is_coalesced_for_the_ttl_and_bypassed_when_fresh() {
+        let fx = build_fixture();
+        let work_root = tempfile::tempdir().expect("create cache work root");
+        let (client, cache) = build_cache(work_root.path(), 8, TEST_MAX_AGE);
+        let src = source(&fx);
+        let creds = RepoCredentials::Anonymous;
+
+        let first = cache
+            .resolve_revision(&src, &creds)
+            .await
+            .expect("resolve the fixture branch");
+        assert_eq!(client.resolves.load(Ordering::SeqCst), 1);
+
+        // A second call inside the TTL is answered from the cache: no second Git round-trip.
+        let second = cache
+            .resolve_revision(&src, &creds)
+            .await
+            .expect("cached resolve");
+        assert_eq!(second, first);
+        assert_eq!(
+            client.resolves.load(Ordering::SeqCst),
+            1,
+            "a repeat resolve inside the TTL must not reach Git"
+        );
+
+        // A hard refresh always reaches Git, and refreshes the cached value.
+        let fresh = cache
+            .resolve_revision_fresh(&src, &creds)
+            .await
+            .expect("fresh resolve");
+        assert_eq!(fresh, first);
+        assert_eq!(
+            client.resolves.load(Ordering::SeqCst),
+            2,
+            "a hard refresh must bypass the cache"
+        );
+
+        // A different credential is a different key: it never reuses another caller's answer.
+        // Asserted on the fingerprint itself, because a local fixture URL (rightly) refuses HTTPS
+        // or SSH credentials — the point here is cache keying, not credential transport.
+        assert_ne!(
+            fingerprint_credentials(&RepoCredentials::Anonymous),
+            fingerprint_credentials(&RepoCredentials::HttpToken {
+                token: "another-caller".to_owned(),
+            })
+        );
+        assert_ne!(
+            fingerprint_credentials(&RepoCredentials::HttpToken {
+                token: "a".to_owned()
+            }),
+            fingerprint_credentials(&RepoCredentials::HttpToken {
+                token: "b".to_owned()
+            })
+        );
+    }
+
+    /// A zero TTL disables the cache entirely (every call reaches Git).
+    #[tokio::test]
+    async fn a_zero_resolve_ttl_disables_coalescing() {
+        let fx = build_fixture();
+        let work_root = tempfile::tempdir().expect("create cache work root");
+        let client = Arc::new(CountingClient {
+            inner: GixGitClient::new(
+                GixGitClientConfig::new()
+                    .with_url_policy(RepoUrlPolicy::AllowLocal)
+                    .with_work_root(work_root.path().to_path_buf()),
+            ),
+            checkouts: AtomicUsize::new(0),
+            resolves: AtomicUsize::new(0),
+        });
+        let cache = RepoCache::new(
+            Arc::clone(&client) as Arc<dyn GitClient>,
+            RepoCacheConfig::new(work_root.path()).with_resolve_ttl(Duration::ZERO),
+        );
+        let src = source(&fx);
+        for _ in 0..3 {
+            cache
+                .resolve_revision(&src, &RepoCredentials::Anonymous)
+                .await
+                .expect("resolve");
+        }
+        assert_eq!(client.resolves.load(Ordering::SeqCst), 3);
     }
 
     #[tokio::test]

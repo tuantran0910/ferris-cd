@@ -3128,6 +3128,18 @@ impl InventorySyncPipeline {
     /// The `AppProject` policy has already authorized this source before this point
     /// ([`Self::prepare_pass`]), which is what keeps an unauthorized `oci://` URL from becoming an
     /// SSRF probe against an internal registry (trap guard `T18.4`).
+    /// Whether this pass must bypass the revision cache.
+    ///
+    /// `ferriscd.io/refresh` is written by a manual refresh and by every webhook delivery, which is
+    /// exactly the case the TTL cache must not answer from a value up to a TTL old.
+    fn hard_refresh(app: &Application) -> bool {
+        app.metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(annotations::REFRESH))
+            .is_some_and(|token| !token.trim().is_empty())
+    }
+
     async fn fetch_desired(
         &self,
         app: &Application,
@@ -3139,11 +3151,14 @@ impl InventorySyncPipeline {
         // about a single-source `Application` changes.
         if app.spec.is_multi_source() {
             return self
-                .fetch_multi_source_desired(app, pinned, discovery)
+                .fetch_multi_source_desired(app, pinned, discovery, Self::hard_refresh(app))
                 .await;
         }
         match (app.spec.primary_git_source(), app.spec.primary_oci_source()) {
-            (Some(_), _) => self.fetch_git_desired(app, pinned, discovery).await,
+            (Some(_), _) => {
+                self.fetch_git_desired(app, pinned, discovery, Self::hard_refresh(app))
+                    .await
+            }
             (None, Some(oci)) => {
                 let oci = oci.clone();
                 let pinned = pinned.map(str::to_owned);
@@ -3182,6 +3197,7 @@ impl InventorySyncPipeline {
         app: &Application,
         pinned: Option<&str>,
         discovery: &DiscoveryCache,
+        hard_refresh: bool,
     ) -> Result<(SourceRevisions, Vec<DesiredResource>), ReconcileError> {
         let sources = declared_sources(&app.spec);
         if sources.is_empty() {
@@ -3203,7 +3219,9 @@ impl InventorySyncPipeline {
         let mut revisions: Vec<String> = Vec::with_capacity(sources.len());
         for (index, source) in sources.iter().enumerate() {
             let pin = pins.get(index).and_then(|pin| pin.as_deref());
-            let revision = self.resolve_source_revision(source, pin).await?;
+            let revision = self
+                .resolve_source_revision(source, pin, hard_refresh)
+                .await?;
             revisions.push(revision);
         }
         let revisions = SourceRevisions::new(revisions);
@@ -3326,6 +3344,7 @@ impl InventorySyncPipeline {
         &self,
         source: &DeclaredSource,
         pin: Option<&str>,
+        hard_refresh: bool,
     ) -> Result<String, ReconcileError> {
         if let Some(git) = source.spec.git_source() {
             let git_source = GitSource::new(
@@ -3337,7 +3356,13 @@ impl InventorySyncPipeline {
             git_source.validate(self.url_policy)?;
             let credentials = self.credentials_for(&git_source.repo_url).await?;
             let fetch_started = std::time::Instant::now();
-            let resolved = self.repos.resolve_revision(&git_source, &credentials).await;
+            let resolved = if hard_refresh {
+                self.repos
+                    .resolve_revision_fresh(&git_source, &credentials)
+                    .await
+            } else {
+                self.repos.resolve_revision(&git_source, &credentials).await
+            };
             if let Some(metrics) = &self.metrics {
                 metrics.record_git_fetch(fetch_started.elapsed());
             }
@@ -3428,6 +3453,7 @@ impl InventorySyncPipeline {
         app: &Application,
         pinned: Option<&str>,
         discovery: &DiscoveryCache,
+        hard_refresh: bool,
     ) -> Result<(SourceRevisions, Vec<DesiredResource>), ReconcileError> {
         let git = app
             .spec
@@ -3462,7 +3488,13 @@ impl InventorySyncPipeline {
             target_revision = %source.target_revision,
         );
         let fetched: Result<_, ReconcileError> = async {
-            let resolved = self.repos.resolve_revision(&source, &credentials).await?;
+            let resolved = if hard_refresh {
+                self.repos
+                    .resolve_revision_fresh(&source, &credentials)
+                    .await?
+            } else {
+                self.repos.resolve_revision(&source, &credentials).await?
+            };
             let checkout = self
                 .repos
                 .checkout(&source, &resolved.commit_sha, &credentials)
@@ -6421,7 +6453,10 @@ spec:
         let projects = Arc::new(projects);
         let repos = Arc::new(RepoCache::new(
             git.clone(),
-            RepoCacheConfig::new(temp.path().join("cache")),
+            // Hermetic tests script commit resolutions per call; a TTL cache would mask a
+            // scripted change, so disable it here (production keeps the default).
+            RepoCacheConfig::new(temp.path().join("cache"))
+                .with_resolve_ttl(std::time::Duration::ZERO),
         ));
         let applier: Arc<dyn Applier> = Arc::new(FakeApplier {
             cluster: cluster.clone(),
@@ -8905,7 +8940,10 @@ spec:
         let pipeline = InventorySyncPipeline::new(
             Arc::new(RepoCache::new(
                 Arc::new(FakeGitClient::default()),
-                RepoCacheConfig::new(temp.path().join("cache")),
+                // Hermetic tests script commit resolutions per call; a TTL cache would mask a
+                // scripted change, so disable it here (production keeps the default).
+                RepoCacheConfig::new(temp.path().join("cache"))
+                    .with_resolve_ttl(std::time::Duration::ZERO),
             )),
             discovery(),
             cluster.clone(),
@@ -15428,7 +15466,10 @@ spec:
         let pipeline = InventorySyncPipeline::new(
             Arc::new(RepoCache::new(
                 Arc::new(FakeGitClient::default()),
-                RepoCacheConfig::new(temp.path().join("cache")),
+                // Hermetic tests script commit resolutions per call; a TTL cache would mask a
+                // scripted change, so disable it here (production keeps the default).
+                RepoCacheConfig::new(temp.path().join("cache"))
+                    .with_resolve_ttl(std::time::Duration::ZERO),
             )),
             discovery(),
             cluster.clone(),

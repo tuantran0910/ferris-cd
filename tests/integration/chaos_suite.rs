@@ -544,7 +544,12 @@ struct ControllerRuntime {
 impl ControllerRuntime {
     fn boot(git: Arc<FakeGitClient>, cluster: Arc<ChaosCluster>) -> Self {
         let work_dir = tempfile::tempdir().expect("create controller work_root");
-        let repos = Arc::new(RepoCache::new(git, RepoCacheConfig::new(work_dir.path())));
+        // The chaos tests script Git failures per call; a TTL resolve cache would answer the
+        // second call from the first, hiding the injected fault.
+        let repos = Arc::new(RepoCache::new(
+            git,
+            RepoCacheConfig::new(work_dir.path()).with_resolve_ttl(std::time::Duration::ZERO),
+        ));
         let discovery =
             DiscoveryCache::with_source(StaticDiscovery::standard(), Duration::from_secs(3600));
         let metrics = Metrics::with_fixed_series();
