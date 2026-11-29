@@ -50,6 +50,8 @@ BUILD_PROFILE="release"
 PRINT_PARTITION=0
 PRINT_CARDINALITY_LIMIT=0
 SOAK_COMMIT_TEST_DIR=""
+DELETE_GUARD_TEST=0
+INVENTORY_CHECK_TEST=""
 KEEP_FLEET=0
 FLEET_STARTED=0
 CLEANED_UP=0
@@ -99,7 +101,8 @@ Shard & Controller Options:
 
 Output:
   --results-dir DIR               Where raw CSV / Prometheus snapshots are written.
-  --keep-temp                     Keep the generated fixture directory.
+  --keep-fleet                    Keep the fleet after the run (skip the exit cleanup).
+  --keep-temp                     Keep a temporary fixture directory.
   -h, --help                      Show this help text.
 EOF
 }
@@ -140,6 +143,8 @@ parse_args() {
       --print-partition) PRINT_PARTITION=1; shift ;;
       --print-cardinality-limit) PRINT_CARDINALITY_LIMIT=1; shift ;;
       --soak-commit-test) [[ $# -ge 2 ]] || { log_err "--soak-commit-test requires a directory"; exit 2; }; SOAK_COMMIT_TEST_DIR="$2"; shift 2 ;;
+      --delete-guard-test) DELETE_GUARD_TEST=1; shift ;;
+      --inventory-check-test) [[ $# -ge 2 ]] || { log_err "--inventory-check-test requires the expected count"; exit 2; }; INVENTORY_CHECK_TEST="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) log_err "Unknown option: $1"; usage; exit 2 ;;
     esac
@@ -390,6 +395,13 @@ start_api_server() {
   return 1
 }
 
+# Number of applications whose `status.inventory` does not have exactly `expected`
+# entries. Input: one line per application, the inventory keys space-separated.
+inventory_bad_count() {
+  local expected="$1"
+  awk -v expected="$expected" 'NF != expected { bad++ } END { print bad + 0 }'
+}
+
 count_applications() {
   kubectl get applications.ferriscd.io \
     -n "$CONTROL_PLANE_NS" \
@@ -461,7 +473,7 @@ soak_drift() {
   # next probe read the intact object and record a 0-second "heal".
   if ! kubectl delete "configmap/bench-app-${idx}-cm-01" \
       -n "ferriscd-bench-app-${idx}" --ignore-not-found=false \
-      --wait=true --timeout=30s >/dev/null 2>&1; then
+      --wait=true --timeout=30s >/dev/null; then
     log_err "Out-of-band drift injection on bench-app-${idx} failed; it is not counted as a measurement."
     return 1
   fi
@@ -474,11 +486,14 @@ soak_drift() {
     return 1
   }
   if [[ -n "$still_there" ]]; then
-    # Already recreated (sub-second drift healing): nothing to measure, not a failure.
-    log_info "bench-app-${idx} was recreated before the drift probe could observe it."
+    # Recreated before the probe could read it: the injection *did* happen, so it is
+    # counted (and consumes a rotation slot). The heal is below the probe resolution,
+    # which satisfies the SLO; dropping it would make a healthy run fail its own
+    # "an injection was measured" gate and would starve the other candidates.
+    printf '%s instant\n' "$idx"
     return 0
   fi
-  printf 'apps/bench-app-%s\n' "$idx"
+  printf '%s measured\n' "$idx"
   return 0
 }
 
@@ -576,6 +591,22 @@ run_self_test() {
   local passed=0
   local failed=0
 
+  # A `kubectl` that answers only `config current-context` (with a non-kind
+  # context) and records any other invocation. Used to prove the destructive
+  # helper refuses a non-kind cluster even when called as `... || true` (the EXIT
+  # trap's call site, where a bare failed call would fall through to the deletes).
+  mkdir -p "${test_dir}/mockbin"
+  cat > "${test_dir}/mockbin/kubectl" <<'MOCK'
+#!/bin/sh
+if [ "${1:-}" = "config" ] && [ "${2:-}" = "current-context" ]; then
+  echo "gke_prod_9"
+  exit 0
+fi
+printf '%s\n' "$*" >> "${GUARD_CALLS:-/dev/null}"
+exit 99
+MOCK
+  chmod +x "${test_dir}/mockbin/kubectl"
+
   check() {
     local label="$1"
     shift
@@ -601,6 +632,17 @@ run_self_test() {
   check "the ApplicationSet template is valid YAML with the expected fields" bash -c "
     out=\$('${SCRIPT_DIR}/scale_250_sharded.sh' --dry-run --apps 10 --results-dir '${test_dir}/dryrun' 2>&1) &&
     ruby -ryaml -e \"d=YAML.load_stream(File.read('${test_dir}/dryrun/dryrun/applicationsets/bench-set-1.yaml')).compact.first; abort unless d['kind']=='ApplicationSet'; abort unless d.dig('spec','template','spec','project')=='bench-scale'\""
+  cat > "${test_dir}/guard-check.sh" <<GUARD
+#!/usr/bin/env bash
+set -euo pipefail
+out="\$(GUARD_CALLS="${test_dir}/mockbin/calls" PATH="${test_dir}/mockbin:\$PATH" \
+  "${SCRIPT_DIR}/scale_250_sharded.sh" --delete-guard-test 2>/dev/null)"
+printf '%s' "\$out" | grep -qx 'rc=1'
+[ ! -s "${test_dir}/mockbin/calls" ]
+GUARD
+  check "the inventory gate flags short, long and empty inventories" bash -c "
+    printf 'a b c\\nd e\\n\\na b c d\\n' | '${SCRIPT_DIR}/scale_250_sharded.sh' --inventory-check-test 3 | grep -qx 'bad=3'"
+  check "the destructive cleanup refuses a non-kind context" bash "${test_dir}/guard-check.sh"
   check "the histogram quantile math is reused unchanged from the v1.0 harness" bash -c "
     grep -q 'compute_histogram_quantile' '${SCRIPT_DIR}/scale_250_sharded.sh'"
   check "soak_commit rewrites the fixture in place and leaves valid YAML" bash -c "
@@ -701,8 +743,9 @@ delete_benchmark_fleet() {
   # disappear before the next apply: applying to a terminating object is a conflict.
   local waited=0 remaining
   while :; do
-    remaining="$(kubectl get configmaps,services,serviceaccounts,secrets,deployments.apps -A \
-      -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" -o name 2>/dev/null | wc -l | tr -d ' ')"
+    remaining="$(count_or_zero kubectl get configmaps,services,serviceaccounts,secrets,deployments.apps -A \
+      -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" -o name)"
+    # `-1` means the read failed: keep waiting (the bounded timeout still applies).
     [[ "$remaining" -eq 0 ]] && break
     if [[ "$waited" -ge 180 ]]; then
       log_warn "${remaining} benchmark resource(s) still terminating after ${waited}s; continuing."
@@ -754,15 +797,16 @@ run_cleanup() {
   # `delete_benchmark_fleet` asserts the kind guard itself.
   delete_benchmark_fleet yes
 
-  local leftovers=0 unknown=0 count
+  local leftovers=0 unknown=0 count resource
   for resource in applications.ferriscd.io applicationsets.ferriscd.io appprojects.ferriscd.io; do
     count="$(count_or_zero kubectl get "$resource" -n "$CONTROL_PLANE_NS" \
       -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" -o name)"
     [[ "$count" -lt 0 ]] && unknown=1
     leftovers=$(( leftovers + (count > 0 ? count : 0) ))
   done
-  count="$(count_or_zero kubectl get namespaces \
-    -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" -o name)"
+  # The destination namespaces are created by `createNamespace` and carry no label,
+  # so they are counted by name.
+  count="$(count_or_zero sh -c "kubectl get namespaces -o name | grep -c 'namespace/ferriscd-bench'")"
   [[ "$count" -lt 0 ]] && unknown=1
   leftovers=$(( leftovers + (count > 0 ? count : 0) ))
 
@@ -898,7 +942,7 @@ run_live_benchmark() {
 
   log_info "Starting the ${SOAK_MINUTES}-minute soak (${soak_secs}s, ${warmup_secs}s warm-up, ${SAMPLE_INTERVAL_SECS}s sampling interval)..."
   local soak_start now elapsed last_commit=0 last_drift=0 commit_marker
-  local drift_app_idx="" drift_started=0 drift_injected_count=0
+  local drift_app_idx="" drift_started=0 drift_injected_count=0 drift_attempts=0
   soak_start="$(date +%s)"
 
   while true; do
@@ -910,9 +954,7 @@ run_live_benchmark() {
       local rss_kb fd_count
       if ! kill -0 "$pid" 2>/dev/null; then
         # A shard that exited mid-soak must not keep reporting plausible numbers.
-        if [[ "${SHARD_DIED:-0}" -eq 0 ]]; then
-          log_err "Shard ${shard} (pid ${pid}) exited during the soak."
-        fi
+        log_err "Shard ${shard} (pid ${pid}) exited during the soak."
         SHARD_DIED=1
       fi
       rss_kb="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)"
@@ -942,17 +984,25 @@ run_live_benchmark() {
         && [[ $((elapsed - last_commit)) -ge 5 ]] \
         && [[ $((soak_secs - elapsed)) -gt "$DRIFT_HEAL_TIMEOUT_SECS" ]]; then
       last_drift="$elapsed"
-      local drift_app
       # A failed injection must not abort the soak: the pipeline status would trip
       # `errexit` inside the assignment and the run would end without a summary.
-      drift_app="$(soak_drift "$work_dir" "$drift_injected_count" | tail -1)" || drift_app=""
-      local app_idx
-      app_idx="$(printf '%s' "$drift_app" | sed -n 's#.*/bench-app-\([0-9]*\).*#\1#p')"
+      local drift_app=""
+      drift_app="$(soak_drift "$work_dir" "$drift_attempts" 2>/dev/null | tail -1)" || drift_app=""
+      local app_idx="" drift_state=""
+      read -r app_idx drift_state <<< "$drift_app"
       if [[ -n "$app_idx" ]]; then
-        drift_app_idx="$app_idx"
-        drift_started="$(date +%s)"
+        drift_attempts=$((drift_attempts + 1))
         drift_injected_count=$((drift_injected_count + 1))
-        log_info "Injected out-of-band drift on bench-app-${app_idx} (t=${elapsed}s)."
+        if [[ "$drift_state" == "instant" ]]; then
+          # Healed before the probe: record it at the probe resolution (1 s) so the
+          # measurement is honest, and nothing is left pending.
+          printf '%d,%d,%s,%d\n' "$now" "$elapsed" "$app_idx" 1 >> "$drift_file"
+          log_info "Injected out-of-band drift on bench-app-${app_idx}; healed below the probe resolution (t=${elapsed}s)."
+        else
+          drift_app_idx="$app_idx"
+          drift_started="$(date +%s)"
+          log_info "Injected out-of-band drift on bench-app-${app_idx} (t=${elapsed}s)."
+        fi
       fi
     fi
 
@@ -1155,7 +1205,7 @@ run_live_benchmark() {
   if bad_inventory="$(kubectl get applications.ferriscd.io -n "$CONTROL_PLANE_NS" \
       -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" \
       -o jsonpath='{range .items[*]}{.status.inventory[*].key}{"\n"}{end}' 2>/dev/null \
-      | awk -v expected="$RESOURCES_PER_APP" 'NF != expected { bad++ } END { print bad + 0 }')"; then
+      | inventory_bad_count "$RESOURCES_PER_APP")"; then
     :
   else
     bad_inventory=-1
@@ -1186,7 +1236,7 @@ run_live_benchmark() {
   # (`interval + heal window`). A deliberately short smoke run records that the heal
   # latency was not measured instead of failing on a schedule it could not keep.
   if [[ "$drift_injected" -eq 0 ]]; then
-    if [[ "$soak_secs" -ge $(( DRIFT_INTERVAL_SECS + DRIFT_HEAL_TIMEOUT_SECS )) ]]; then
+    if [[ "$soak_secs" -gt $(( DRIFT_INTERVAL_SECS + DRIFT_HEAL_TIMEOUT_SECS )) ]]; then
       verdict="FAIL"
       violations+=("no out-of-band drift was injected: heal latency was not measured")
     else
@@ -1255,7 +1305,22 @@ main() {
     cardinality_limit_for "$APP_COUNT"
     return 0
   fi
+  if [[ -n "$INVENTORY_CHECK_TEST" ]]; then
+    printf 'bad=%s\n' "$(inventory_bad_count "$INVENTORY_CHECK_TEST")"
+    return 0
+  fi
+  if [[ "$DELETE_GUARD_TEST" -eq 1 ]]; then
+    # Offline seam: prove the destructive helper refuses a non-kind context.
+    local rc=0
+    delete_benchmark_fleet no >/dev/null 2>&1 || rc=$?
+    printf 'rc=%d\n' "$rc"
+    return 0
+  fi
   if [[ -n "$SOAK_COMMIT_TEST_DIR" ]]; then
+    if [[ ! -d "${SOAK_COMMIT_TEST_DIR}/repo/.git" ]]; then
+      log_err "--soak-commit-test needs a generated fixture directory"
+      return 1
+    fi
     # Offline seam: run the real soak-commit rewrite against a generated fixture.
     soak_commit "$SOAK_COMMIT_TEST_DIR" >/dev/null
     return 0
