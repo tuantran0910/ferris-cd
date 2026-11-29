@@ -883,7 +883,9 @@ run_cleanup() {
   # nothing) keeps "no leftovers" distinguishable from "the read failed".
   local ns_out
   if ns_out="$(kubectl get namespaces -o name 2>/dev/null)"; then
-    count="$(printf '%s\n' "$ns_out" | awk '/^namespace\/ferriscd-bench/ { n++ } END { print n + 0 }')"
+    # The control-plane namespace is created by the operator, not the harness; it
+    # shares the prefix and must not be counted as a leftover.
+    count="$(printf '%s\n' "$ns_out" | awk -v cp="namespace/${CONTROL_PLANE_NS}" '/^namespace\/ferriscd-bench/ && $0 != cp { n++ } END { print n + 0 }')"
   else
     count=-1
   fi
