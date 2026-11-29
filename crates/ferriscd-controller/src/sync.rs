@@ -4738,6 +4738,11 @@ fn resource_statuses(health: &HealthSummary, desired: &Inventory) -> Vec<Resourc
 /// Only `Progressing` shortens the interval on purpose: `Degraded` and `Missing` are terminal-ish
 /// observations that a faster poll cannot change, and hammering the API server while a workload is
 /// broken helps nobody.
+///
+/// The settled interval is the one that repeats forever on an idle fleet, so it is spread by
+/// ±[`crate::controller::REQUEUE_JITTER`] to keep applications that started together from polling in
+/// lock-step. The pending, converging and window-boundary delays stay exact: those passes wait on an
+/// event, not a timer, and a spread delay would move the instant they must fire.
 #[must_use]
 fn plan_requeue(
     execute: bool,
