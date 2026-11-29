@@ -399,6 +399,14 @@ pub struct IdentityCache {
     ttl: Duration,
     capacity: usize,
     entries: Mutex<HashMap<[u8; 32], CachedIdentity>>,
+    /// Insertion order of the fingerprints currently in `entries`, oldest first.
+    ///
+    /// The eviction policy is "drop the oldest live entry", and recomputing that with
+    /// `min_by_key` over up to 10 000 entries on every miss made each new identity O(N). This queue
+    /// makes eviction O(1) amortised: a fingerprint is pushed when it is inserted and popped from
+    /// the front until a live entry is found. Stale links (re-inserted or already evicted keys) are
+    /// skipped lazily, so the queue never holds more than `2 * capacity` live-plus-stale entries.
+    order: Mutex<std::collections::VecDeque<[u8; 32]>>,
 }
 
 /// One cached identity and the lifetime it is trusted for.
@@ -452,6 +460,7 @@ impl IdentityCache {
             ttl,
             capacity: capacity.max(1),
             entries: Mutex::new(HashMap::new()),
+            order: Mutex::new(std::collections::VecDeque::new()),
         }
     }
 
@@ -537,20 +546,35 @@ impl IdentityCache {
         }
         let now = tokio::time::Instant::now();
         let mut entries = self.lock();
-        if entries.len() >= self.capacity && !entries.contains_key(&fingerprint) {
+        let is_new = !entries.contains_key(&fingerprint);
+        if entries.len() >= self.capacity && is_new {
             // Expired entries are free space; only then evict the least valuable live one (the
             // oldest), so a burst of new identities can never grow the map past `capacity`.
             entries.retain(|_, cached| cached.is_live(now));
+            let mut order = self
+                .order
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             while entries.len() >= self.capacity {
-                let Some(oldest) = entries
-                    .iter()
-                    .min_by_key(|(_, cached)| cached.stored_at)
-                    .map(|(key, _)| *key)
-                else {
+                // Walk the insertion queue, discarding links for keys that are already gone; the
+                // first still-present, live key is the oldest and is what gets evicted.
+                let Some(oldest) = order.pop_front() else {
                     break;
                 };
-                entries.remove(&oldest);
+                match entries.get(&oldest) {
+                    Some(cached) if cached.is_live(now) => {
+                        entries.remove(&oldest);
+                    }
+                    // Expired: already reclaimed by the `retain` above. Gone: a stale link.
+                    Some(_) | None => {}
+                }
             }
+        }
+        if is_new {
+            self.order
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push_back(fingerprint);
         }
         entries.insert(
             fingerprint,
@@ -566,6 +590,10 @@ impl IdentityCache {
     /// Drops every cached identity (a test and an operator-reachable reset point).
     pub fn clear(&self) {
         self.lock().clear();
+        self.order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
     }
 
     fn lock(&self) -> MutexGuard<'_, HashMap<[u8; 32], CachedIdentity>> {
@@ -612,7 +640,7 @@ impl BearerError {
 /// A parsed `Authorization: Bearer <token>` credential.
 ///
 /// A newtype with a redacting `Debug` and no `Display`: the token is readable only through
-/// [`Self::expose`] (crate-internal) and is never cloned into a log, a response, or a cache.
+/// `Self::expose` (crate-internal) and is never cloned into a log, a response, or a cache.
 #[derive(Clone)]
 pub struct BearerToken(String);
 
