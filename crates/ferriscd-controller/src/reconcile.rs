@@ -863,6 +863,22 @@ impl StatusWriter for ApiStatusWriter {
                 .ok_or_else(|| ReconcileError::Invalid {
                     message: "application has no metadata.name".to_owned(),
                 })?;
+            // An idle reconcile recomputes the very status the object already carries; patching it
+            // again is a no-op write that still costs an etcd round-trip and a watch broadcast to
+            // every shard (the steady-state write amplification this elision removes). The
+            // comparison is the whole status, not a subset: any field a pass changed — including
+            // one this branch cannot name — makes the values differ and the patch is sent. An
+            // absent status (a fresh object) or a generation the status has not observed yet always
+            // patches, and the failure path never reaches here with an equal value, because it
+            // records a condition first.
+            if app.status.as_ref() == Some(&status) {
+                tracing::debug!(
+                    app.namespace = %app.namespace().unwrap_or_default(),
+                    app.name = %app.name_any(),
+                    "skipped the /status patch: the pass recomputed an identical status"
+                );
+                return Ok(());
+            }
             let body = status_patch_body(&status)?;
             // Merge patch on the `/status` subresource: only the fields we send are
             // updated, so Phase 06+ fields written by another pass are preserved.
@@ -3990,6 +4006,85 @@ mod tests {
             events.tracked_apps(),
             0,
             "deleting an Application must drop its warning dedup entry"
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // `/status` write elision
+    // ---------------------------------------------------------------------
+
+    /// A `kube::Client` that records every request URI and answers with `body`.
+    fn recording_client(body: serde_json::Value) -> (Client, Arc<StdMutex<Vec<String>>>) {
+        let seen: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let recorder = seen.clone();
+        let body = serde_json::to_vec(&body).expect("a serializable body");
+        let client = Client::new(
+            tower::service_fn(move |request: http::Request<kube::client::Body>| {
+                let recorder = recorder.clone();
+                let body = body.clone();
+                async move {
+                    crate::lock_recover(&recorder).push(request.uri().to_string());
+                    let response = http::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(kube::client::Body::from(body))
+                        .expect("a valid response");
+                    Ok::<_, std::convert::Infallible>(response)
+                }
+            }),
+            "ferriscd-system",
+        );
+        (client, seen)
+    }
+
+    /// The steady-state elision (`AUD-006`): a pass that recomputes the status the object already
+    /// carries must not write it, while any real change still patches.
+    #[tokio::test]
+    async fn an_identical_status_is_not_patched_and_a_changed_one_is() {
+        let (client, seen) = recording_client(
+            serde_json::to_value(application(&[])).expect("the fixture Application serializes"),
+        );
+        let writer = ApiStatusWriter::new(Api::namespaced(client.clone(), "ferriscd-system"));
+
+        // The object already carries exactly the status this pass would write: no request.
+        let mut app = application(&[]);
+        app.status = Some(ApplicationStatus::default());
+        writer
+            .patch(&app, ApplicationStatus::default())
+            .await
+            .expect("eliding a no-op patch is not an error");
+        assert!(
+            crate::lock_recover(&seen).is_empty(),
+            "an identical status must not reach the API server: {:?}",
+            crate::lock_recover(&seen)
+        );
+
+        // A fresh object (no status yet) always patches: `None != Some(default)`.
+        let fresh = application(&[]);
+        writer
+            .patch(&fresh, ApplicationStatus::default())
+            .await
+            .expect("the first status write always happens");
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            1,
+            "an absent status is never elided"
+        );
+
+        // A status that differs in any field patches.
+        crate::lock_recover(&seen).clear();
+        let changed = ApplicationStatus {
+            observed_generation: Some(8),
+            ..ApplicationStatus::default()
+        };
+        writer
+            .patch(&app, changed)
+            .await
+            .expect("a changed status is written");
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            1,
+            "a status whose observedGeneration moved must be persisted"
         );
     }
 }
