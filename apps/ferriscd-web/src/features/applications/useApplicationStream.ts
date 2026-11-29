@@ -5,7 +5,7 @@ import { ApiClientError } from "../../api/client";
 import { openApplicationStream } from "../../api/sse";
 import type { ApplicationListView } from "../../api/types";
 import { useAuth } from "../../auth/AuthContext";
-import { queryKeys } from "./hooks";
+import { queryKeys } from "../../api/queryKeys";
 
 /** Connection state surfaced to the page so the operator knows how the list is updated. */
 export type ApplicationStreamStatus = "idle" | "connecting" | "live" | "polling";
@@ -23,6 +23,19 @@ export function selectApplicationsData(
   polled: ApplicationListView | undefined,
 ): ApplicationListView | undefined {
   return status === "live" && snapshot ? snapshot : polled;
+}
+
+/**
+ * A failed poll is authoritative only while polling; a live stream supersedes it.
+ *
+ * Polling is disabled on a live connection, so a poll that failed *before* the stream connected
+ * would otherwise keep its banner on screen next to fresh streamed data.
+ */
+export function selectApplicationsError(
+  status: ApplicationStreamStatus,
+  pollError: Error | null,
+): Error | null {
+  return status === "live" ? null : pollError;
 }
 
 /** No snapshot for this long means the connection is half-open (a proxy black-holed it). */
@@ -76,14 +89,14 @@ export function useApplicationStream(
   enabled = true,
   options: UseApplicationStreamOptions = {},
 ): ApplicationStreamState {
-  const { token, baseUrl, logout } = useAuth();
+  const { token, baseUrl, isAuthenticated, logout } = useAuth();
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<ApplicationStreamStatus>("idle");
   const [snapshot, setSnapshot] = useState<ApplicationListView | null>(null);
   const stallMs = Math.max(50, options.stallMs ?? STREAM_STALL_MS);
 
   useEffect(() => {
-    if (!enabled || !token) {
+    if (!enabled || !isAuthenticated) {
       setStatus("idle");
       return;
     }
@@ -125,6 +138,7 @@ export function useApplicationStream(
           token,
           signal: controller.signal,
           onSnapshot: (snapshot) => {
+            if (cancelled) return;
             lastFrameAt = performance.now();
             // The page prefers the streamed snapshot while live, and polling is
             // disabled then; cancelling the poll here only surfaced CancelledError.
@@ -180,7 +194,7 @@ export function useApplicationStream(
         clearInterval(watchdog);
       }
     };
-  }, [enabled, token, baseUrl, queryClient, logout, stallMs]);
+  }, [enabled, isAuthenticated, token, baseUrl, queryClient, logout, stallMs]);
 
   return { status, snapshot };
 }

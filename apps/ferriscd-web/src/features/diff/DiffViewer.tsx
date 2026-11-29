@@ -453,6 +453,8 @@ export interface DiffViewerProps {
   initialSearch?: string;
 }
 
+const NO_RESOURCES: NonNullable<DiffViewerProps["diff"]["resources"]> = [];
+
 export function DiffViewer({ diff, initialSearch = "" }: DiffViewerProps) {
   const [viewMode, setViewMode] = useState<"side-by-side" | "unified">(
     "side-by-side",
@@ -460,7 +462,7 @@ export function DiffViewer({ diff, initialSearch = "" }: DiffViewerProps) {
   const [statusFilter, setStatusFilter] = useState<DiffStatusFilter>("ALL");
   const [search, setSearch] = useState(initialSearch);
 
-  const resources = diff.resources ?? [];
+  const resources = diff.resources ?? NO_RESOURCES;
 
   const filteredResources = useMemo(() => {
     const q = search.trim().toLowerCase();

@@ -30,7 +30,7 @@ import { Modal } from "../ui/Modal";
 import { useApplications } from "../features/applications/hooks";
 import { useClusters } from "../features/clusters/hooks";
 import { useProjects } from "../features/projects/hooks";
-import { useModalBehavior } from "../features/sync/useModalBehavior";
+import { useModalBehavior } from "../ui/useModalBehavior";
 
 /** How many entries one group contributes, so a 250-application fleet stays navigable. */
 const MAX_ITEMS_PER_GROUP = 8;
@@ -132,7 +132,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   // Mounted only while open, so these three queries exist only for the duration of the dialog: a
   // dashboard that never opens the palette never pays for an `AppProject`/cluster read.
-  const applicationsQuery = useApplications();
+  const applicationsQuery = useApplications(true, false);
   const projectsQuery = useProjects();
   const clustersQuery = useClusters();
 
@@ -278,6 +278,12 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                       onMouseEnter={() => setActiveIndex(index)}
                       onMouseDown={(event) => event.preventDefault()}
                       onClick={() => activate(item)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          activate(item);
+                        }
+                      }}
                       className={`flex cursor-pointer items-center justify-between gap-4 rounded-lg px-3 py-2 text-xs ${
                         active ? "bg-elevated text-ink-strong" : "text-ink"
                       }`}
@@ -367,7 +373,7 @@ function buildGroups({
     hint: cluster.inCluster ? "cluster · in-cluster" : "cluster · remote",
     group: "Clusters",
     icon: <Server className="h-3.5 w-3.5" />,
-    to: { pathname: "/", search: searchFor({ q: cluster.name }) },
+    to: { pathname: "/", search: searchFor({ cluster: cluster.name }) },
   }));
 
   const viewItems: PaletteItem[] = [

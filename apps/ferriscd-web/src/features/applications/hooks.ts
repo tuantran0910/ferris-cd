@@ -1,29 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiClientError } from "../../api/client";
+import { queryKeys } from "../../api/queryKeys";
 import { useAuth } from "../../auth/AuthContext";
-
-/**
- * Query keys + data hooks for the applications feature.
- *
- * Every `queryKey` the app uses is declared here so a cache entry can never be
- * written with one spelling and invalidated with another. The string shapes are
- * the ones the pages used before (`["applications"]`,
- * `["application", ns, name]`, ...) — they are part of the runtime contract of
- * polling/invalidation, so they must not change.
- */
-export const queryKeys = {
-  applications: () => ["applications"] as const,
-  application: (namespace: string, name: string) =>
-    ["application", namespace, name] as const,
-  resources: (namespace: string, name: string) =>
-    ["application-resources", namespace, name] as const,
-  diff: (namespace: string, name: string) =>
-    ["application-diff", namespace, name] as const,
-  events: (namespace: string, name: string) =>
-    ["application-events", namespace, name] as const,
-  projects: () => ["projects"] as const,
-  clusters: () => ["clusters"] as const,
-};
 
 export const APPLICATIONS_POLL_INTERVAL_MS = 10_000;
 export const DETAIL_POLL_INTERVAL_MS = 10_000;

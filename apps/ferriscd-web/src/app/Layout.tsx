@@ -188,11 +188,12 @@ export function Layout() {
               onClick={() => setPaletteOpen(true)}
               aria-keyshortcuts="Meta+K Control+K"
               title={`Search everything (${COMMAND_PALETTE_HINT})`}
-              className="hidden items-center gap-2 rounded-lg border border-control bg-surface px-2.5 py-1.5 text-xs text-ink transition-colors hover:border-line-emphasis hover:bg-elevated sm:inline-flex"
+              aria-label="Search"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center gap-2 rounded-lg border border-control bg-surface text-xs text-ink transition-colors hover:border-line-emphasis hover:bg-elevated sm:w-auto sm:px-2.5"
             >
               <Search aria-hidden="true" className="h-3.5 w-3.5 text-ink-body" />
-              <span>Search</span>
-              <kbd className="rounded border border-line-emphasis bg-canvas px-1 py-0.5 font-mono text-[10px] text-ink">
+              <span className="hidden sm:inline">Search</span>
+              <kbd aria-hidden="true" className="hidden rounded border border-line-emphasis bg-canvas px-1 py-0.5 font-mono text-[10px] text-ink sm:inline">
                 ⌘K
               </kbd>
             </button>
@@ -209,7 +210,7 @@ export function Layout() {
               variant="secondary"
               size="sm"
               onClick={() => logout()}
-              icon={<LogOut className="h-3.5 w-3.5" />}
+              icon={<LogOut className="h-3.5 w-3.5" aria-hidden="true" />}
               aria-label="Sign out"
               className="px-2 py-1.5 sm:px-3"
             >
