@@ -130,6 +130,11 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: v2-fleet-benchmark
-          path: benchmark-results/
+          # The fixture repository (≈1,500 files plus `.git`) is kept on the runner for
+          # the logs but not uploaded; the CSV/Prometheus artifacts and the per-shard
+          # logs are what the release record needs.
+          path: |
+            benchmark-results/
+            !benchmark-results/fixture/repo/**
           if-no-files-found: warn
           retention-days: 14
