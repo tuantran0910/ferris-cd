@@ -136,5 +136,6 @@ jobs:
           path: |
             benchmark-results/
             !benchmark-results/fixture/repo/**
+            !benchmark-results/fixture/repo/.git/**
           if-no-files-found: warn
           retention-days: 14
