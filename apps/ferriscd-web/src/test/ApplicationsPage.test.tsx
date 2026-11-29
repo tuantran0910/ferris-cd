@@ -152,7 +152,6 @@ describe("ApplicationsPage (T16.2 & Trap Guard T16.2)", () => {
     expect(await screen.findByText("payments-api")).toBeInTheDocument();
     // `payments-api` is the only prod-us-east application; `checkout-web` is in-cluster.
     expect(screen.queryByText("checkout-web")).not.toBeInTheDocument();
-
   });
 
   it("exposes the cluster filter and can clear a linked-but-empty cluster (T20.5)", async () => {
