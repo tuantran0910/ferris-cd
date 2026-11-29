@@ -195,7 +195,7 @@ pub struct MultiSourceEntry {
     /// Must be a DNS-1123 label and unique within `spec.sources`;
     /// [`ApplicationSpec::validate`] rejects anything else so `$values/...` can never be ambiguous.
     /// That check is offline-only — the CRD schema carries no CEL rule or `pattern` for it (see
-    /// [`validate_source_ref`]) — so the CLI and the controller are what enforce it, before any
+    /// `validate_source_ref`) — so the CLI and the controller are what enforce it, before any
     /// source is fetched.
     #[serde(rename = "ref", default, skip_serializing_if = "Option::is_none")]
     pub ref_name: Option<String>,
@@ -1249,7 +1249,7 @@ impl ApplicationSpec {
     /// exception** (`T20.1`): the `spec.sources[].ref` alias grammar
     /// ([`SpecValidationError::InvalidSourceRef`]) and the duplicate-alias rule
     /// ([`SpecValidationError::DuplicateSourceRef`]) are **offline-only**. The API server does not
-    /// enforce them (see [`validate_source_ref`]), so the CLI and the controller are what reject a
+    /// enforce them (see `validate_source_ref`), so the CLI and the controller are what reject a
     /// malformed or ambiguous alias — and they reject it *before* anything is fetched, because this
     /// function runs first in the controller's pass.
     pub fn validate(&self) -> Result<(), SpecValidationError> {

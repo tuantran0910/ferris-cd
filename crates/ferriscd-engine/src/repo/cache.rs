@@ -25,7 +25,7 @@
 //! [`RepoCache`] provides exactly two things: the per-repository async lock and the
 //! commit-keyed worktree cache. The injected [`GitClient`] owns the acquisition backend; the
 //! `gix`-backed [`super::GixGitClient`] maintains a **persistent per-URL bare mirror / object
-//! store** (see [`super::mirror`]) so repeat materializations of one monorepo do not re-fetch
+//! store** (see `super::mirror`) so repeat materializations of one monorepo do not re-fetch
 //! shared history. That mirror lives under the client's own work root (in `mirrors/<repo_hash>`),
 //! while [`RepoCache`] owns `worktrees/<repo_hash>/<sha>`; the two layouts are disjoint.
 //!

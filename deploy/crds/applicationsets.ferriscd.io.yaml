@@ -602,7 +602,7 @@ spec:
                                 Must be a DNS-1123 label and unique within `spec.sources`;
                                 [`ApplicationSpec::validate`] rejects anything else so `$values/...` can never be ambiguous.
                                 That check is offline-only — the CRD schema carries no CEL rule or `pattern` for it (see
-                                [`validate_source_ref`]) — so the CLI and the controller are what enforce it, before any
+                                `validate_source_ref`) — so the CLI and the controller are what enforce it, before any
                                 source is fetched.
                               nullable: true
                               type: string

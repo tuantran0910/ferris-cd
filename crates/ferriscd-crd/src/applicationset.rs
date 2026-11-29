@@ -160,7 +160,7 @@ pub struct GitFilePattern {
 /// `git` generator: parameter sets read from one repository revision.
 ///
 /// `directories` and `files` are mutually exclusive; both are evaluated through the same
-/// sanitized worktree, the guarded YAML parser ([`ferriscd_engine`]'s `parse_document` budgets), and
+/// sanitized worktree, the guarded YAML parser (`ferriscd_engine`'s `parse_document` budgets), and
 /// a bounded directory walk.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]

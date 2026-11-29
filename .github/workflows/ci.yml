@@ -351,6 +351,12 @@ jobs:
           cargo run --locked -q -p ferriscd-cli -- crd generate --check
           cargo run --locked -q -p ferriscd-cli -- server openapi --check
 
+      - name: Build documentation with intra-doc links enforced
+        env:
+          K8S_OPENAPI_ENABLED_VERSION: "1.35"
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --locked --workspace --no-deps
+
       - name: Check sharded benchmark harness offline
         run: |
           ./benchmarks/scale_250_sharded.sh --self-test

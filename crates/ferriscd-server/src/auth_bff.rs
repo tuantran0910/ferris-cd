@@ -922,7 +922,7 @@ impl Session {
 /// Seals and opens the session cookie with `ChaCha20-Poly1305`.
 ///
 /// Layout: `BASE64URL(nonce || ciphertext || tag)`. The nonce is random per cookie, and
-/// [`SESSION_AAD`] binds the ciphertext to this format so a value sealed for something else cannot be
+/// `SESSION_AAD` binds the ciphertext to this format so a value sealed for something else cannot be
 /// replayed as a session.
 pub struct SessionSealer {
     key: aead::LessSafeKey,

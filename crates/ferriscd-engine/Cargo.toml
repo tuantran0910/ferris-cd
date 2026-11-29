@@ -38,7 +38,7 @@ gix.workspace = true
 jiff.workspace = true
 jsonptr.workspace = true
 k8s-openapi.workspace = true
-kube.workspace = true
+kube = { workspace = true, features = ["client"] }
 # Only linkable behind `opa-policy`; a default build carries no Rego interpreter at all.
 regorus = { workspace = true, optional = true }
 # `T18.4`: the bounded HTTPS registry transport behind `repo::registry`. Encapsulated here exactly

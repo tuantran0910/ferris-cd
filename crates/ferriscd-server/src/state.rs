@@ -574,7 +574,7 @@ impl PublicAuthConfig {
 
 /// Everything the router needs.
 ///
-/// Deliberately a bag of seams: one `AppState` is built by [`crate::Server`] from the shared
+/// Deliberately a bag of seams: one `AppState` is built by `crate::Server` from the shared
 /// [`ferriscd_controller::ControlPlane`], and a test builds one from fakes — the handlers cannot
 /// tell the difference, which is what makes the whole API testable without a cluster.
 #[derive(Clone)]
@@ -704,7 +704,7 @@ impl fmt::Debug for AppState {
 }
 
 impl AppState {
-    /// Builds a state from explicit seams (production: [`AppState::from_control_plane`]).
+    /// Builds a state from explicit seams (production: `AppState::from_control_plane`).
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn new(

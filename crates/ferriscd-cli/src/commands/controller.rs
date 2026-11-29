@@ -324,7 +324,7 @@ pub struct ControllerArgs {
     /// Off by default. When enabled, the `/status` writer is decorated with a notification observer,
     /// and `Application`s opt in **exclusively** through annotations:
     ///
-    ///   notifications.ferriscd.io/subscribe.<trigger>.<service>: <recipient>
+    ///   notifications.ferriscd.io/subscribe.`<trigger>`.`<service>`: `<recipient>`
     ///
     /// where `<trigger>` is one of `on-sync-succeeded`, `on-sync-failed`, `on-health-degraded`,
     /// `on-out-of-sync`, `<service>` is `slack`, `teams`, `pagerduty` or `webhook`, and `<recipient>`
@@ -454,7 +454,7 @@ pub async fn run(args: ControllerArgs) -> Result<()> {
     ferriscd_controller::run_with(run_options(args)).await
 }
 
-/// Maps the parsed flags onto the controller's [`RunOptions`].
+/// Maps the parsed flags onto the controller's `RunOptions`.
 ///
 /// Split out of [`run`] so the flag → controller mapping is testable without a cluster — including
 /// the `T13.3` decision never to forward the single-leader `Lease` name to a sharded replica.

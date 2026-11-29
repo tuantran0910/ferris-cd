@@ -49,7 +49,7 @@ pub type RepoFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, RepoError>> +
 ///
 /// The trait is deliberately free of `gix` types: backends (and fakes) implement it with any
 /// transport or object store. [`GixGitClient`] additionally maintains a **persistent per-URL bare
-/// mirror / object store** (see [`mirror`]) behind these two methods so that materializing many
+/// mirror / object store** (see `mirror`) behind these two methods so that materializing many
 /// commits from one repository does not re-fetch shared history; that optimization is entirely
 /// internal to the backend and is not part of this contract.
 pub trait GitClient: Send + Sync {

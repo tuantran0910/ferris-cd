@@ -28,6 +28,9 @@ gate:
 	cargo clippy --workspace --all-targets -- -D warnings
 	K8S_OPENAPI_ENABLED_VERSION=1.35 cargo clippy -p ferriscd-engine --features test-utils,opa-policy --all-targets -- -D warnings
 	K8S_OPENAPI_ENABLED_VERSION=1.35 cargo clippy -p ferriscd-controller --features opa-policy --all-targets -- -D warnings
+	# Intra-doc links rot silently: `cargo doc` only warns by default, so a broken link in a public
+	# API doc reaches the published docs. `-D warnings` makes it a gate failure instead.
+	K8S_OPENAPI_ENABLED_VERSION=1.35 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
 	cargo run -q -p ferriscd-cli -- crd generate --check
 	cargo run -q -p ferriscd-cli -- server openapi --check
 	cargo test --workspace
