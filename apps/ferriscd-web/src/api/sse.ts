@@ -69,7 +69,7 @@ export class SseParser {
 
 export interface ApplicationStreamOptions {
   baseUrl: string;
-  token: string;
+  token: string | null;
   signal: AbortSignal;
   onSnapshot: (snapshot: ApplicationListView) => void;
   fetchImpl?: typeof fetch;
@@ -78,6 +78,18 @@ export interface ApplicationStreamOptions {
 /** Builds the stream URL without ever putting credentials in it. */
 export function applicationStreamUrl(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, "")}/api/v1/applications/stream`;
+}
+
+function parseFrameJson(data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw new ApiClientError(0, "InvalidStreamFrame", "The live update stream sent malformed JSON.");
+  }
+}
+
+function isApplicationSnapshot(value: unknown): value is ApplicationListView {
+  return typeof value === "object" && value !== null && "items" in value && Array.isArray(value.items);
 }
 
 /**
@@ -93,9 +105,10 @@ export async function openApplicationStream(
   const response = await fetchImpl(applicationStreamUrl(options.baseUrl), {
     headers: {
       Accept: "text/event-stream",
-      Authorization: `Bearer ${options.token}`,
+      ...(options.token === null ? {} : { Authorization: `Bearer ${options.token}` }),
     },
     cache: "no-store",
+    credentials: "same-origin",
     signal: options.signal,
   });
 
@@ -125,15 +138,21 @@ export async function openApplicationStream(
       const text = decoder.decode(value, { stream: true });
       for (const message of parser.push(text)) {
         if (message.event === "applications") {
-          options.onSnapshot(JSON.parse(message.data) as ApplicationListView);
+          const snapshot = parseFrameJson(message.data);
+          if (!isApplicationSnapshot(snapshot)) {
+            throw new ApiClientError(0, "InvalidStreamFrame", "The live update stream sent an invalid snapshot.");
+          }
+          options.onSnapshot(snapshot);
         } else if (message.event === "error") {
-          const body = JSON.parse(message.data) as {
-            error?: { code?: string; message?: string };
-          };
+          const body = parseFrameJson(message.data) as {
+            error?: { code?: unknown; message?: unknown };
+          } | null;
           throw new ApiClientError(
             0,
-            body.error?.code ?? "StreamError",
-            body.error?.message ?? "The live update stream reported an error.",
+            typeof body?.error?.code === "string" ? body.error.code : "StreamError",
+            typeof body?.error?.message === "string"
+              ? body.error.message
+              : "The live update stream reported an error.",
           );
         }
       }

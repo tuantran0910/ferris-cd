@@ -20,6 +20,7 @@ import { Button } from "../ui/Button";
 export function LoginScreen() {
   const {
     baseUrl,
+    authMode,
     authNotice,
     login,
     ssoAvailable,
@@ -126,6 +127,12 @@ export function LoginScreen() {
           </div>
         )}
 
+        {authMode === "deny-all" && (
+          <p role="status" className="mt-6 text-sm text-ink-body">
+            Sign-in is disabled on this server. Contact your administrator for access.
+          </p>
+        )}
+
         {showSsoButton && (
           <div className="mt-6 space-y-3">
             <Button
@@ -172,7 +179,7 @@ export function LoginScreen() {
                 htmlFor="ferriscd-token"
                 className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-body"
               >
-                <KeyRound className="h-3.5 w-3.5 text-ink-muted" />
+                <KeyRound className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
                 Kubernetes Bearer Token
               </label>
               <input
@@ -193,7 +200,7 @@ export function LoginScreen() {
                 htmlFor="ferriscd-api-url"
                 className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-ink-body"
               >
-                <Server className="h-3.5 w-3.5 text-ink-muted" />
+                <Server className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
                 API Server URL{" "}
                 <span className="font-normal text-ink-subtle">
                   (optional — leave blank for same-origin)
