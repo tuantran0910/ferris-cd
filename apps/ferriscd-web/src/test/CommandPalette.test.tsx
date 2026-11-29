@@ -173,7 +173,7 @@ describe("CommandPalette (T17.3)", () => {
     );
     await user.click(await screen.findByTestId("palette-item-cluster-in-cluster"));
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent("/?q=in-cluster"),
+      expect(screen.getByTestId("location")).toHaveTextContent("/?cluster=in-cluster"),
     );
   });
 
@@ -242,7 +242,7 @@ describe("CommandPalette (T17.3)", () => {
     renderPalette();
     await user.keyboard("{Control>}k{/Control}");
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
-    await user.click(screen.getByTestId("modal-outside"));
+    await user.click(screen.getByTestId("modal-backdrop"));
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
     );

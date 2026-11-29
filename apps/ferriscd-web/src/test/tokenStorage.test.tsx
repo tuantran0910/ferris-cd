@@ -83,7 +83,7 @@ describe("Token storage & auth security (Trap Guard T16.1)", () => {
     render(<App clientOverride={createMockApiClient()} />);
 
     await user.type(
-      screen.getByLabelText(/Kubernetes Bearer Token/i),
+      await screen.findByLabelText(/Kubernetes Bearer Token/i),
       "valid-session-token-123",
     );
     await user.clear(screen.getByLabelText(/API Server URL/i));
@@ -106,7 +106,7 @@ describe("Token storage & auth security (Trap Guard T16.1)", () => {
 
     render(<App clientOverride={mockClient} />);
 
-    const tokenField = screen.getByLabelText(/Kubernetes Bearer Token/i);
+    const tokenField = await screen.findByLabelText(/Kubernetes Bearer Token/i);
     await user.type(tokenField, "valid-session-token-123");
     await user.click(screen.getByRole("button", { name: /Sign In/i }));
 

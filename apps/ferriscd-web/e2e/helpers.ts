@@ -11,11 +11,13 @@ export async function signIn(page: Page): Promise<void> {
   await mockApi(page);
   await page.goto("/");
   const token = page.locator('input[name="token"]');
-  if (await token.count()) {
+  const navigation = page.getByRole("navigation", { name: "Primary" });
+  await expect(token.or(navigation).first()).toBeVisible();
+  if (await token.isVisible()) {
     await token.fill("dev");
     await page.getByRole("button", { name: /sign in/i }).click();
   }
-  await expect(page.getByRole("navigation", { name: "Primary" })).toBeVisible();
+  await expect(navigation).toBeVisible();
 }
 
 export async function openApplication(page: Page): Promise<void> {

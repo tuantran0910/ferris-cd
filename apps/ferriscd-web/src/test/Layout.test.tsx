@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -110,7 +110,7 @@ describe("Layout accessibility (T17.3)", () => {
     const view = renderShell();
     expect(document.documentElement.dataset.themeMode).toBe("system");
     query.matches = true;
-    listener?.();
+    act(() => listener?.());
     expect(document.documentElement.dataset.theme).toBe("light");
 
     view.unmount();

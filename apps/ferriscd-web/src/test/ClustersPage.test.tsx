@@ -96,7 +96,7 @@ describe("ClustersPage (T17.3)", () => {
 
     const card = await screen.findByTestId("cluster-card-prod-us-east");
     await user.click(within(card).getByRole("link", { name: "prod-us-east" }));
-    expect(screen.getByTestId("location")).toHaveTextContent("/?q=prod-us-east");
+    expect(screen.getByTestId("location")).toHaveTextContent("/?cluster=prod-us-east");
     expect(screen.getByText("applications-list")).toBeInTheDocument();
   });
 

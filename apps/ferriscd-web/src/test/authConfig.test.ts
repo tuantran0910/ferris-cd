@@ -42,13 +42,20 @@ describe("auth config interpretation (T19.2)", () => {
     expect(normalizeAuthMode(undefined)).toBe("unknown");
   });
 
-  it("offers SSO only when the server publishes an issuer", () => {
+  it("offers SSO only when the server publishes both an issuer and a client id", () => {
     expect(supportsSso(oidc)).toBe(true);
     expect(supportsSso(config({ authMode: "oidc" }))).toBe(false);
-    expect(supportsSso(config({ authMode: "token-review-or-oidc", issuer: "https://idp" }))).toBe(
-      true,
-    );
-    expect(supportsSso(config({ authMode: "token-review", issuer: "https://idp" }))).toBe(false);
+    // An issuer alone cannot complete a PKCE authorize/token exchange: the client id is required.
+    expect(supportsSso(config({ authMode: "oidc", issuer: "https://idp" }))).toBe(false);
+    expect(supportsSso(config({ authMode: "oidc", clientId: "ferriscd-web" }))).toBe(false);
+    expect(
+      supportsSso(
+        config({ authMode: "token-review-or-oidc", issuer: "https://idp", clientId: "ferriscd-web" }),
+      ),
+    ).toBe(true);
+    expect(
+      supportsSso(config({ authMode: "token-review", issuer: "https://idp", clientId: "ferriscd-web" })),
+    ).toBe(false);
   });
 
   it("keeps the token form available exactly in the two token modes", () => {

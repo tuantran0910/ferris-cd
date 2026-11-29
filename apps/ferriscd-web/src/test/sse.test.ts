@@ -105,6 +105,21 @@ describe("openApplicationStream", () => {
       }),
     ).rejects.toMatchObject({ code: "BackendUnavailable" });
   });
+
+  it.each(["{broken JSON", "null", '{"items":{}}'])(
+    "rejects an invalid application frame without publishing a snapshot: %s",
+    async (body) => {
+      const onSnapshot = vi.fn();
+      await expect(openApplicationStream({
+        baseUrl: "https://ferriscd.example.com",
+        token: null,
+        signal: new AbortController().signal,
+        onSnapshot,
+        fetchImpl: async () => new Response(`event: applications\ndata: ${body}\n\n`),
+      })).rejects.toMatchObject({ code: "InvalidStreamFrame" });
+      expect(onSnapshot).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("application stream retry policy", () => {

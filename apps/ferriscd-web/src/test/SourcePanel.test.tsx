@@ -19,7 +19,7 @@ function sourceCard(app: ApplicationSummary): HTMLElement {
 }
 
 describe("SourcePanel repository affordances", () => {
-  it("opens a local repository through a file:// link", () => {
+  it("shows local repositories as text rather than file links", () => {
     const local: ApplicationSummary = {
       ...sampleApps[0]!,
       source: { ...sampleApps[0]!.source, repoUrl: "/tmp/demo-repo" },
@@ -29,8 +29,8 @@ describe("SourcePanel repository affordances", () => {
     expect(within(card).getByText("local")).toBeInTheDocument();
     expect(within(card).getByText("demo-repo")).toBeInTheDocument();
     expect(
-      within(card).getByRole("link", { name: /open repository demo-repo/i }),
-    ).toHaveAttribute("href", "file:///tmp/demo-repo");
+      within(card).queryByRole("link", { name: /open repository demo-repo/i }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not label an SSH remote as a local checkout", () => {

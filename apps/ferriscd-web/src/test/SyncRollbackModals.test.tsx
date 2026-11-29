@@ -295,6 +295,8 @@ describe("SyncModal & RollbackModal (T16.4 & Trap Guard T16.4)", () => {
     await user.click(screen.getByRole("button", { name: /Confirm Sync/i }));
 
     // Request in flight: Escape must not silently dismiss the dialog.
+    expect(screen.getByRole("button", { name: /close sync modal/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await user.keyboard("{Escape}");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
