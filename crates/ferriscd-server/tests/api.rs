@@ -1181,6 +1181,9 @@ async fn the_diff_payload_carries_policy_violations() {
 
 /// A pipeline that cannot preview must not answer "everything is synced": the trait's default
 /// implementation refuses, and that refusal reaches the client as an error.
+///
+/// The refusal is deterministic — no retry can wire a pipeline — so it is a `422`, the same
+/// terminal mapping every other `ReconcileError::Invalid` gets, not a retryable `502`.
 #[tokio::test]
 async fn a_pipeline_without_diff_support_refuses_instead_of_inventing_a_result() {
     let pipeline: Arc<dyn SyncPipeline> =
@@ -1195,7 +1198,8 @@ async fn a_pipeline_without_diff_support_refuses_instead_of_inventing_a_result()
         "/api/v1/applications/ferriscd-system/payment-api/diff",
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "Unprocessable");
     assert!(
         body["error"]["message"]
             .as_str()
