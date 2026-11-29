@@ -9,7 +9,7 @@
 //! * A handle owns its [`kube::Client`], its own [`DiscoveryCache`] (the API surface and the
 //!   Kubernetes version are per cluster: a remote cluster may run a different minor version, and a
 //!   kind the control plane serves may be absent there) and its own
-//!   [`ImpersonationPool`](crate::impersonation::ImpersonationPool) — i.e. **one** HTTP/TLS
+//!   [`ImpersonationPool`] — i.e. **one** HTTP/TLS
 //!   connector per cluster, shared by every impersonated identity on it (`T12.3`).
 //! * [`ClusterSecret`] is the parsed form of a `ferriscd.io/secret-type=cluster` `Secret`: API
 //!   server URL, CA bundle, and static auth (bearer token, client certificate, or a full
@@ -1154,7 +1154,7 @@ impl ClusterLifecycleEvent {
 /// `handles` is exactly the `DashMap<ClusterName, Arc<ClusterHandle>>` the milestone specifies;
 /// `materials` holds the parsed `Secret` each handle was built from, so an unchanged `Secret` never
 /// rebuilds a connector and a changed one always does. Both maps are only ever written through
-/// [`Self::store`] / [`Self::remove`], so they cannot drift apart.
+/// `Self::store` / `Self::remove`, so they cannot drift apart.
 pub struct ClusterManager {
     handles: DashMap<ClusterName, Arc<ClusterHandle>>,
     materials: DashMap<ClusterName, ClusterSecret>,

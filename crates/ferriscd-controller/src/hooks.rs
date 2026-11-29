@@ -56,7 +56,7 @@ use crate::sync::DeleteOutcome;
 
 /// The three cluster side effects a hook needs, as a seam.
 ///
-/// Production is [`crate::sync::PassHooks`]: the sync pipeline wrapped around one pass's
+/// Production is `crate::sync::PassHooks`: the sync pipeline wrapped around one pass's
 /// `Applier`/`ClusterStateReader`/`DiscoveryCache`. Tests script every verdict, so the hook
 /// lifecycle — including the async `404` wait — is provable without a cluster.
 ///

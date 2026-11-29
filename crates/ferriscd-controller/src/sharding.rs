@@ -52,7 +52,7 @@
 //! * It does not partition `AppProject`s, cluster registrations or repository credentials: those are
 //!   cheap, shared, read-on-demand lookups.
 //! * It does not shard the *status* writer or the queue: each replica still owns its own
-//!   [`kube_runtime::Controller`] per watched namespace, and filters its stream.
+//!   `kube_runtime::Controller` per watched namespace, and filters its stream.
 
 use std::fmt;
 

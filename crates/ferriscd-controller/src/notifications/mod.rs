@@ -54,7 +54,7 @@
 //!   no reconcile (asserted against [`crate::predicate::composite_hash`]).
 //! * Channel `Secret` values live in [`NotificationChannel`], whose `Debug` prints neither the URL's
 //!   query string nor the HMAC/routing key; payloads are built from the redacted
-//!   [`NotificationContext`](template::NotificationContext) only.
+//!   [`template::NotificationContext`] only.
 //! * Destinations are validated by [`ssrf`] (HTTPS-only, private/link-local/metadata refusal, IPv4-
 //!   mapped IPv6 canonicalisation), redirects are never followed, and the production client pins the
 //!   validated address at DNS time.
@@ -246,7 +246,7 @@ impl Subscription {
 ///
 /// Carried out of [`subscription_parse`] instead of being logged there, because the parser runs on
 /// every reconcile pass: logging at the parse site would emit the same warning every 180 s forever
-/// for a typo nobody fixes (finding **R1-M7**). [`Notifier`](observer::Notifier) is what decides how
+/// for a typo nobody fixes (finding **R1-M7**). [`observer::Notifier`] is what decides how
 /// often to say it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MalformedSubscription {

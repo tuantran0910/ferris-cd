@@ -465,7 +465,7 @@ impl ClusterStateReader {
     /// `/status` never churns.
     ///
     /// Namespace existence is probed at most once per distinct namespace for the whole pass
-    /// (see [`NamespaceVerdicts`]).
+    /// (see `NamespaceVerdicts`).
     ///
     /// # Errors
     ///

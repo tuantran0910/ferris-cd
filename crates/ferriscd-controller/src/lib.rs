@@ -627,7 +627,7 @@ pub async fn run_with(options: RunOptions) -> anyhow::Result<()> {
 /// in-process API server (`T14.1`, ADR-002).
 ///
 /// This is the answer to finding C9: `GET .../diff` renders, diffs and reads live state through
-/// the *same* [`InventorySyncPipeline`](crate::sync::InventorySyncPipeline) — and therefore the
+/// the *same* [`crate::sync::InventorySyncPipeline`] — and therefore the
 /// same `RepoCache`, renderer cache, `ClusterManager`, `DiscoveryCache` and `DryRunEvaluator` — that
 /// the next reconcile will use. Nothing is duplicated and nothing is persisted: a preview is
 /// computed on demand and thrown away, which is why `Application.status` never has to hold rendered

@@ -3,7 +3,7 @@
 //! # Why delivery is a separate task
 //!
 //! Everything in this module can block on the network. It runs on its own Tokio task fed by a
-//! bounded channel (`try_send`, capacity [`DEFAULT_QUEUE_CAPACITY`]), so:
+//! bounded channel (`try_send`, capacity `DEFAULT_QUEUE_CAPACITY`), so:
 //!
 //! * a hung Slack endpoint delays the *notifications*, never a reconcile pass (the `T19.4`
 //!   non-functional requirement), and
@@ -173,7 +173,7 @@ impl ChannelSource for StaticChannelSource {
 ///
 /// The `Api<Secret>` is namespaced, so no code path here can request a cluster-wide `Secret` list; the
 /// label selector narrows it to `ferriscd.io/secret-type=notifications`. The list is cached for
-/// [`Self::cache_ttl`] so a burst of notifications resolves against one API read instead of one per
+/// `Self::cache_ttl` so a burst of notifications resolves against one API read instead of one per
 /// delivery, and a rotated channel `Secret` is picked up at the next refresh.
 pub struct SecretChannelSource {
     api: Api<Secret>,
