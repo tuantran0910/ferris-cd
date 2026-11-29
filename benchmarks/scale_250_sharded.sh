@@ -49,6 +49,7 @@ DRIFT_HEAL_TIMEOUT_SECS=180
 BUILD_PROFILE="release"
 PRINT_PARTITION=0
 PRINT_CARDINALITY_LIMIT=0
+SOAK_COMMIT_TEST_DIR=""
 KEEP_FLEET=0
 FLEET_STARTED=0
 CLEANED_UP=0
@@ -138,10 +139,18 @@ parse_args() {
       --keep-fleet) KEEP_FLEET=1; shift ;;
       --print-partition) PRINT_PARTITION=1; shift ;;
       --print-cardinality-limit) PRINT_CARDINALITY_LIMIT=1; shift ;;
+      --soak-commit-test) [[ $# -ge 2 ]] || { log_err "--soak-commit-test requires a directory"; exit 2; }; SOAK_COMMIT_TEST_DIR="$2"; shift 2 ;;
       -h|--help) usage; exit 0 ;;
       *) log_err "Unknown option: $1"; usage; exit 2 ;;
     esac
   done
+
+  # A heal window longer than the injection interval would let the next injection
+  # overwrite an unresolved drift before its failure row is written.
+  if [[ "$DRIFT_HEAL_TIMEOUT_SECS" -ge "$DRIFT_INTERVAL_SECS" ]]; then
+    log_err "--drift-heal-timeout (${DRIFT_HEAL_TIMEOUT_SECS}s) must be shorter than --drift-interval (${DRIFT_INTERVAL_SECS}s)"
+    exit 2
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -400,9 +409,9 @@ soak_commit() {
     bucket=$(( (i - 1) / BUCKET_SIZE ))
     local cm="${work_dir}/repo/apps/bucket-${bucket}/bench-app-${idx}/05-configmaps.yaml"
     [[ -f "$cm" ]] || continue
-    # Touch one fixture file per commit (5 of the 250 applications), so the write
-    # volume stays bounded. That file holds 6 ConfigMap documents, so a commit moves
-    # 30 objects — still bounded, and every one of them is a real revision change.
+    # Touch one fixture file per commit — 5 of the 250 applications at the default
+    # size. Each touched file holds 6 ConfigMap documents, so one commit moves 30
+    # objects: bounded, and every one of them is a real revision change.
     if [[ $((i % 50)) -eq 0 ]]; then
       # Rewrite an **existing** key: appending a new one on every commit creates a
       # duplicate mapping key, which the guarded YAML parser correctly refuses (the
@@ -450,16 +459,27 @@ soak_drift() {
   # Synchronous delete: the heal clock must start only once the object is really
   # gone. An async `--wait=false` delete that has not landed yet would make the
   # next probe read the intact object and record a 0-second "heal".
-  if kubectl delete "configmap/bench-app-${idx}-cm-01" \
+  if ! kubectl delete "configmap/bench-app-${idx}-cm-01" \
       -n "ferriscd-bench-app-${idx}" --ignore-not-found=false \
-      --wait=true --timeout=30s >/dev/null 2>&1 \
-    && ! kubectl get "configmap/bench-app-${idx}-cm-01" \
-      -n "ferriscd-bench-app-${idx}" >/dev/null 2>&1; then
-    printf 'apps/bench-app-%s\n' "$idx"
+      --wait=true --timeout=30s >/dev/null 2>&1; then
+    log_err "Out-of-band drift injection on bench-app-${idx} failed; it is not counted as a measurement."
+    return 1
+  fi
+  # `--ignore-not-found -o name` prints nothing for a missing object; a *failed*
+  # read prints nothing either but fails, so the two are distinguishable.
+  local still_there
+  still_there="$(kubectl get "configmap/bench-app-${idx}-cm-01" \
+    -n "ferriscd-bench-app-${idx}" --ignore-not-found -o name 2>/dev/null)" || {
+    log_err "Out-of-band drift injection on bench-app-${idx} could not be confirmed."
+    return 1
+  }
+  if [[ -n "$still_there" ]]; then
+    # Already recreated (sub-second drift healing): nothing to measure, not a failure.
+    log_info "bench-app-${idx} was recreated before the drift probe could observe it."
     return 0
   fi
-  log_err "Out-of-band drift injection on bench-app-${idx} failed; it is not counted as a measurement."
-  return 1
+  printf 'apps/bench-app-%s\n' "$idx"
+  return 0
 }
 
 # ---------------------------------------------------------------------------
@@ -583,10 +603,12 @@ run_self_test() {
     ruby -ryaml -e \"d=YAML.load_stream(File.read('${test_dir}/dryrun/dryrun/applicationsets/bench-set-1.yaml')).compact.first; abort unless d['kind']=='ApplicationSet'; abort unless d.dig('spec','template','spec','project')=='bench-scale'\""
   check "the histogram quantile math is reused unchanged from the v1.0 harness" bash -c "
     grep -q 'compute_histogram_quantile' '${SCRIPT_DIR}/scale_250_sharded.sh'"
-  check "the soak-commit rewrite keeps the fixture YAML valid and changes every copy" bash -c "
-    f='${test_dir}/dryrun/dryrun/repo/apps/bucket-0/bench-app-01/05-configmaps.yaml'
-    sed -i.bak 's|^  BENCHMARK_SUITE: .*|  BENCHMARK_SUITE: \"scale-v1-commit-test\"|' \"\$f\" && rm -f \"\$f.bak\"
-    ruby -ryaml -e 'd=YAML.load_stream(File.read(ARGV[0])).compact; abort unless d.length == 6; abort unless d.all? { |x| x[\"data\"][\"BENCHMARK_SUITE\"] == \"scale-v1-commit-test\" }' \"\$f\""
+  check "soak_commit rewrites the fixture in place and leaves valid YAML" bash -c "
+    '${SCRIPT_DIR}/scale_250_sharded.sh' --dry-run --apps 50 --results-dir '${test_dir}/commit' >/dev/null 2>&1 &&
+    '${SCRIPT_DIR}/scale_250_sharded.sh' --apps 50 --soak-commit-test '${test_dir}/commit/dryrun' >/dev/null 2>&1 &&
+    f='${test_dir}/commit/dryrun/repo/apps/bucket-0/bench-app-50/05-configmaps.yaml' &&
+    ruby -ryaml -e 'd=YAML.load_stream(File.read(ARGV[0])).compact; abort unless d.length == 6; abort unless d.all? { |x| x[\"data\"][\"BENCHMARK_SUITE\"].to_s.start_with?(\"scale-v1-commit-\") }' \"\$f\" &&
+    git -C '${test_dir}/commit/dryrun/repo' log --oneline -1 | grep -q 'soak:'"
 
   printf '\nself-test: %d passed, %d failed\n' "$passed" "$failed"
   [[ "$failed" -eq 0 ]]
@@ -623,9 +645,11 @@ run_dry_run() {
 
 delete_benchmark_fleet() {
   local with_namespaces="${1:-yes}"
-  # Destructive and cluster-wide (`-A`), and reachable from the EXIT trap: the
-  # safety guard is asserted here, not only on the paths that call it by design.
-  require_kind_context
+  # Destructive and cluster-wide (`-A`), and reachable from the EXIT trap. The
+  # guard must `return` explicitly: the trap calls this as `delete_benchmark_fleet
+  # ... || true`, and a failed left-hand operand of `||` disables `errexit` for the
+  # whole function body — a bare call would fall through to the deletes.
+  require_kind_context || return 1
   # The `ApplicationSet` cleanup finalizer (and the `Application` finalizers) only run
   # while a controller with the matching feature enabled is running. The benchmark
   # stops its controllers on exit, so the finalizers are removed explicitly here —
@@ -715,14 +739,39 @@ delete_benchmark_fleet() {
   fi
 }
 
+count_or_zero() {
+  # `wc -l` of a failed `kubectl` is an empty string, and `pipefail` would abort the
+  # caller; a count that cannot be read is reported as `-1` (unknown), not `0`.
+  local out
+  if out="$("$@" 2>/dev/null)"; then
+    printf '%s\n' "$out" | awk 'NF { n++ } END { print n + 0 }'
+  else
+    printf '%s\n' -1
+  fi
+}
+
 run_cleanup() {
-  require_kind_context
+  # `delete_benchmark_fleet` asserts the kind guard itself.
   delete_benchmark_fleet yes
 
-  local leftovers
-  leftovers="$(kubectl get applications.ferriscd.io,applicationsets.ferriscd.io     -n "$CONTROL_PLANE_NS" -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}"     -o name 2>/dev/null | wc -l | tr -d ' ')"
+  local leftovers=0 unknown=0 count
+  for resource in applications.ferriscd.io applicationsets.ferriscd.io appprojects.ferriscd.io; do
+    count="$(count_or_zero kubectl get "$resource" -n "$CONTROL_PLANE_NS" \
+      -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" -o name)"
+    [[ "$count" -lt 0 ]] && unknown=1
+    leftovers=$(( leftovers + (count > 0 ? count : 0) ))
+  done
+  count="$(count_or_zero kubectl get namespaces \
+    -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" -o name)"
+  [[ "$count" -lt 0 ]] && unknown=1
+  leftovers=$(( leftovers + (count > 0 ? count : 0) ))
+
+  if [[ "$unknown" -eq 1 ]]; then
+    log_err "Benchmark cleanup could not be verified (a cluster read failed)."
+    return 1
+  fi
   if [[ "$leftovers" -ne 0 ]]; then
-    log_err "Benchmark cleanup incomplete: ${leftovers} object(s) still present in '${CONTROL_PLANE_NS}'."
+    log_err "Benchmark cleanup incomplete: ${leftovers} object(s) still present."
     return 1
   fi
   log_pass "Benchmark cleanup complete."
@@ -859,10 +908,24 @@ run_live_benchmark() {
     for ((shard = 0; shard < SHARD_COUNT; shard++)); do
       local pid="${CONTROLLER_PIDS[$shard]}"
       local rss_kb fd_count
+      if ! kill -0 "$pid" 2>/dev/null; then
+        # A shard that exited mid-soak must not keep reporting plausible numbers.
+        if [[ "${SHARD_DIED:-0}" -eq 0 ]]; then
+          log_err "Shard ${shard} (pid ${pid}) exited during the soak."
+        fi
+        SHARD_DIED=1
+      fi
       rss_kb="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)"
       [[ "$rss_kb" =~ ^[0-9]+$ ]] || rss_kb=-1
-      fd_count="$(lsof -n -P -p "$pid" 2>/dev/null | awk 'NR > 1 && $4 ~ /^[0-9]/ { c++ } END { print c + 0 }' || true)"
-      [[ "$fd_count" =~ ^[0-9]+$ ]] || fd_count=-1
+      local fd_out
+      if fd_out="$(lsof -n -P -p "$pid" 2>/dev/null)"; then
+        fd_count="$(printf '%s\n' "$fd_out" | awk 'NR > 1 && $4 ~ /^[0-9]/ { c++ } END { print c + 0 }')"
+      else
+        # `lsof` missing, denied, or the process gone: a failed probe is `-1`, never
+        # `0` (an `awk` over an empty stream would otherwise print 0 and count as a
+        # healthy sample).
+        fd_count=-1
+      fi
       local api_seconds
       api_seconds="$(curl -fsS --max-time 10 -o /dev/null -w '%{time_total}' \
         "http://127.0.0.1:${API_BASE_PORT}/api/v1/applications" 2>/dev/null || printf 'nan')"
@@ -876,10 +939,13 @@ run_live_benchmark() {
     fi
 
     if [[ $((elapsed - last_drift)) -ge "$DRIFT_INTERVAL_SECS" ]] \
-        && [[ $((elapsed - last_commit)) -ge 5 ]]; then
+        && [[ $((elapsed - last_commit)) -ge 5 ]] \
+        && [[ $((soak_secs - elapsed)) -gt "$DRIFT_HEAL_TIMEOUT_SECS" ]]; then
       last_drift="$elapsed"
       local drift_app
-      drift_app="$(soak_drift "$work_dir" "$drift_injected_count" | tail -1)"
+      # A failed injection must not abort the soak: the pipeline status would trip
+      # `errexit` inside the assignment and the run would end without a summary.
+      drift_app="$(soak_drift "$work_dir" "$drift_injected_count" | tail -1)" || drift_app=""
       local app_idx
       app_idx="$(printf '%s' "$drift_app" | sed -n 's#.*/bench-app-\([0-9]*\).*#\1#p')"
       if [[ -n "$app_idx" ]]; then
@@ -1043,6 +1109,13 @@ run_live_benchmark() {
       verdict="FAIL"
       violations+=("shard ${shard} has no file-descriptor telemetry")
     fi
+    # On an acceptance-length run, a shard that stopped being sampled must not get a
+    # free pass just because the samples it did produce look flat.
+    local expected_samples=$(( (soak_secs - warmup_secs) / SAMPLE_INTERVAL_SECS ))
+    if [[ "$soak_secs" -ge 1200 && "$fd_samples" -lt $(( expected_samples * 8 / 10 )) ]]; then
+      verdict="FAIL"
+      violations+=("shard ${shard} collected ${fd_samples}/${expected_samples} FD samples")
+    fi
     # An FD/RSS *leak* needs a long enough window to tell a trend from connection
     # churn; a short smoke run reports the delta but does not judge it. The
     # acceptance run (60 min, 30 s samples) has ~110 samples per shard.
@@ -1060,17 +1133,38 @@ run_live_benchmark() {
       'NR>1 && $3==s && $2>=lo && $4 ~ /^[0-9]+$/ { if ($4 > m) m=$4 } END { print (m == "" ? 0 : m) }' "$csv_file")"
     printf 'shard_%d_rss_first_half_peak_kb: %s\n' "$shard" "$first_half_peak" >> "$summary"
     printf 'shard_%d_rss_second_half_peak_kb: %s\n' "$shard" "$second_half_peak" >> "$summary"
-    if [[ "$rss_samples" -ge "$MIN_LEAK_SAMPLES" && "$first_half_peak" -gt 0 ]] \
-        && awk -v a="$first_half_peak" -v b="$second_half_peak" -v pct="$MAX_RSS_GROWTH_PCT" \
-        'BEGIN { exit !(((b - a) / a) * 100.0 > pct) }'; then
-      verdict="FAIL"
-      violations+=("shard ${shard} RSS grew more than ${MAX_RSS_GROWTH_PCT}% between the two soak halves")
+    if [[ "$rss_samples" -ge "$MIN_LEAK_SAMPLES" ]]; then
+      if [[ "$first_half_peak" -le 0 || "$second_half_peak" -le 0 ]]; then
+        verdict="FAIL"
+        violations+=("shard ${shard} has no RSS telemetry in one soak half")
+      elif awk -v a="$first_half_peak" -v b="$second_half_peak" -v pct="$MAX_RSS_GROWTH_PCT" \
+          'BEGIN { exit !(((b - a) / a) * 100.0 > pct) }'; then
+        verdict="FAIL"
+        violations+=("shard ${shard} RSS grew more than ${MAX_RSS_GROWTH_PCT}% between the two soak halves")
+      fi
     fi
   done
 
   local api_p95
   api_p95="$(awk -F, 'NR>1 && $6 ~ /^[0-9.]+$/ { print $6 }' "$csv_file" | sort -g | awk '{ v[NR]=$1 } END { if (NR==0) { print "N/A" } else { i=int(0.95*NR)+1; if (i>NR) i=NR; printf "%.4f", v[i] } }')"
   printf 'api_applications_p95_seconds: %s\n' "$api_p95" >> "$summary"
+
+  # Inventory fidelity (`0 dropped/corrupted inventory entries`): every application
+  # must still report exactly the resources its bundle declares.
+  local bad_inventory
+  if bad_inventory="$(kubectl get applications.ferriscd.io -n "$CONTROL_PLANE_NS" \
+      -l "${BENCHMARK_LABEL_KEY}=${BENCHMARK_LABEL_VAL}" \
+      -o jsonpath='{range .items[*]}{.status.inventory[*].key}{"\n"}{end}' 2>/dev/null \
+      | awk -v expected="$RESOURCES_PER_APP" 'NF != expected { bad++ } END { print bad + 0 }')"; then
+    :
+  else
+    bad_inventory=-1
+  fi
+  printf 'applications_with_unexpected_inventory: %s\n' "$bad_inventory" >> "$summary"
+  if [[ "$bad_inventory" -ne 0 ]]; then
+    verdict="FAIL"
+    violations+=("${bad_inventory} application(s) report an unexpected inventory size")
+  fi
 
   local drift_max
   drift_max="$(awk -F, 'NR>1 && $4 ~ /^[0-9]+$/ { if ($4 > m) m=$4 } END { print (m == "" ? "N/A" : m) }' "$drift_file")"
@@ -1088,9 +1182,16 @@ run_live_benchmark() {
   drift_healed="$(awk -F, 'NR>1 && $4 ~ /^[0-9]+$/ { n++ } END { print (n == "" ? 0 : n) }' "$drift_file")"
   printf 'drift_injections: %s\n' "$drift_injected" >> "$summary"
   printf 'drift_heals: %s\n' "$drift_healed" >> "$summary"
+  # Fail closed only when the soak was long enough for at least one injection to fit
+  # (`interval + heal window`). A deliberately short smoke run records that the heal
+  # latency was not measured instead of failing on a schedule it could not keep.
   if [[ "$drift_injected" -eq 0 ]]; then
-    verdict="FAIL"
-    violations+=("no out-of-band drift was injected: heal latency was not measured")
+    if [[ "$soak_secs" -ge $(( DRIFT_INTERVAL_SECS + DRIFT_HEAL_TIMEOUT_SECS )) ]]; then
+      verdict="FAIL"
+      violations+=("no out-of-band drift was injected: heal latency was not measured")
+    else
+      printf 'drift_heal: not measured (soak shorter than the injection schedule)\n' >> "$summary"
+    fi
   fi
   if [[ "$drift_healed" -lt "$drift_injected" ]]; then
     verdict="FAIL"
@@ -1101,6 +1202,11 @@ run_live_benchmark() {
   if [[ "$cardinality_max" -gt "$cardinality_limit" ]]; then
     verdict="FAIL"
     violations+=("metric family cardinality ${cardinality_max} > ${cardinality_limit}")
+  fi
+
+  if [[ "${SHARD_DIED:-0}" -eq 1 ]]; then
+    verdict="FAIL"
+    violations+=("at least one controller shard exited during the soak")
   fi
 
   local panic_lines=0 shard
@@ -1147,6 +1253,11 @@ main() {
   fi
   if [[ "$PRINT_CARDINALITY_LIMIT" -eq 1 ]]; then
     cardinality_limit_for "$APP_COUNT"
+    return 0
+  fi
+  if [[ -n "$SOAK_COMMIT_TEST_DIR" ]]; then
+    # Offline seam: run the real soak-commit rewrite against a generated fixture.
+    soak_commit "$SOAK_COMMIT_TEST_DIR" >/dev/null
     return 0
   fi
 
