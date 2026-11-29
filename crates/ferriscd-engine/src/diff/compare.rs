@@ -206,6 +206,22 @@ impl ResourceDiff {
         predicted: &Value,
         rules: &IgnoreRuleSet,
     ) -> Self {
+        // Fast path: byte-identical documents cannot differ after redaction, volatile-metadata
+        // stripping, or ignore rules — those transforms are applied to both sides identically, so an
+        // equal pair stays equal and the diff would be empty. Skipping the two clones (a full
+        // deserialize-scale copy of every managed object) is what keeps an unchanged fleet cheap,
+        // and the answer is still the honest `Synced` the slow path would produce. No `Secret`
+        // material can leak: the result carries no field changes at all.
+        if live == predicted {
+            return Self::assemble(
+                key.clone(),
+                DiffStatus::Synced,
+                Vec::new(),
+                Vec::new(),
+                false,
+            );
+        }
+
         let mut live_document = live.clone();
         let mut predicted_document = predicted.clone();
 
@@ -267,6 +283,42 @@ mod tests {
 
     fn deployment_key() -> ResourceKey {
         ResourceKey::new("apps", "Deployment", Some("payments".to_owned()), "api")
+    }
+
+    #[test]
+    fn identical_documents_take_the_fast_path_and_report_synced() {
+        // A pair that differs only in volatile metadata (`resourceVersion`, `managedFields`) is
+        // *not* byte-identical here, so this asserts the fast path on truly equal input; the slow
+        // path still strips volatility (covered by the tests below).
+        let object = live_deployment();
+        let diff = ResourceDiff::compare(
+            &deployment_key(),
+            &object,
+            &object.clone(),
+            &IgnoreRuleSet::default(),
+        );
+        assert_eq!(diff.status(), &DiffStatus::Synced);
+        assert!(diff.changes().is_empty());
+        assert!(!diff.is_truncated());
+    }
+
+    #[test]
+    fn a_secret_with_equal_documents_never_exposes_its_payload_through_the_fast_path() {
+        let key = ResourceKey::new("", "Secret", Some("payments".to_owned()), "db");
+        let secret = json!({
+            "apiVersion": "v1",
+            "kind": "Secret",
+            "metadata": { "name": "db", "namespace": "payments" },
+            "data": { "password": "c3VwZXItc2VjcmV0" },
+        });
+        let diff = ResourceDiff::compare(&key, &secret, &secret.clone(), &IgnoreRuleSet::default());
+        assert_eq!(diff.status(), &DiffStatus::Synced);
+        // The whole point: an empty change list cannot carry the redacted-or-not payload.
+        let rendered = format!("{diff:?}");
+        assert!(
+            !rendered.contains("c3VwZXItc2VjcmV0"),
+            "the fast path must not retain raw Secret data: {rendered}"
+        );
     }
 
     fn live_deployment() -> Value {
