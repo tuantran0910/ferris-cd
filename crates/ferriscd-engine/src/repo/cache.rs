@@ -309,6 +309,13 @@ pub struct RepoCache {
     config: RepoCacheConfig,
     /// One async mutex per normalized repository URL, serializing fetch/materialize work.
     repo_locks: DashMap<String, Arc<AsyncMutex<()>>>,
+    /// One async mutex per revision-cache key, coalescing concurrent resolve misses.
+    ///
+    /// Deliberately **not** the per-repository lock: `checkout` holds that one across the entire
+    /// materialization (a clone can take seconds), so sharing it here would make every revision
+    /// resolve wait behind a large checkout of the same repository — the opposite of the latency
+    /// this cache removes.
+    resolve_locks: DashMap<ResolvedKey, Arc<AsyncMutex<()>>>,
     /// Shared cache bookkeeping. `Arc` so blocking tasks can consult the entry table.
     state: Arc<Mutex<CacheState>>,
     /// Short-TTL revision resolutions, keyed by repository + revision + a credential fingerprint.
@@ -405,6 +412,7 @@ impl RepoCache {
             client,
             config,
             repo_locks: DashMap::new(),
+            resolve_locks: DashMap::new(),
             state: Arc::new(Mutex::new(CacheState::default())),
             resolved: DashMap::new(),
         }
@@ -439,10 +447,19 @@ impl RepoCache {
         {
             return Ok(hit.resolved.clone());
         }
-        // Single-flight: serialize the miss on the same per-repository lock `checkout` uses, then
-        // re-check, so a burst of reconciles for one commit performs exactly one Git round-trip.
-        let repo_lock = self.repo_lock(&key.repo);
-        let _guard = repo_lock.lock_owned().await;
+        // Single-flight: serialize the miss on a lock owned by this exact key, then re-check, so a
+        // burst of reconciles for one commit performs exactly one Git round-trip without waiting
+        // behind an unrelated (or much slower) checkout of the same repository.
+        let resolve_lock = match self.resolve_locks.get(&key) {
+            Some(existing) => Arc::clone(existing.value()),
+            None => Arc::clone(
+                self.resolve_locks
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+                    .value(),
+            ),
+        };
+        let _guard = resolve_lock.lock_owned().await;
         if let Some(hit) = self.resolved.get(&key)
             && hit.stored_at.elapsed() < self.config.resolve_ttl
         {
@@ -704,6 +721,8 @@ impl RepoCache {
         // Cache hits lease entries independently. Only in-flight checkout work needs a mutex;
         // the DashMap's shard lock makes this count check atomic with any competing Arc clone.
         self.repo_locks
+            .retain(|_, lock| Arc::strong_count(lock) > 1);
+        self.resolve_locks
             .retain(|_, lock| Arc::strong_count(lock) > 1);
 
         if removals.is_empty() {
