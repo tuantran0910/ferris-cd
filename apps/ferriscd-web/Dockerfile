@@ -50,6 +50,7 @@ RUN addgroup -g 65532 -S ferriscd \
     && chmod 0755 /etc/nginx /usr/share/nginx/html
 
 COPY --chown=0:0 --chmod=0644 nginx.conf /etc/nginx/nginx.conf
+COPY --chown=0:0 --chmod=0644 security-headers.conf /etc/nginx/security-headers.conf
 COPY --from=builder --chown=0:0 /app/dist /usr/share/nginx/html
 
 # Ensure all served assets are readable (never writable) by UID 65532
