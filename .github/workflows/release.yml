@@ -28,6 +28,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verify:
+    name: Verify release source
+    uses: ./.github/workflows/ci.yml
+
   metadata:
     name: Resolve Release Metadata
     runs-on: ubuntu-latest
@@ -91,7 +95,7 @@ jobs:
 
   sbom-workspace:
     name: Generate Rust Workspace CycloneDX SBOM
-    needs: metadata
+    needs: [metadata, verify]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -128,7 +132,7 @@ jobs:
 
   build-binaries:
     name: Build CLI/Server Binary (${{ matrix.target }})
-    needs: metadata
+    needs: [metadata, verify]
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -210,7 +214,7 @@ jobs:
 
   package-helm:
     name: Package Helm Chart
-    needs: metadata
+    needs: [metadata, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -257,7 +261,7 @@ jobs:
 
   container-control-plane:
     name: Build, Sign & Attest Multi-Arch Control Plane Image
-    needs: metadata
+    needs: [metadata, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -307,25 +311,14 @@ jobs:
           cache-from: type=gha,scope=control-plane
           cache-to: type=gha,mode=max,scope=control-plane
 
-      - name: Generate CycloneDX SBOM for control-plane container image (Syft)
-        if: needs.metadata.outputs.should_push == 'true'
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
-        with:
-          image: ghcr.io/${{ needs.metadata.outputs.repo_lower }}@${{ steps.build.outputs.digest }}
-          format: cyclonedx-json
-          output-file: ferriscd-${{ needs.metadata.outputs.version }}-image.cdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
       - name: Install Cosign for keyless OIDC image signing
         if: needs.metadata.outputs.should_push == 'true'
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
-      - name: Keyless sign & attest control-plane image strictly by immutable digest
+      - name: Keyless sign control-plane image strictly by immutable digest
         if: needs.metadata.outputs.should_push == 'true'
         env:
           IMAGE_REF: ghcr.io/${{ needs.metadata.outputs.repo_lower }}@${{ steps.build.outputs.digest }}
-          SBOM_FILE: ferriscd-${{ needs.metadata.outputs.version }}-image.cdx.json
         run: |
           set -euo pipefail
           if [[ "${IMAGE_REF}" != *@sha256:* ]]; then
@@ -333,9 +326,8 @@ jobs:
             exit 1
           fi
           cosign sign --yes "${IMAGE_REF}"
-          cosign attest --yes --type cyclonedx --predicate "${SBOM_FILE}" "${IMAGE_REF}"
 
-      - name: Verify keyless signature & SBOM attestation
+      - name: Verify keyless signature
         if: needs.metadata.outputs.should_push == 'true'
         env:
           IMAGE_REF: ghcr.io/${{ needs.metadata.outputs.repo_lower }}@${{ steps.build.outputs.digest }}
@@ -345,11 +337,13 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/(heads|tags)/" \
             "${IMAGE_REF}"
-          cosign verify-attestation \
-            --type cyclonedx \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/(heads|tags)/" \
-            "${IMAGE_REF}"
+
+      - name: Generate, attest and verify per-platform control-plane SBOMs
+        if: needs.metadata.outputs.should_push == 'true'
+        uses: ./.github/actions/image-sbom
+        with:
+          image: ghcr.io/${{ needs.metadata.outputs.repo_lower }}@${{ steps.build.outputs.digest }}
+          basename: ferriscd-${{ needs.metadata.outputs.version }}-image
 
       - name: Generate SLSA Level 3 build provenance attestation for control-plane image digest
         if: needs.metadata.outputs.should_push == 'true'
@@ -364,12 +358,12 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sbom-image-control-plane
-          path: ferriscd-${{ needs.metadata.outputs.version }}-image.cdx.json
+          path: ferriscd-${{ needs.metadata.outputs.version }}-image-linux-*.cdx.json
           if-no-files-found: error
 
   container-web:
     name: Build, Sign & Attest Multi-Arch Web UI Image
-    needs: metadata
+    needs: [metadata, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -419,25 +413,14 @@ jobs:
           cache-from: type=gha,scope=web-ui
           cache-to: type=gha,mode=max,scope=web-ui
 
-      - name: Generate CycloneDX SBOM for Web UI container image (Syft)
-        if: needs.metadata.outputs.should_push == 'true'
-        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
-        with:
-          image: ghcr.io/${{ needs.metadata.outputs.repo_lower }}-web@${{ steps.build.outputs.digest }}
-          format: cyclonedx-json
-          output-file: ferriscd-web-${{ needs.metadata.outputs.version }}-image.cdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
       - name: Install Cosign for keyless OIDC image signing
         if: needs.metadata.outputs.should_push == 'true'
         uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
 
-      - name: Keyless sign & attest Web UI image strictly by immutable digest
+      - name: Keyless sign Web UI image strictly by immutable digest
         if: needs.metadata.outputs.should_push == 'true'
         env:
           IMAGE_REF: ghcr.io/${{ needs.metadata.outputs.repo_lower }}-web@${{ steps.build.outputs.digest }}
-          SBOM_FILE: ferriscd-web-${{ needs.metadata.outputs.version }}-image.cdx.json
         run: |
           set -euo pipefail
           if [[ "${IMAGE_REF}" != *@sha256:* ]]; then
@@ -445,9 +428,8 @@ jobs:
             exit 1
           fi
           cosign sign --yes "${IMAGE_REF}"
-          cosign attest --yes --type cyclonedx --predicate "${SBOM_FILE}" "${IMAGE_REF}"
 
-      - name: Verify keyless signature & SBOM attestation
+      - name: Verify keyless signature
         if: needs.metadata.outputs.should_push == 'true'
         env:
           IMAGE_REF: ghcr.io/${{ needs.metadata.outputs.repo_lower }}-web@${{ steps.build.outputs.digest }}
@@ -457,11 +439,13 @@ jobs:
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/(heads|tags)/" \
             "${IMAGE_REF}"
-          cosign verify-attestation \
-            --type cyclonedx \
-            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/(heads|tags)/" \
-            "${IMAGE_REF}"
+
+      - name: Generate, attest and verify per-platform Web UI SBOMs
+        if: needs.metadata.outputs.should_push == 'true'
+        uses: ./.github/actions/image-sbom
+        with:
+          image: ghcr.io/${{ needs.metadata.outputs.repo_lower }}-web@${{ steps.build.outputs.digest }}
+          basename: ferriscd-web-${{ needs.metadata.outputs.version }}-image
 
       - name: Generate SLSA Level 3 build provenance attestation for Web UI image digest
         if: needs.metadata.outputs.should_push == 'true'
@@ -476,13 +460,14 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: sbom-image-web
-          path: ferriscd-web-${{ needs.metadata.outputs.version }}-image.cdx.json
+          path: ferriscd-web-${{ needs.metadata.outputs.version }}-image-linux-*.cdx.json
           if-no-files-found: error
 
   publish-release:
     name: Assemble Checksums, SBOMs & Publish GitHub Release
     needs:
       - metadata
+      - verify
       - sbom-workspace
       - build-binaries
       - package-helm

@@ -13,6 +13,7 @@
 # edges whose refs do not resolve, keeping the output valid CycloneDX.
 
 require "json"
+require "securerandom"
 require "set"
 
 output = ARGV.shift
@@ -22,6 +23,7 @@ inputs = ARGV
 merged = nil
 components = {}
 dependencies = {}
+crate_roots = Set.new
 
 inputs.each do |file|
   document = JSON.parse(File.read(file))
@@ -29,8 +31,9 @@ inputs.each do |file|
 
   root = document.dig("metadata", "component")
   if root.is_a?(Hash)
-    key = root["bom-ref"] || root["purl"] || [root["name"], root["version"]].join("@")
+    key = root.fetch("bom-ref")
     components[key] ||= root
+    crate_roots.add(key)
   end
 
   (document["components"] || []).each do |component|
@@ -53,9 +56,12 @@ workspace_root = {
   "name" => "ferriscd",
   "version" => ENV.fetch("VERSION", "0.0.0")
 }
-components["ferriscd@workspace"] ||= workspace_root
-known_refs = components.keys.to_set
+root_ref = workspace_root.fetch("bom-ref")
+abort "reserved workspace bom-ref #{root_ref} already in input" if components.key?(root_ref)
+known_refs = components.keys.to_set.add(root_ref)
+dependencies[root_ref] = { "ref" => root_ref, "dependsOn" => crate_roots.sort }
 
+merged["serialNumber"] = "urn:uuid:#{SecureRandom.uuid}"
 merged["metadata"] ||= {}
 merged["metadata"]["component"] = workspace_root
 merged["components"] = components.values.sort_by { |component| [component["name"].to_s, component["version"].to_s] }

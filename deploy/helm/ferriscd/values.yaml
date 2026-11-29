@@ -29,7 +29,7 @@ fullnameOverride: ""
 replicaCount: 1
 
 image:
-  repository: ghcr.io/ferriscd/ferriscd
+  repository: ghcr.io/tuantran0910/ferris-cd
   pullPolicy: IfNotPresent
   # Overrides the image tag whose default is the chart appVersion ("1.0.0").
   tag: ""
@@ -69,9 +69,15 @@ server:
   apiPort: 8080
   # Dedicated internal Prometheus metrics port (`/metrics`). Must differ from `apiPort`.
   metricsPort: 9090
-  # Authentication policy for `/api/v1/*`: `token-review` (default), `deny-all`, or
-  # `pass-through` (local development escape hatch only — never expose off loopback).
+  # Authentication policy: token-review, oidc, token-review-or-oidc, deny-all,
+  # or pass-through (local development only). Set OIDC issuer/client ID in extraArgs.
   authPolicy: token-review
+  oidcBff:
+    # Enables same-origin browser sign-in when set. Existing Secret in the release
+    # namespace with a base64-text sessionKey entry; only that entry is mounted.
+    sessionKeySecret: ""
+    # Exact HTTPS callback registered at the IdP (usually /api/v1/auth/callback).
+    redirectUri: ""
   # Directory inside the writable `/tmp` emptyDir for Git mirror cache & worktrees.
   workRoot: /tmp/ferriscd-repos
   # RUST_LOG filter for structured tracing output.
@@ -449,7 +455,7 @@ web:
   enabled: true
   replicaCount: 1
   image:
-    repository: ghcr.io/ferriscd/ferriscd-web
+    repository: ghcr.io/tuantran0910/ferris-cd-web
     pullPolicy: IfNotPresent
     # Overrides the image tag whose default is the chart appVersion ("1.0.0").
     tag: ""

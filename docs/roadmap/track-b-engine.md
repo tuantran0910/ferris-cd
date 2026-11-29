@@ -1,7 +1,7 @@
 # Track B: Intelligent GitOps Engine (Phases 07–10)
 
 > **Milestone:** `v0.3` Intelligent Continuous Delivery Engine (Phase 10)  
-> **Back to:** [ROADMAP.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/ROADMAP.md) · [MASTER_PLAN.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/MASTER_PLAN.md)
+> **Back to:** [ROADMAP.md](../ROADMAP.md) · [MASTER_PLAN.md](../MASTER_PLAN.md)
 
 ---
 

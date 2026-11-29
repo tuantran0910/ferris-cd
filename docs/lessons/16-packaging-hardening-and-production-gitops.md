@@ -201,12 +201,12 @@ make kind-up
 kubectl config current-context | grep -q '^kind-'
 
 # 2. Build both hardened non-root, read-only images locally
-docker build -t ghcr.io/ferriscd/ferriscd:1.0.0 .
-docker build -t ghcr.io/ferriscd/ferriscd-web:1.0.0 apps/ferriscd-web
+docker build -t ghcr.io/tuantran0910/ferris-cd:1.0.0 .
+docker build -t ghcr.io/tuantran0910/ferris-cd-web:1.0.0 apps/ferriscd-web
 
 # 3. Load both images directly into the kind node (no registry push needed)
-kind load docker-image ghcr.io/ferriscd/ferriscd:1.0.0 --name ferriscd-dev
-kind load docker-image ghcr.io/ferriscd/ferriscd-web:1.0.0 --name ferriscd-dev
+kind load docker-image ghcr.io/tuantran0910/ferris-cd:1.0.0 --name ferriscd-dev
+kind load docker-image ghcr.io/tuantran0910/ferris-cd-web:1.0.0 --name ferriscd-dev
 
 # 4. Pre-create `ferriscd-system` with Kubernetes `restricted` PodSecurity Admission enforced
 kubectl create namespace ferriscd-system --dry-run=client -o yaml | kubectl apply -f -

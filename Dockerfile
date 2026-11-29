@@ -11,8 +11,8 @@
 #     `readOnlyRootFilesystem: true` (all runtime writes stay under `/tmp`).
 # =============================================================================
 
-ARG RUST_VERSION=1.100
-ARG DEBIAN_SUITE=bookworm
+ARG RUST_IMAGE=rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
+ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
 # Optional Cargo features for the shipped binary (`T20.2`).
 #
@@ -39,7 +39,7 @@ ARG KUSTOMIZE_SHA256_ARM64=9867b76482cfc6d25b546abc1d2b5a32bd137505aba640649b4b3
 # -----------------------------------------------------------------------------
 # Stage 1: Rust workspace builder (cached dependency layer + release binary)
 # -----------------------------------------------------------------------------
-FROM rust:${RUST_VERSION}-slim-${DEBIAN_SUITE} AS builder
+FROM ${RUST_IMAGE} AS builder
 
 # Re-declared after `FROM` so the value is visible in this stage (see the top of the file).
 ARG FERRISCD_FEATURES=
@@ -91,7 +91,7 @@ RUN set -eux; \
 # -----------------------------------------------------------------------------
 # Stage 2: Fetch & SHA-256 verify pinned Helm + Kustomize release binaries
 # -----------------------------------------------------------------------------
-FROM debian:${DEBIAN_SUITE}-slim AS tools
+FROM ${DEBIAN_IMAGE} AS tools
 
 ARG TARGETARCH
 ARG HELM_VERSION
@@ -149,7 +149,7 @@ RUN set -eux; \
 # -----------------------------------------------------------------------------
 # Stage 3: Minimal hardened Debian-slim runtime image
 # -----------------------------------------------------------------------------
-FROM debian:${DEBIAN_SUITE}-slim AS runtime
+FROM ${DEBIAN_IMAGE} AS runtime
 
 LABEL org.opencontainers.image.title="FerrisCD Control Plane" \
       org.opencontainers.image.description="Hardened minimal FerrisCD GitOps controller, REST API server, and CLI with OpenSSH, Helm, and Kustomize" \

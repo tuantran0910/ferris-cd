@@ -9,13 +9,13 @@
 #   - Build context: `apps/ferriscd-web` (e.g. `docker build apps/ferriscd-web`)
 # =============================================================================
 
-ARG NODE_VERSION=24-alpine
-ARG NGINX_VERSION=1.30-alpine
+ARG NODE_IMAGE=node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea8017f6e85f5
+ARG NGINX_IMAGE=nginx/nginx-unprivileged:1.30-alpine@sha256:637c35e46af7bc0dd3d3bcf7162e004e13ab3b370fde7cd416e2ac410b5a985a
 
 # -----------------------------------------------------------------------------
 # Stage 1: Build static SPA bundle
 # -----------------------------------------------------------------------------
-FROM node:${NODE_VERSION} AS builder
+FROM ${NODE_IMAGE} AS builder
 
 WORKDIR /app
 
@@ -24,13 +24,14 @@ RUN npm ci
 
 COPY index.html tsconfig.json vite.config.ts ./
 COPY src ./src
+COPY public ./public
 
 RUN npm run build
 
 # -----------------------------------------------------------------------------
 # Stage 2: Minimal unprivileged Nginx static server
 # -----------------------------------------------------------------------------
-FROM nginx/nginx-unprivileged:${NGINX_VERSION} AS runtime
+FROM ${NGINX_IMAGE} AS runtime
 
 LABEL org.opencontainers.image.title="FerrisCD Web Dashboard" \
       org.opencontainers.image.description="Hardened non-root static SPA image for the FerrisCD GitOps Web UI" \

@@ -1,7 +1,7 @@
 # Track C: Ecosystem Renderers, Security & Multi-Cluster (Phases 11–13)
 
 > **Milestones:** `v0.4` Ecosystem Renderers (Phase 11) · `v0.5` Multi-Tenant & HA Control Plane (Phase 13)  
-> **Back to:** [ROADMAP.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/ROADMAP.md) · [MASTER_PLAN.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/MASTER_PLAN.md)
+> **Back to:** [ROADMAP.md](../ROADMAP.md) · [MASTER_PLAN.md](../MASTER_PLAN.md)
 
 ---
 

@@ -1,7 +1,7 @@
 # Track D: API, Observability, Modern Web UI & v1.0 Release (Phases 14–16)
 
 > **Milestone:** `v1.0` Production-Oriented Platform & Modern Web Dashboard (Phase 16)  
-> **Back to:** [ROADMAP.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/ROADMAP.md) · [MASTER_PLAN.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/MASTER_PLAN.md)
+> **Back to:** [ROADMAP.md](../ROADMAP.md) · [MASTER_PLAN.md](../MASTER_PLAN.md)
 
 ---
 

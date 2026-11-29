@@ -1,0 +1,59 @@
+name: Attest image platform SBOMs
+description: Generate and verify a CycloneDX attestation for each Linux platform manifest
+inputs:
+  image:
+    description: OCI image index reference pinned by digest
+    required: true
+  basename:
+    description: Output filename prefix, including version
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: platform
+      shell: bash
+      env:
+        INDEX_REF: ${{ inputs.image }}
+      run: |
+        set -euo pipefail
+        [[ "$INDEX_REF" =~ @sha256:[a-f0-9]{64}$ ]]
+        index=$(docker buildx imagetools inspect --raw "$INDEX_REF")
+        for arch in amd64 arm64; do
+          digest=$(jq -er --arg arch "$arch" '
+            [.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch) | .digest]
+            | select(length == 1) | .[0] | select(test("^sha256:[a-f0-9]{64}$"))
+          ' <<< "$index")
+          echo "$arch=${INDEX_REF%@*}@$digest" >> "$GITHUB_OUTPUT"
+        done
+    - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+      with:
+        image: ${{ steps.platform.outputs.amd64 }}
+        format: cyclonedx-json
+        output-file: ${{ inputs.basename }}-linux-amd64.cdx.json
+        upload-artifact: false
+        upload-release-assets: false
+    - uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0
+      with:
+        image: ${{ steps.platform.outputs.arm64 }}
+        format: cyclonedx-json
+        output-file: ${{ inputs.basename }}-linux-arm64.cdx.json
+        upload-artifact: false
+        upload-release-assets: false
+    - shell: bash
+      env:
+        AMD64_REF: ${{ steps.platform.outputs.amd64 }}
+        ARM64_REF: ${{ steps.platform.outputs.arm64 }}
+        BASENAME: ${{ inputs.basename }}
+      run: |
+        set -euo pipefail
+        for arch in amd64 arm64; do
+          case "$arch" in
+            amd64) IMAGE_REF="$AMD64_REF" ;;
+            arm64) IMAGE_REF="$ARM64_REF" ;;
+          esac
+          cosign attest --yes --type cyclonedx --predicate "${BASENAME}-linux-${arch}.cdx.json" "${IMAGE_REF}"
+          cosign verify-attestation --type cyclonedx \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/(heads|tags)/" \
+            "${IMAGE_REF}"
+        done
