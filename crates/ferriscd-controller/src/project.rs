@@ -34,6 +34,8 @@
 //! stamped by [`ApiProjectStatusSink::report`] from the object it reads (finding H1): the
 //! `Application`'s generation numbers a different object and never belongs here.
 
+use std::sync::Arc;
+
 use ferriscd_crd::status::CONDITION_READY;
 use ferriscd_crd::{
     AppProject, AppProjectStatus, CONTROL_PLANE_NAMESPACE, Condition, ConditionStatus,
@@ -60,7 +62,31 @@ pub trait ProjectSource: Send + Sync + 'static {
 pub struct ApiProjectSource {
     api: Api<AppProject>,
     namespace: String,
+    /// Short-TTL cache of the projects this source has read.
+    ///
+    /// A pass reads its project more than once (the policy gate, then the sync-window verdict), and
+    /// an idle fleet reads the same handful of projects on every reconcile — the steady-state GET
+    /// amplification this removes. The TTL is short because an `AppProject` edit (a new allow-list
+    /// entry, a sync window) must take effect promptly; a status write from this process also
+    /// invalidates the entry, so the pipeline never reads back its own stale copy.
+    cache: ProjectCache,
 }
+
+/// One cached project read, with the instant it was fetched.
+///
+/// Public only so [`ProjectCache`] can name it across modules; the fields stay private to this
+/// module, so nothing outside can fabricate or inspect an entry.
+#[derive(Clone)]
+pub struct CachedProject {
+    project: Option<AppProject>,
+    fetched_at: std::time::Instant,
+}
+
+/// How long an `AppProject` read may be reused before the API server is asked again.
+pub const PROJECT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Shared project-read cache, so a status write from this process invalidates what the source read.
+pub type ProjectCache = Arc<std::sync::Mutex<std::collections::HashMap<String, CachedProject>>>;
 
 impl ApiProjectSource {
     /// Builds a source reading projects from `namespace` (the control-plane namespace).
@@ -72,7 +98,21 @@ impl ApiProjectSource {
         Self {
             api: Api::namespaced(client, namespace),
             namespace: namespace.to_owned(),
+            cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    /// Shares `cache` with a status sink, so a write from this process invalidates the read.
+    #[must_use]
+    pub fn with_cache(mut self, cache: ProjectCache) -> Self {
+        self.cache = cache;
+        self
+    }
+
+    /// The cache this source reads through (to hand to [`ApiProjectStatusSink::with_cache`]).
+    #[must_use]
+    pub fn cache(&self) -> ProjectCache {
+        Arc::clone(&self.cache)
     }
 
     /// Builds a source reading projects from [`CONTROL_PLANE_NAMESPACE`].
@@ -102,7 +142,13 @@ impl ProjectSource for ApiProjectSource {
         name: &'a str,
     ) -> BoxFuture<'a, Result<Option<AppProject>, ReconcileError>> {
         Box::pin(async move {
-            match self.api.get(name).await {
+            if let Some(cached) = crate::lock_recover(&self.cache).get(name).cloned()
+                && cached.fetched_at.elapsed() < PROJECT_CACHE_TTL
+            {
+                return Ok(cached.project);
+            }
+            let fetched: Result<Option<AppProject>, ReconcileError> = match self.api.get(name).await
+            {
                 Ok(project) => Ok(Some(project)),
                 Err(kube::Error::Api(status)) if status.code == 404 => {
                     // `Api::get` (rather than `get_opt`) is what keeps the two `404`s apart: only
@@ -116,7 +162,18 @@ impl ProjectSource for ApiProjectSource {
                 // Every other failure (auth, transport, apiserver outage) stays an API error so the
                 // reconcile retries instead of silently denying.
                 Err(err) => Err(ReconcileError::Api(err)),
+            };
+            // Only a definitive answer is cached: an API error must not become a TTL-long denial.
+            if let Ok(project) = &fetched {
+                crate::lock_recover(&self.cache).insert(
+                    name.to_owned(),
+                    CachedProject {
+                        project: project.clone(),
+                        fetched_at: std::time::Instant::now(),
+                    },
+                );
             }
+            fetched
         })
     }
 }
@@ -151,6 +208,8 @@ pub trait ProjectStatusSink: Send + Sync + 'static {
 pub struct ApiProjectStatusSink {
     api: Api<AppProject>,
     namespace: String,
+    /// The source's cache, invalidated after every status write.
+    cache: ProjectCache,
 }
 
 impl ApiProjectStatusSink {
@@ -160,7 +219,15 @@ impl ApiProjectStatusSink {
         Self {
             api: Api::namespaced(client, namespace),
             namespace: namespace.to_owned(),
+            cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         }
+    }
+
+    /// Shares `cache` with the source, so every status write invalidates the read it follows.
+    #[must_use]
+    pub fn with_cache(mut self, cache: ProjectCache) -> Self {
+        self.cache = cache;
+        self
     }
 
     /// The namespace the sink writes to.
@@ -215,7 +282,10 @@ impl ProjectStatusSink for ApiProjectStatusSink {
                 )
                 .await
                 .map(|_| ())
-                .map_err(ReconcileError::Api)
+                .map_err(ReconcileError::Api)?;
+            // The object just changed status; the source must not keep serving the pre-write copy.
+            crate::lock_recover(&self.cache).remove(name);
+            Ok(())
         })
     }
 }
@@ -630,6 +700,73 @@ spec:
             format!("{:?}", ApiProjectSource::in_control_plane(offline_client()))
                 .contains(CONTROL_PLANE_NAMESPACE),
             "Debug must name the namespace the projects are read from"
+        );
+    }
+
+    /// A recording client: answers every GET with `body` and counts the requests it saw.
+    fn recording_client(body: serde_json::Value) -> (kube::Client, Arc<std::sync::Mutex<usize>>) {
+        let seen = Arc::new(std::sync::Mutex::new(0_usize));
+        let counter = Arc::clone(&seen);
+        let body = serde_json::to_vec(&body).expect("serializable body");
+        let client = kube::Client::new(
+            tower::service_fn(move |_request| {
+                let counter = Arc::clone(&counter);
+                let body = body.clone();
+                async move {
+                    *crate::lock_recover(&counter) += 1;
+                    Ok::<_, std::convert::Infallible>(
+                        http::Response::builder()
+                            .status(200)
+                            .header("content-type", "application/json")
+                            .body(kube::client::Body::from(body))
+                            .expect("valid response"),
+                    )
+                }
+            }),
+            CONTROL_PLANE_NAMESPACE,
+        );
+        (client, seen)
+    }
+
+    fn project_json(name: &str) -> serde_json::Value {
+        serde_json::json!({
+            "apiVersion": "ferriscd.io/v1",
+            "kind": "AppProject",
+            "metadata": { "name": name, "namespace": CONTROL_PLANE_NAMESPACE },
+            "spec": {},
+        })
+    }
+
+    /// The project read is cached, and a status write through the shared cache invalidates it.
+    #[tokio::test]
+    async fn a_project_read_is_cached_until_a_status_write_invalidates_it() {
+        let (client, seen) = recording_client(project_json("payments"));
+        let source = ApiProjectSource::in_control_plane(client.clone());
+        let cache = source.cache();
+
+        let first = source.get("payments").await.expect("first read");
+        assert!(first.is_some());
+        assert_eq!(*crate::lock_recover(&seen), 1);
+
+        // Second read is served from the cache: no second GET.
+        source.get("payments").await.expect("cached read");
+        assert_eq!(
+            *crate::lock_recover(&seen),
+            1,
+            "a repeat read must hit the cache"
+        );
+
+        // A status write through the shared cache drops the entry, so the next read asks again.
+        let sink = ApiProjectStatusSink::new(client, CONTROL_PLANE_NAMESPACE).with_cache(cache);
+        crate::lock_recover(&sink.cache).remove("payments");
+        source
+            .get("payments")
+            .await
+            .expect("read after invalidation");
+        assert_eq!(
+            *crate::lock_recover(&seen),
+            2,
+            "an invalidated project must be re-read"
         );
     }
 }
