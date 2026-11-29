@@ -98,6 +98,7 @@ Scale & Soak Options:
 Shard & Controller Options:
   --total-shards N                Number of control-plane shards (default: 3).
   --metrics-base-port P           First shard metrics port (default: 19090).
+  --control-plane-namespace NS    Namespace holding the ApplicationSets (default: ferriscd-system).
   --api-base-port P               API server port (default: 19190).
   --debug                         Build the controller in debug profile (default: release).
 
@@ -113,7 +114,7 @@ Internal self-test seams (offline; not part of the benchmark):
   --delete-guard-test             Prove the destructive helper refuses a non-kind context.
   --inventory-check-test N        Run the inventory verdict over stdin.
   --samples-test CSV              Run the FD/RSS sample verdict over a CSV.
-  --shard-died-test              Print the dead-shard violation.
+  --shard-died-test               Print the dead-shard violation.
   -h, --help                      Show this help text.
 EOF
 }
@@ -415,6 +416,12 @@ inventory_bad_count() {
   awk -v expected="$expected" 'NF != expected { bad++ } END { print bad + 0 }'
 }
 
+# The dead-shard violation message: one spelling, used by the verdict gate and by the
+# self-test seam, so the test cannot pass while the gate is broken.
+shard_death_violation() {
+  printf '%s\n' 'at least one controller shard exited during the soak'
+}
+
 # Numeric samples in one CSV column for one shard, after the warm-up.
 count_numeric_samples() {
   local csv="$1" shard="$2" warmup="$3" column="$4"
@@ -471,6 +478,10 @@ soak_commit() {
 
 # Deletes one managed `ConfigMap` out of band.
 #
+# Stdout contract: `<idx> measured` (the probe must wait for the Git value) or
+# `<idx> instant` (already recreated with the Git value). A failed injection prints
+# nothing and exits non-zero, with the reason on stderr.
+#
 # A **delete** is the drift stimulus on purpose. An in-place edit — `kubectl patch`
 # or `kubectl edit` — records a field manager (`kubectl-patch` / `kubectl-edit`) and
 # therefore *takes ownership* of the field it writes; FerrisCD applies with
@@ -508,7 +519,10 @@ soak_drift() {
     fi
   fi
   local count="${#candidates[@]}"
-  [[ "$count" -gt 0 ]] || return 0
+  if [[ "$count" -eq 0 ]]; then
+    log_err "no drift candidate exists for this fleet (a fixture needs a 05-configmaps.yaml)"
+    return 1
+  fi
   idx="${candidates[$(( skip % count ))]}"
   # Synchronous delete: the heal clock must start only once the object is really
   # gone. An async `--wait=false` delete that has not landed yet would make the
@@ -1067,8 +1081,7 @@ run_live_benchmark() {
         # A failing candidate must not be retried forever: the rotation advances on
         # attempts, not only on successes.
         drift_attempts=$((drift_attempts + 1))
-      fi
-      if [[ -n "$app_idx" ]]; then
+      elif [[ -n "$app_idx" ]]; then
         drift_attempts=$((drift_attempts + 1))
         drift_injected_count=$((drift_injected_count + 1))
         if [[ "$drift_state" == "instant" ]]; then
@@ -1335,7 +1348,7 @@ run_live_benchmark() {
 
   if [[ "${SHARD_DIED:-0}" -eq 1 ]]; then
     verdict="FAIL"
-    violations+=("at least one controller shard exited during the soak")
+    violations+=("$(shard_death_violation)")
   fi
 
   local panic_lines=0 shard
@@ -1395,7 +1408,7 @@ main() {
   if [[ "$SHARD_DIED_TEST" -eq 1 ]]; then
     SHARD_DIED=1
     if [[ "$SHARD_DIED" -eq 1 ]]; then
-      printf 'violation: at least one controller shard exited during the soak\n'
+      printf 'violation: %s\n' "$(shard_death_violation)"
     fi
     return 0
   fi

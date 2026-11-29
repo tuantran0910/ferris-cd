@@ -592,3 +592,40 @@ Trap guards asserted hermetically: the gate never sleeps (a hold is a requeue hi
 provider URL is unreachable from `ApplicationSpec` (a name, refused at admission by CEL and at runtime
 by the allowlist), a provider that cannot be sampled never promotes, and a remediation pass never
 samples at all.
+
+---
+
+## Phase 20 — `T20.5` Enterprise Scale & Federation Readiness (`v2.0` release verification)
+
+Six adversarial review rounds were run against the dashboard and the sharded benchmark before merge
+(fresh-context reviewer, then confirm-only rounds on each fix diff). The findings that mattered were
+almost all in the *harness*, not the product: a benchmark that can pass without measuring anything is
+worse than no benchmark.
+
+### Findings closed before merge
+
+| ID | Finding | Closure |
+|----|---------|---------|
+| `C1` | The overview counted `Ready=False, reason=PolicyViolation`, but the `T20.2` gate writes `PolicyGateViolation` (`PolicyViolation` is the `AppProject` allow-list verdict): an `Enforce`-blocked application showed "policy violations: 0" | Both reasons are counted, with a test built from both wire literals; the roadmap wording (`prometheusUrl` → `provider`) is reconciled in the same change |
+| `C1/H1` | `--results-dir benchmark-results` (relative) produced `file://benchmark-results/...`, a `file://` URL with a host, so the fleet could never clone and the run burned the full convergence timeout | The fixture directory is absolutized; exercised by the gate's dry-run |
+| `C1/H2` | The `kind-*` guard inside the destructive EXIT-trap helper was neutered by the call site's `|| true` (`errexit` is disabled for the whole function body), so a non-kind context would have received cluster-wide deletes | `require_kind_context \|\| return 1`, proven by a self-test with a mock `kubectl` that records every non-`config` call (zero deletes expected) |
+| `C2` | A failed FD probe was recorded as `0` (`awk` over an empty stream), so a shard with no `lsof` data still passed the zero-leak SLO and the dead-shard gate could never fire | A failed probe is `-1`; a shard that exits mid-soak fails the run; per-shard FD/RSS sample counts are separate and an acceptance-length run must collect 80 % of the expected samples |
+| `H` | Drift heal latency could be fabricated: an async delete whose probe ran in the same iteration read the intact object as a 0-second heal, and an in-place `kubectl patch`/`edit` *takes field ownership*, which FerrisCD correctly refuses to steal (`SyncError`) | The stimulus is a synchronous, confirmed delete of a `ConfigMap` (no ownership interaction); the clock starts after `NotFound`; an already-recreated object counts as a successful injection at the probe resolution; the probe distinguishes missing from a failed read; the heal window must be shorter than the injection interval |
+| `H` | The drift SLO failed open: `N/A`, `-1` and zero injections all passed | `N/A`/`-1` are violations; a run long enough to schedule an injection must have one, and every injection must heal |
+| `H` | FD/RSS flatness was measured but never enforced, and the v1.0 evaluator was claimed as reused | Median first-quarter vs last-quarter FD delta, half-peak RSS growth, enforced only with ≥ 20 samples (the 60-minute run has 110) |
+| `H` | `--cleanup` counted the label-free destination namespaces through `grep -c`, whose exit 1 on "no matches" is indistinguishable from a failed read: the success path was unreachable and 3 leftovers were reported as 1 | Counted with `awk` over the namespace list; the same check now covers Applications, ApplicationSets, AppProjects and namespaces, and an unreadable count fails the command |
+| `M` | The documented 12-application smoke had no `i % 50` drift candidate, so it failed its own "an injection was measured" gate | The last application is a fallback candidate; the documented command was executed and passes |
+| `M` | The soak commit appended a new `SOAK_MARKER` key on every commit, producing a duplicate mapping key that the guarded YAML parser (correctly) rejects | It rewrites an existing key instead, proven by a self-test that drives the real function against a generated fixture |
+| `M` | The SHARD_DIED self-test re-typed the violation string, so it passed with the gate deleted | The message has one source (`shard_death_violation`), used by both the gate and the seam |
+
+### Recorded acceptance run
+
+`https://github.com/tuantran0910/ferris-cd/actions/runs/46234312347` (2026-11-29, GitHub-hosted
+`ubuntu-latest`, `kind v0.33.0` / Kubernetes `v1.35`, release binary):
+250 applications / 2,500 resources / 3 shards, cold convergence **43 s**, reconcile
+**p50 ≈ 0.035 s / p95 ≈ 0.115 s / p99 ≈ 0.16 s** per shard, peak RSS **94.8 / 71.1 / 70.4 MiB**
+(SLO < 150 MiB), FD median delta **−1 / −1 / −3** over 110 samples per shard, **11/11** drift
+injections healed (max **30 s**, SLO 60 s), inventory fidelity **0** mismatches,
+`/api/v1/applications` p95 **120 ms**, metric families **1,500** of a 2,300 bound, zero panics,
+**verdict PASS**. The raw CSV and Prometheus snapshots are attached to the run; §6 of
+`docs/benchmarks/v2.0.md` transcribes the numbers.
