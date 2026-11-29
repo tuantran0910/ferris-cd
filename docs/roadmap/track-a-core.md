@@ -1,7 +1,7 @@
 # Track A: Walking Skeleton & Core Controller (Phases 01–06)
 
 > **Milestones:** M0 Walking Skeleton (Phase 01) · `v0.1` Standalone Engine (Phase 03) · `v0.2` K8s-Native Controller (Phase 06)  
-> **Back to:** [ROADMAP.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/ROADMAP.md) · [MASTER_PLAN.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/MASTER_PLAN.md)
+> **Back to:** [ROADMAP.md](../ROADMAP.md) · [MASTER_PLAN.md](../MASTER_PLAN.md)
 
 ---
 

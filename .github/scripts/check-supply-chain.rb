@@ -11,15 +11,17 @@
 #   3. every cargo-deny / cargo-audit advisory exception carries a reason and an unexpired date.
 
 require "date"
+require "strscan"
 
 ROOT = File.expand_path("../..", __dir__)
 Dir.chdir(ROOT)
 
 errors = []
 workflows = Dir.glob(".github/workflows/*.{yml,yaml}").sort
+action_files = Dir.glob(".github/actions/**/action.{yml,yaml}").sort
 
 # 1. Immutable action pins.
-workflows.each do |file|
+(workflows + action_files).each do |file|
   File.readlines(file).each_with_index do |line, idx|
     next unless line =~ /^\s*-?\s*uses:\s*([^\s#]+)/
 
@@ -35,18 +37,18 @@ end
 # 2. The T17.5 Trap Guard: sign by immutable digest only, never a mutable tag or key.
 #    Shell line continuations are joined first so cosmetic reformatting cannot bypass the checks.
 release = ".github/workflows/release.yml"
-if File.exist?(release)
-  joined = File.read(release).gsub(/\\\n\s*/, " ")
+([release] + action_files).select { |file| File.file?(file) }.each do |file|
+  joined = File.read(file).gsub(/\\\n\s*/, " ")
 
   joined.each_line do |line|
     next unless line =~ /^\s*cosign\s+(sign|attest|verify)/
 
     unless line.include?("${IMAGE_REF}")
-      errors << "#{release}: cosign must target ${IMAGE_REF} (immutable digest), got: #{line.strip}"
+      errors << "#{file}: cosign must target ${IMAGE_REF} (immutable digest), got: #{line.strip}"
     end
 
     if line =~ /needs\.metadata\.outputs\.(tag|version)/
-      errors << "#{release}: cosign must never interpolate a mutable tag/version output: #{line.strip}"
+      errors << "#{file}: cosign must never interpolate a mutable tag/version output: #{line.strip}"
     end
   end
 end
@@ -63,32 +65,69 @@ def check_expiry(errors, label, id, expiry)
     return
   end
 
-  errors << "#{label}: advisory exception #{id} expired on #{expiry}" if Date.today > Date.parse(expiry)
+  errors << "#{label}: advisory exception #{id} expired on #{expiry}" if Date.today > Date.iso8601(expiry)
 rescue ArgumentError
   errors << "#{label}: advisory exception #{id} has a malformed expiry `#{expiry}`"
 end
 
-deny = File.read("deny.toml")
-deny.scan(/\{\s*id\s*=\s*"([^"]+)"(.*?)\}/m).each do |id, body|
-  errors << "deny.toml: advisory exception #{id} is missing a reason" unless body.include?("reason =")
-  check_expiry(errors, "deny.toml", id, body[/expires:\s*(\d{4}-\d{2}-\d{2})/, 1])
+# Tokenize only [advisories].ignore, preserving comments and quoted strings.
+# Reject unsupported entry syntax rather than silently missing an exception.
+quoted = /"(?:\\.|[^"\\\n])*"|'[^'\n]*'/
+deny_entry = /\{[ \t]*id[ \t]*=[ \t]*(#{quoted})[ \t]*,[ \t]*reason[ \t]*=[ \t]*(#{quoted})[ \t]*\}/
+
+def ignore_values(path)
+  section = File.read(path)[/^[ \t]*\[advisories\][ \t]*(?:\#[^\n]*)?\n(.*?)(?=^[ \t]*\[[^\]\n]+\][ \t]*(?:\#[^\n]*)?$|\z)/m, 1]
+  assignment = section&.match(/^[ \t]*ignore[ \t]*=[ \t]*\[/)
+  abort "#{path}: expected [advisories].ignore array" unless assignment
+  StringScanner.new(assignment.post_match)
 end
 
-# cargo-deny also accepts bare-string entries, which would bypass the table-form policy.
-ignore_body = deny[/ignore\s*=\s*\[(.*?)\n\]/m, 1].to_s
-ignore_body.each_line do |line|
-  errors << "deny.toml: advisory exception #{Regexp.last_match(1)} must use table form with `reason` and `expires:`" if line =~ /^\s*"([^"]+)"/
+read_ids = lambda do |path, deny|
+  ids = []
+  comments = []
+  values = ignore_values(path)
+  loop do
+    values.skip(/\s+/)
+    break if values.scan(/\]/)
+    if (comment = values.scan(/\#[^\n]*/))
+      comments << comment
+      next
+    end
+    if deny && values.scan(deny_entry)
+      id = values[1][1...-1]
+      reason = values[2][1...-1]
+    elsif (value = values.scan(quoted))
+      id = value[1...-1]
+      errors << "#{path}: #{id} must use table form with reason and expires:" if deny
+      reason = comments.join("\n")
+    else
+      abort "#{path}: unsupported advisory exception near #{values.peek(50).inspect}"
+    end
+    errors << "#{path}: duplicate advisory exception #{id}" if ids.include?(id)
+    expiry = reason[/\bexpires:[ \t]*(\d{4}-\d{2}-\d{2})\b/i, 1]
+    justification = reason.gsub(/\bexpires:[ \t]*\d{4}-\d{2}-\d{2}/i, "")
+    errors << "#{path}: advisory exception #{id} is missing a reason" unless justification.match?(/[[:alnum:]]/)
+    check_expiry(errors, path, id, expiry)
+    ids << id
+    comments.clear
+    values.skip(/\s*/)
+    unless values.scan(/,/) || values.check(/\]/)
+      abort "#{path}: expected comma or closing bracket after #{id}"
+    end
+    # Trailing comments describe the previous value, not the next exception.
+    values.skip(/[ \t]*\#[^\n]*/)
+  end
+  ids.sort
 end
 
-audit = File.read(".cargo/audit.toml")
-audit.scan(/^\s*"([^"]+)"\s*,?/).flatten.each do |id|
-  position = audit.index(%("#{id}"))
-  window = audit[[position - 500, 0].max...position].to_s
-  check_expiry(errors, ".cargo/audit.toml", id, window[/Expires:\s*(\d{4}-\d{2}-\d{2})/, 1])
+deny_ids = read_ids.call("deny.toml", true)
+audit_ids = read_ids.call(".cargo/audit.toml", false)
+unless deny_ids == audit_ids
+  errors << "advisory ignore lists differ: deny-only #{deny_ids - audit_ids}; audit-only #{audit_ids - deny_ids}"
 end
 
 if errors.empty?
-  puts "OK: #{workflows.length} workflows enforce immutable SHA pins."
+  puts "OK: #{workflows.length} workflows and #{action_files.length} composite actions enforce immutable SHA pins."
   puts "OK: cosign targets only immutable digests; no long-lived cosign keys found."
   puts "OK: every cargo-deny/cargo-audit advisory exception is documented and unexpired."
 else

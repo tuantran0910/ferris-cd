@@ -15,7 +15,7 @@ lint:
 test:
 	cargo test --workspace
 
-# Single pre-review gate: mirrors the CI workflow exactly.
+# Local Rust and offline benchmark gate. GitHub CI also checks deployment and web artifacts.
 # The `crd generate --check` step is the deterministic CRD drift check (finding M-10):
 # regenerating the committed manifests must be a no-op.
 # The `opa-policy` lines (findings M4, H3) compile and test the optional embedded Rego engine
@@ -29,6 +29,7 @@ gate:
 	K8S_OPENAPI_ENABLED_VERSION=1.35 cargo clippy -p ferriscd-engine --features test-utils,opa-policy --all-targets -- -D warnings
 	K8S_OPENAPI_ENABLED_VERSION=1.35 cargo clippy -p ferriscd-controller --features opa-policy --all-targets -- -D warnings
 	cargo run -q -p ferriscd-cli -- crd generate --check
+	cargo run -q -p ferriscd-cli -- server openapi --check
 	cargo test --workspace
 	K8S_OPENAPI_ENABLED_VERSION=1.35 cargo test -p ferriscd-engine --features opa-policy
 	cargo test -p ferriscd-controller --features opa-policy
@@ -58,7 +59,7 @@ kind-down:
 
 test-integration:
 	kubectl config current-context | grep -q '^kind-' || { echo "ABORT: non-kind context!"; exit 1; }
-	cargo test --workspace -- --ignored
+	cargo test --workspace -- --ignored --test-threads=1
 
 # The `T10.6` trap guard: the live suite must pass TWICE back-to-back on the same cluster.
 # Each test still starts from its own `ClusterCleanup`, which deletes the `Application` and blocks
@@ -69,5 +70,5 @@ test-integration:
 # run.
 test-integration-twice:
 	kubectl config current-context | grep -q '^kind-' || { echo "ABORT: non-kind context!"; exit 1; }
-	cargo test --workspace -- --ignored
-	cargo test --workspace -- --ignored
+	cargo test --workspace -- --ignored --test-threads=1
+	cargo test --workspace -- --ignored --test-threads=1

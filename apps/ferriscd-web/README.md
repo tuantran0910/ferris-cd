@@ -29,3 +29,15 @@ default); CI installs and uses the bundled Chromium. Visual baselines are
 platform-suffixed (`*-darwin.png`), and the CI job intentionally runs only the
 non-snapshot smoke suite so a Linux runner does not compare against macOS
 pixels. Update baselines with `npm run test:e2e:update`.
+
+## Production container
+
+Serve the dashboard and `/api` on the same HTTPS origin through an ingress or
+reverse proxy. Use the [server-side OIDC BFF](../../deploy/README.md#same-origin-browser-sign-in-with-helm)
+for browser sign-in: discovery and token exchange then happen on the server,
+and the stock Nginx `connect-src 'self'` policy needs no exceptions.
+
+For browser PKCE or a cross-origin API, ship a custom Nginx configuration
+that adds the exact HTTPS discovery/token endpoint and API origins to
+`connect-src` on both the HTML entrypoint and SPA fallback. Configure CORS
+on those services as well; do not relax `script-src` or allow arbitrary origins.

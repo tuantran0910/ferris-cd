@@ -324,9 +324,9 @@ status:
 ---
 
 ## 8. Companion Documents
-- **Detailed Roadmap & Atomic Tasks:** [ROADMAP.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/ROADMAP.md)
-  - [Track A: Walking Skeleton & Core Controller (Phases 01–06)](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/roadmap/track-a-core.md)
-  - [Track B: Intelligent GitOps Engine (Phases 07–10)](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/roadmap/track-b-engine.md)
-  - [Track C: Ecosystem Renderers, Security & Multi-Cluster (Phases 11–13)](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/roadmap/track-c-enterprise.md)
-  - [Track D: API, Observability, Modern Web UI & v1.0 Release (Phases 14–16)](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/roadmap/track-d-platform.md)
-- **Review Loop & Trap Audit:** [REVIEW_LOG.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/REVIEW_LOG.md)
+- **Detailed Roadmap & Atomic Tasks:** [ROADMAP.md](ROADMAP.md)
+  - [Track A: Walking Skeleton & Core Controller (Phases 01–06)](roadmap/track-a-core.md)
+  - [Track B: Intelligent GitOps Engine (Phases 07–10)](roadmap/track-b-engine.md)
+  - [Track C: Ecosystem Renderers, Security & Multi-Cluster (Phases 11–13)](roadmap/track-c-enterprise.md)
+  - [Track D: API, Observability, Modern Web UI & v1.0 Release (Phases 14–16)](roadmap/track-d-platform.md)
+- **Review Loop & Trap Audit:** [REVIEW_LOG.md](REVIEW_LOG.md)

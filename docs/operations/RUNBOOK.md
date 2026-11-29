@@ -32,7 +32,7 @@ helm install ferriscd deploy/helm/ferriscd \
 
 Key `values-prod.yaml` overrides to set before production use:
 
-* `image.repository` & `web.image.repository`: The chart defaults to `ghcr.io/ferriscd/ferriscd` and `ghcr.io/ferriscd/ferriscd-web`; when pulling images published by `.github/workflows/release.yml` from this repository or a fork, pass `--set image.repository=ghcr.io/<owner>/<repo>` and `--set web.image.repository=ghcr.io/<owner>/<repo>-web`.
+* `image.repository` & `web.image.repository`: The chart defaults to `ghcr.io/tuantran0910/ferris-cd` and `ghcr.io/tuantran0910/ferris-cd-web`, matching this repository’s release workflow. For a fork, override both with `ghcr.io/<owner>/<repo>` and `ghcr.io/<owner>/<repo>-web`.
 * `rbacPolicy.rules`: Grant explicit project-scoped API access (`ferriscd-rbac-cm` defaults to `rules: []`, denying all authenticated API callers).
 * `networkPolicy.ingress.apiFrom` & `networkPolicy.ingress.metricsFrom`: Allow your Ingress controller (port `8080`) and Prometheus namespace (port `9090`).
 * `networkPolicy.egress.kubeApi.cidrs` & `networkPolicy.egress.gitHttps.cidrs`: Pin your cluster API server and Git server CIDRs (see [Lesson 16 §3](../lessons/16-packaging-hardening-and-production-gitops.md) on why pinning both avoids TCP/443 overlap).

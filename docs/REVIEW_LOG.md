@@ -1,6 +1,6 @@
 # FerrisCD — Architectural Review Loop & Trap Audit Log
 
-This document records the complete multi-pass review process that transformed the initial research concept into the finalized, trap-hardened **v2.0** [MASTER_PLAN.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/MASTER_PLAN.md) and [ROADMAP.md](file:///Users/tranngoctuan0910/Workspaces/PersonalRepo/ferris-cd/docs/ROADMAP.md).
+This document records the complete multi-pass review process that transformed the initial research concept into the finalized, trap-hardened **v2.0** [MASTER_PLAN.md](MASTER_PLAN.md) and [ROADMAP.md](ROADMAP.md).
 
 ---
 

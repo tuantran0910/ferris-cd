@@ -40,7 +40,7 @@ Temporary dependency advisory exceptions in [`deny.toml`](deny.toml) and [`.carg
 Every tagged release (`vX.Y.Z`) published by [`.github/workflows/release.yml`](.github/workflows/release.yml) provides:
 
 1. **Keyless Sigstore Cosign signatures** bound to the immutable `sha256:` image digest (never a mutable tag) using GitHub Actions OIDC identity.
-2. **CycloneDX SBOMs** for both the Rust workspace (`ferriscd-<version>-workspace.cdx.json`) and both multi-arch OCI images (`ferriscd-<version>-image.cdx.json`, `ferriscd-web-<version>-image.cdx.json`), attested onto the image digests via `cosign attest`.
+2. **CycloneDX SBOMs** for the Rust workspace (`ferriscd-<version>-workspace.cdx.json`) and each Linux platform of both OCI images (`ferriscd[-web]-<version>-image-linux-<arch>.cdx.json`), attested onto the corresponding platform manifest digests.
 3. **SLSA Level 3 build provenance** attestations via `actions/attest-build-provenance` for release binary tarballs, Helm chart `.tgz` archives, and container image digests.
 4. **Immutable CI supply chain:** Every third-party GitHub Action in `.github/workflows/` is pinned to a full 40-character commit SHA and enforced automatically on every PR.
 
@@ -61,12 +61,13 @@ cosign verify \
   --certificate-identity-regexp "^https://github\.com/tuantran0910/ferris-cd/\.github/workflows/release\.yml@refs/tags/v" \
   "${IMAGE}@${DIGEST}"
 
-# 2. Verify attached CycloneDX SBOM attestation
+# 2. Resolve the platform manifest from the verified index and verify its CycloneDX SBOM
+PLATFORM_DIGEST="$(crane digest --platform linux/amd64 "${IMAGE}@${DIGEST}")"
 cosign verify-attestation \
   --type cyclonedx \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
   --certificate-identity-regexp "^https://github\.com/tuantran0910/ferris-cd/\.github/workflows/release\.yml@refs/tags/v" \
-  "${IMAGE}@${DIGEST}"
+  "${IMAGE}@${PLATFORM_DIGEST}"
 ```
 
 To exercise this path **without cutting a release**, dispatch the workflow with

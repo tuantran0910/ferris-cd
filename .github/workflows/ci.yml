@@ -5,12 +5,13 @@ on:
     branches:
       - main
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ferriscd-ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -54,11 +55,56 @@ jobs:
       - name: Setup Helm
         uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
 
-      - name: Lint and validate Helm chart & Kustomize overlay
+      - name: Validate Helm schema and OIDC policies
         run: |
           helm lint deploy/helm/ferriscd
           helm lint deploy/helm/ferriscd -f deploy/helm/ferriscd/values-ha.yaml
 
+          for policy in oidc token-review-or-oidc; do
+            helm template ferriscd deploy/helm/ferriscd -n ferriscd-system \
+              --set "server.authPolicy=${policy}" \
+              --set 'server.extraArgs={--oidc-issuer,https://login.example.com,--oidc-client-id,ferriscd}' \
+              | grep -Fx "            - \"${policy}\""
+          done
+          if helm template ferriscd deploy/helm/ferriscd --set server.authPolicy=invalid \
+            >"$RUNNER_TEMP/helm-schema-error.log" 2>&1; then
+            echo "ERROR: expected invalid auth policy to fail schema validation" >&2
+            exit 1
+          fi
+          grep -F 'authPolicy' "$RUNNER_TEMP/helm-schema-error.log"
+
+      - name: Validate Helm BFF session key projection
+        shell: bash
+        run: |
+          redirect=https://ferriscd.example.com/api/v1/auth/callback
+          helm template ferriscd deploy/helm/ferriscd -n ferriscd-system \
+            --show-only templates/deployment.yaml \
+            --set server.authPolicy=oidc \
+            --set 'server.extraArgs={--oidc-issuer,https://login.example.com,--oidc-client-id,ferriscd}' \
+            --set server.oidcBff.sessionKeySecret=ferriscd-bff-key \
+            --set "server.oidcBff.redirectUri=$redirect" \
+            | ruby -ryaml -e '
+              pod = YAML.safe_load($stdin.read).dig("spec", "template", "spec")
+              container = pod.fetch("containers").first
+              args = container.fetch("args")
+              abort "BFF not enabled" unless args.include?("--oidc-bff-enabled")
+              abort "wrong BFF redirect" unless args.fetch(args.index("--oidc-bff-redirect-uri") + 1) == ARGV.fetch(0)
+              key_path = args.fetch(args.index("--oidc-bff-session-key-file") + 1)
+              mount = container.fetch("volumeMounts").find { |m| m["mountPath"] == File.dirname(key_path) }
+              abort "BFF key is not mounted read-only" unless mount && mount["readOnly"]
+              secret = pod.fetch("volumes").find { |v| v["name"] == mount["name"] }.fetch("secret")
+              abort "wrong BFF key projection" unless secret["secretName"] == "ferriscd-bff-key" &&
+                secret["items"] == [{ "key" => "sessionKey", "path" => File.basename(key_path) }]
+            ' "$redirect"
+          if output=$(helm template ferriscd deploy/helm/ferriscd \
+            --set server.authPolicy=oidc --set server.oidcBff.sessionKeySecret=ferriscd-bff-key 2>&1); then
+            echo "ERROR: BFF key configured without redirect URI" >&2
+            exit 1
+          fi
+          grep -F 'server.oidcBff.redirectUri is required' <<< "$output"
+
+      - name: Validate Helm and Kustomize security and high-availability defaults
+        run: |
           helm template ferriscd deploy/helm/ferriscd -n ferriscd-system | ruby -ryaml -e '
             docs = YAML.load_stream($stdin.read).compact
             abort("No rendered Helm docs") if docs.empty?
@@ -295,6 +341,45 @@ jobs:
       - name: Run tests
         run: cargo test --locked --workspace
 
+      - name: Check generated CRD and OpenAPI contracts
+        run: |
+          cargo run --locked -q -p ferriscd-cli -- crd generate --check
+          cargo run --locked -q -p ferriscd-cli -- server openapi --check
+
+      - name: Check sharded benchmark harness offline
+        run: |
+          ./benchmarks/scale_250_sharded.sh --self-test
+          ./benchmarks/scale_250_sharded.sh --dry-run --apps 10 --results-dir "$RUNNER_TEMP/fleet-dry-run"
+
+  msrv:
+    name: Check CLI on workspace MSRV
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.0"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - run: rustup toolchain install 1.99.0 --profile minimal --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          key: msrv
+      - run: cargo +1.99.0 check --locked -p ferriscd-cli
+
+  control-plane-image:
+    name: Control-plane container smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: ferriscd:smoke
+          cache-from: type=gha,scope=control-plane-smoke
+          cache-to: type=gha,mode=max,scope=control-plane-smoke
+      - run: docker run --rm --read-only ferriscd:smoke --version
+
   feature-tests:
     name: Feature tests (opa-policy)
     runs-on: ubuntu-latest
@@ -320,10 +405,14 @@ jobs:
 
   ci:
     name: Format, Clippy & Test
-    needs: [lint, test, feature-tests, web-ui, web-e2e]
+    needs: [lint, test, feature-tests, msrv, control-plane-image, web-ui, web-e2e, yaml-hygiene, security]
+    if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - run: echo "All required Rust, web and browser checks passed."
+      - name: Require every gate to pass
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: jq -e 'all(.[]; .result == "success")' <<< "$RESULTS"
 
   web-ui:
     name: Web UI Typecheck, Test & Build
@@ -336,7 +425,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: apps/ferriscd-web/package-lock.json
 
@@ -372,7 +461,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: apps/ferriscd-web/package-lock.json
 
@@ -385,6 +474,14 @@ jobs:
       - name: Run browser smoke, accessibility and responsive tests
         run: npm run test:e2e:ci
 
+      - name: Build and smoke-test the production Web UI image
+        run: |
+          docker build -t ferriscd-web:smoke .
+          container="$(docker run -d --rm --read-only --tmpfs /tmp -p 127.0.0.1:18080:8080 ferriscd-web:smoke)"
+          trap 'docker stop "$container"' EXIT
+          curl --fail --retry 10 --retry-connrefused http://127.0.0.1:18080/healthz
+          FERRISCD_WEB_IMAGE_URL=http://127.0.0.1:18080 npx playwright test e2e/container.spec.ts --project desktop-light
+
   security:
     name: Supply-Chain Security (cargo-deny, cargo-audit, npm audit, SHA pinning)
     runs-on: ubuntu-latest
@@ -395,6 +492,9 @@ jobs:
 
       - name: Enforce supply-chain policy (SHA pins, cosign digests, advisory expiry)
         run: ruby .github/scripts/check-supply-chain.rb
+
+      - name: Test advisory policy guard
+        run: ruby .github/scripts/test-check-supply-chain.rb
 
       - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
 
@@ -436,7 +536,7 @@ jobs:
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: apps/ferriscd-web/package-lock.json
 

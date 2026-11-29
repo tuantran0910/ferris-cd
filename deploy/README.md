@@ -454,6 +454,15 @@ ferriscd server \
   --oidc-client-id ferriscd
 ```
 
+With Helm, set `server.authPolicy` to `oidc` or `token-review-or-oidc` and pass the
+issuer and client ID through `server.extraArgs`:
+
+```yaml
+server:
+  authPolicy: oidc
+  extraArgs: ["--oidc-issuer", "https://login.example.com", "--oidc-client-id", "ferriscd"]
+```
+
 * `--auth-policy oidc` accepts **only** OIDC JWTs; `--auth-policy token-review-or-oidc` accepts an
   OIDC JWT **or** a `ServiceAccount` token (OIDC first, and a token carrying this server's issuer is
   never forwarded to the API server). The default, `token-review`, is unchanged.
@@ -517,6 +526,26 @@ allowlist exists to prevent):
   `ferriscd.io/secret-type: oidc` `Secret`, at least 32 bytes). The cookies it issues are all
   `__Host-` prefixed, `Secure`, `SameSite=Lax` and `Path=/`, so they need an **https** origin (a
   loopback `http://` dev setup works in Chromium/Firefox, which treat `localhost` as trustworthy).
+
+#### Same-origin browser sign-in with Helm
+
+Serve the Web UI and `/api` on one HTTPS origin. Register the exact BFF callback
+below at your IdP. In the Helm release namespace, provision the `ferriscd-bff-key`
+Secret with a `sessionKey` entry containing the **base64 text** of 32
+cryptographically random bytes (for example, `openssl rand -base64 32`).
+If writing a Secret manifest, put that text in `stringData.sessionKey` so the
+mounted file contains base64 text, not decoded binary.
+Use the same Secret for all replicas. The chart mounts only `sessionKey` into the
+control plane; do not put the key itself in Helm values.
+
+```yaml
+server:
+  authPolicy: oidc
+  extraArgs: ["--oidc-issuer", "https://login.example.com", "--oidc-client-id", "ferriscd"]
+  oidcBff:
+    sessionKeySecret: ferriscd-bff-key
+    redirectUri: https://ferriscd.example.com/api/v1/auth/callback
+```
 
 ##### One sign-in at a time per browser (`T19.2`)
 

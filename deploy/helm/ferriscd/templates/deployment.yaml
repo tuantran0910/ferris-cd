@@ -1,6 +1,11 @@
 {{- include "ferriscd.validateValues" . -}}
 {{- $leaderElection := include "ferriscd.leaderElectionEnabled" . -}}
 {{- $replicas := int .Values.replicaCount -}}
+{{- $bff := .Values.server.oidcBff | default dict -}}
+{{- if and $bff.sessionKeySecret (not (has .Values.server.authPolicy (list "oidc" "token-review-or-oidc"))) -}}
+{{- fail "server.oidcBff.sessionKeySecret requires an OIDC server.authPolicy" -}}
+{{- end -}}
+{{- $bffKeyDir := "/etc/ferriscd/oidc-bff" -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -57,6 +62,13 @@ spec:
             - {{ printf "0.0.0.0:%d" (int .Values.server.metricsPort) | quote }}
             - --auth-policy
             - {{ .Values.server.authPolicy | quote }}
+            {{- if $bff.sessionKeySecret }}
+            - --oidc-bff-enabled
+            - --oidc-bff-redirect-uri
+            - {{ required "server.oidcBff.redirectUri is required with sessionKeySecret" $bff.redirectUri | quote }}
+            - --oidc-bff-session-key-file
+            - {{ printf "%s/sessionKey" $bffKeyDir | quote }}
+            {{- end }}
             - --work-root
             - {{ .Values.server.workRoot | quote }}
             - --webhook-debounce-seconds
@@ -181,10 +193,24 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if $bff.sessionKeySecret }}
+            - name: oidc-bff-key
+              mountPath: {{ $bffKeyDir | quote }}
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir:
             sizeLimit: {{ .Values.persistence.tmpSizeLimit }}
+        {{- if $bff.sessionKeySecret }}
+        - name: oidc-bff-key
+          secret:
+            secretName: {{ $bff.sessionKeySecret | quote }}
+            defaultMode: 292 # 0444: readable by the non-root server
+            items:
+              - key: sessionKey
+                path: sessionKey
+        {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
