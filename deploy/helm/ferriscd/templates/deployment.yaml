@@ -62,6 +62,10 @@ spec:
             - {{ printf "0.0.0.0:%d" (int .Values.server.metricsPort) | quote }}
             - --auth-policy
             - {{ .Values.server.authPolicy | quote }}
+            {{- range .Values.server.tokenReviewAudiences }}
+            - --token-review-audiences
+            - {{ . | quote }}
+            {{- end }}
             {{- if $bff.sessionKeySecret }}
             - --oidc-bff-enabled
             - --oidc-bff-redirect-uri

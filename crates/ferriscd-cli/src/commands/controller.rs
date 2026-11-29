@@ -18,6 +18,10 @@ pub struct ControllerArgs {
     #[arg(short = 'n', long = "namespace")]
     pub namespace: Option<String>,
 
+    /// Comma-separated private CIDRs allowed for OCI registries and OIDC providers.
+    #[arg(long, env = "FERRISCD_OUTBOUND_ALLOW_PRIVATE_CIDRS")]
+    pub outbound_allow_private_cidrs: Option<String>,
+
     /// Namespaces allowed to host `Application` objects (comma-separated, or `*` for all).
     ///
     /// Defaults to `FERRISCD_APPLICATION_NAMESPACES`, then to `--namespace` only — the safe
@@ -30,7 +34,6 @@ pub struct ControllerArgs {
     /// Tenant Applications are deployed **as** their ServiceAccount (impersonation), so the
     /// controller's ClusterRole needs, beyond the usual Application/AppProject access:
     ///
-    ///   - apiGroups: [""] resources: ["users", "groups"] verbs: ["impersonate"]
     ///   - apiGroups: [""] resources: ["serviceaccounts"] verbs: ["impersonate"]
     ///   - apiGroups: ["ferriscd.io"] resources: ["appprojects"] verbs: ["get"]
     ///   - apiGroups: ["ferriscd.io"] resources: ["applications"] verbs: ["get", "list", "watch", "patch"]  (tenant namespaces)
@@ -480,6 +483,7 @@ pub(crate) fn run_options(args: ControllerArgs) -> ferriscd_controller::RunOptio
         namespace: args.namespace,
         application_namespaces: args.application_namespaces,
         allow_local_repos: args.allow_local_repos,
+        outbound_allow_private_cidrs: args.outbound_allow_private_cidrs,
         work_root: args.work_root,
         allow_insecure_clusters: args.allow_insecure_cluster_tls,
         // `T18.4` (finding M5): the named exceptions to "a registry's token service is on the
@@ -1228,8 +1232,6 @@ mod tests {
             "ferriscd.io/secret-type=cluster",
             "serviceAccountName",
             "impersonate",
-            "users",
-            "groups",
             "serviceaccounts",
             "appprojects",
             "applications/status",

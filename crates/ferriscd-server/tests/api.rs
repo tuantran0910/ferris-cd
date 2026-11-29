@@ -187,7 +187,11 @@ impl OperationWriter for Operations {
 struct InventoryReaderFake(Vec<LiveResourceState>);
 
 impl InventoryReader for InventoryReaderFake {
-    fn read<'a>(&'a self, _app: &'a Application) -> SeamFuture<'a, Vec<LiveResourceState>> {
+    fn read<'a>(
+        &'a self,
+        _app: &'a Application,
+        _traversal: &'a GraphTraversal,
+    ) -> SeamFuture<'a, Vec<LiveResourceState>> {
         Box::pin(async { Ok(self.0.clone()) })
     }
 }
@@ -1177,6 +1181,9 @@ async fn the_diff_payload_carries_policy_violations() {
 
 /// A pipeline that cannot preview must not answer "everything is synced": the trait's default
 /// implementation refuses, and that refusal reaches the client as an error.
+///
+/// The refusal is deterministic — no retry can wire a pipeline — so it is a `422`, the same
+/// terminal mapping every other `ReconcileError::Invalid` gets, not a retryable `502`.
 #[tokio::test]
 async fn a_pipeline_without_diff_support_refuses_instead_of_inventing_a_result() {
     let pipeline: Arc<dyn SyncPipeline> =
@@ -1191,7 +1198,8 @@ async fn a_pipeline_without_diff_support_refuses_instead_of_inventing_a_result()
         "/api/v1/applications/ferriscd-system/payment-api/diff",
     )
     .await;
-    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "Unprocessable");
     assert!(
         body["error"]["message"]
             .as_str()
@@ -2276,6 +2284,25 @@ async fn a_duplicate_delivery_is_ignored() {
         1,
         "the replay must not produce a second fan-out"
     );
+}
+
+#[tokio::test]
+async fn a_github_delivery_id_with_control_characters_is_refused() {
+    let state = webhook_state(Vec::new(), Arc::new(Sink::default()));
+    let body = push_body("refs/heads/main");
+    let signature = github_signature("s3cr3t", &body);
+    let (status, _) = post_raw(
+        state,
+        "/api/v1/webhooks/github",
+        &[
+            (webhooks::GITHUB_SIGNATURE_HEADER, &signature),
+            (webhooks::GITHUB_DELIVERY_HEADER, "delivery\twith-tab"),
+            (webhooks::GITHUB_EVENT_HEADER, "push"),
+        ],
+        body,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test(start_paused = true)]

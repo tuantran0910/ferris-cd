@@ -14,7 +14,7 @@
 //! | Sync decision gate | `ferriscd_engine::diff::should_sync` (`automated`, `selfHeal`, source change, manual operation) |
 //! | What may be mutated | `ferriscd_engine::sync::SyncPlan` (pure: order, rails, skip reasons) |
 //! | How it is mutated | [`SyncExecutor`]: SSA apply, `Replace` (delete → `404` → apply), ownership-verified prune, CRD `Established` wait + discovery refresh |
-//! | Force / takeover | `force: false` on every first attempt (trap T5); one forced retry only for managers listed in `syncOptions.takeoverFieldManagers` (T08.4) |
+//! | Force / takeover | SSA defaults to no force; named managers permit one selective retry, or `serverSideForce` explicitly forces from the first attempt |
 //! | Prune | `automated.prune` + the gate; `OwnedBySelf` only, re-verified immediately before `Delete`; `CRD`/`Namespace` need `pruneCRDs`/`pruneNamespaces`; exact reverse apply order (T08.5) |
 //! | CRD `Established` wait | bounded poll + `DiscoveryCache::invalidate_and_refresh()` before the CRs, so a CRD + CR pair lands on the **first** sync (T08.3) |
 //! | `createNamespace: true` | `SyncPlan::pre_create_namespace`: the namespace is SSA-applied (unstamped, so never prunable) before the first step |
@@ -1772,12 +1772,11 @@ impl InventorySyncPipeline {
             );
         }
 
-        if options.server_side_force {
-            warn!(
+        if options.server_side_force && mode == PassMode::Apply {
+            tracing::info!(
                 app.namespace = %owner.namespace,
                 app.name = %owner.name,
-                "spec.syncPolicy.syncOptions.serverSideForce is ignored in v0.2: every apply uses \
-                 force=false so field conflicts stay visible (trap T5)"
+                "forcing server-side apply ownership for this Application"
             );
         }
 
@@ -1823,6 +1822,7 @@ impl InventorySyncPipeline {
                 rules: policy_gate.rules,
                 inventory: prev_inventory,
                 revision: Some(revision),
+                revisions: revisions.published(&app.spec),
             })));
         }
 
@@ -1947,17 +1947,13 @@ impl InventorySyncPipeline {
             desired = bundle.hooks.permanent().len(),
             orphans = orphan_keys.len(),
         );
-        let diffs = self
-            .evaluate_diff(
-                &access,
-                target.discovery(),
-                bundle.hooks.permanent(),
-                &orphan_keys,
-                &live,
-                &rules,
-            )
+        // Dry-run predictions must use the same identity and force setting as live apply.
+        let diffs = DryRunEvaluator::with_api(access.dry_run_arc(), target.discovery().clone())
+            .with_force(options.server_side_force)
+            .evaluate(bundle.hooks.permanent(), &orphan_keys, &live, &rules)
             .instrument(diff_span)
-            .await?;
+            .await
+            .map_err(ReconcileError::Diff)?;
         let summary = DiffSummary::from_diffs(&diffs);
         let spec_hash = source_spec_hash(&app.spec).map_err(|err| ReconcileError::Invalid {
             message: err.to_string(),
@@ -2683,6 +2679,7 @@ impl InventorySyncPipeline {
         let plan = SyncPlan::build(&request);
         let policy = ExecutionPolicy {
             takeover_field_managers: options.takeover_field_managers.clone(),
+            server_side_force: options.server_side_force,
             ..self.execution_policy.clone()
         };
         let crd_status = LiveCrdStatusReader::new(access.reader().clone());
@@ -2873,31 +2870,6 @@ impl InventorySyncPipeline {
     ) -> HealthSummary {
         let inputs = health_inputs(resources, live, applied, scheduled);
         health::assess(&inputs, &self.health, &self.health_config)
-    }
-
-    /// Classifies the stamped desired set with the SSA `dryRun=All` evaluator (T07.1–T07.3).
-    ///
-    /// `resources` **must** be the stamped slice the applier receives (the desired-body contract
-    /// documented on [`DryRunEvaluator::evaluate`]). Handing the evaluator a pre-stamp body would
-    /// make it predict the removal of the `ferriscd.io/tracking-id` annotation the apply actually
-    /// keeps, so every resource would be `OutOfSync` forever. A diff that cannot read the API
-    /// server is an error, never a guessed "synced": guessing would silently skip a needed apply.
-    async fn evaluate_diff(
-        &self,
-        access: &ClusterAccess,
-        discovery: &DiscoveryCache,
-        resources: &[DesiredResource],
-        orphans: &[ResourceKey],
-        live: &LiveStateMap,
-        rules: &IgnoreRuleSet,
-    ) -> Result<Vec<ResourceDiff>, ReconcileError> {
-        // The `dryRun=All` predictions run as the pass's identity (`T12.3`): a tenant's diff must
-        // be rejected by the API server exactly like its applies would be, or the controller would
-        // report `Synced` for a resource it cannot actually write.
-        DryRunEvaluator::with_api(access.dry_run_arc(), discovery.clone())
-            .evaluate(resources, orphans, live, rules)
-            .await
-            .map_err(ReconcileError::Diff)
     }
 
     /// Resolves the `AppProject` an `Application` references and builds its policy (`T12.1`).
@@ -3755,14 +3727,13 @@ impl InventorySyncPipeline {
     /// re-verified against `ferriscd.io/tracking-id` on a freshly read object, and the
     /// `pruneCRDs`/`pruneNamespaces`/`ferriscd.io/prune=false` rails apply unchanged.
     ///
-    /// # Intentional policy bypass (finding N2)
+    /// For a real destination, enforce the same Application and AppProject checks as sync before
+    /// resolving the target or its identity. A denial retains the finalizer without deleting.
+    /// Use `ferriscd.io/force-delete: "true"` to abandon cleanup without pruning. An authorized
+    /// destination that is no longer registered, or a blank cluster with no possible target,
+    /// also releases the finalizer without pruning.
     ///
-    /// Unlike [`Self::sync_apply`], this path does **not** evaluate the whole
-    /// [`AppProjectPolicy`](ferriscd_engine::policy::AppProjectPolicy): it runs while the
-    /// `Application` is being deleted, and refusing here would wedge the object in
-    /// `Terminating` (finding C5) for a project that — say — dropped the `sourceNamespaces` entry
-    /// the `Application` still lives in. The bypass is safe because cleanup is strictly narrower
-    /// than a sync in every other respect:
+    /// Cleanup remains narrower than sync:
     ///
     /// * it only ever deletes keys that are in **this** `Application`'s `status.inventory`, i.e.
     ///   objects FerrisCD itself applied and stamped;
@@ -3772,16 +3743,7 @@ impl InventorySyncPipeline {
     /// * it runs with the `Application`'s own identity (`T12.3`), so the API server's RBAC still
     ///   bounds what a tenant can cascade.
     ///
-    /// A denied project therefore cannot be used to delete anything a permitted one could not.
-    ///
-    /// **One exception: the ServiceAccount allow-list (finding H1).** `spec.allowedServiceAccounts`
-    /// is not a "may this `Application` deploy?" question — it decides *as whom* the deletes are
-    /// issued. A tenant could otherwise leave an unauthorized `spec.serviceAccountName` on the
-    /// object, delete the `Application`, and cascade with an identity no project ever authorized
-    /// (or with an identity it retargeted a moment earlier). The check therefore runs here too,
-    /// **before** the identity is resolved: a denial retains the finalizer and fails the cleanup,
-    /// so nothing is ever deleted by an unauthorized identity. `ferriscd.io/force-delete: "true"`
-    /// stays the documented escape hatch for an operator who needs the object gone anyway.
+    /// Tenant Applications without a ServiceAccount never fall back to the controller identity.
     async fn cleanup_inner(
         &self,
         app: &Application,
@@ -3801,9 +3763,15 @@ impl InventorySyncPipeline {
         }
 
         let options = app.spec.sync_options();
-        // Finding H1: authorize the identity *before* resolving it. With no `serviceAccountName`
-        // this is a no-op (the controller identity the cascade has always used).
-        self.check_cascade_service_account(app).await?;
+        // Use the same tenancy and AppProject checks as sync before resolving a real target or
+        // an identity. A blank cluster has no target and retains the cleanup-only escape below.
+        if !app.spec.destination.cluster.trim().is_empty() {
+            let policy = self.load_project_policy(app).await?;
+            policy.check_application(app, &self.application_scope)?;
+            for key in inventory.keys() {
+                policy.check_inventory_key(&app.spec.destination.cluster, key)?;
+            }
+        }
         // `T13.1` finding C5 + finding M-new-1: a destination cluster that cannot be resolved — its
         // `Secret` was deleted (or it was never registered), or `spec.destination.cluster` is blank
         // (a spec typo: `serde(default)` covers only the omitted field) — is reported as
@@ -3847,49 +3815,6 @@ impl InventorySyncPipeline {
             }
         }
         Ok(CleanupOutcome::Completed)
-    }
-
-    /// Enforces `AppProject.spec.allowedServiceAccounts` before the cascade resolves an identity
-    /// (finding H1).
-    ///
-    /// The project is read from the control-plane namespace, exactly like the sync path, and the
-    /// ServiceAccount is compared in `spec.destination.namespace` (ADR-007). An `Application` that
-    /// names no `serviceAccountName` is unaffected: it cascades with the controller identity, as it
-    /// always has, and there is no tenant identity to authorize.
-    ///
-    /// A denial is **terminal** ([`ReconcileError::Policy`]) so the reconcile stops, the finalizer
-    /// is retained, and the operator sees `Ready=False, reason=PolicyViolation` naming the
-    /// ServiceAccount. `ferriscd.io/force-delete: "true"` releases the finalizer without pruning
-    /// (`cleanup_disposition`), which is the documented way out of a project that no longer
-    /// authorizes the identity an `Application` is stuck with.
-    ///
-    /// # Errors
-    ///
-    /// [`ReconcileError::Policy`] when the project does not list the ServiceAccount,
-    /// [`ReconcileError::Policy`] (`ProjectNotFound`) when the project itself is gone, and any API
-    /// failure of the project read (retryable).
-    async fn check_cascade_service_account(&self, app: &Application) -> Result<(), ReconcileError> {
-        let service_account = app
-            .spec
-            .service_account_name
-            .as_deref()
-            .map(str::trim)
-            .unwrap_or_default();
-        if service_account.is_empty() {
-            return Ok(());
-        }
-        let policy = self.load_project_policy(app).await?;
-        if policy.allows_service_account(&app.spec.destination.namespace, service_account) {
-            return Ok(());
-        }
-        Err(ReconcileError::Policy(
-            PolicyError::ServiceAccountNotAllowed {
-                application: format!("{}/{}", app.namespace().unwrap_or_default(), app.name_any()),
-                project: app.spec.project.clone(),
-                namespace: app.spec.destination.namespace.trim().to_owned(),
-                service_account: service_account.to_owned(),
-            },
-        ))
     }
 }
 
@@ -5079,6 +5004,7 @@ mod tests {
         /// Merge patches issued against the `Application` object itself (`T10.5`).
         app_patches: StdMutex<Vec<serde_json::Value>>,
         applies: StdMutex<Vec<String>>,
+        apply_force: StdMutex<Vec<bool>>,
         applied_objects: StdMutex<Vec<DynamicObject>>,
         applied_tracking_ids: StdMutex<Vec<String>>,
         deletes: StdMutex<Vec<String>>,
@@ -5418,6 +5344,7 @@ mod tests {
                 .cloned()
                 .unwrap_or_default();
             Box::pin(async move {
+                self.cluster.apply_force.lock().unwrap().push(request.force);
                 if self.cluster.fail_apply.lock().unwrap().contains(&key) {
                     return Err(ReconcileError::Invalid {
                         message: format!("applying {key} failed"),
@@ -5817,6 +5744,7 @@ mod tests {
     #[derive(Default)]
     struct FakeDryRun {
         calls: StdMutex<Vec<String>>,
+        force: StdMutex<Vec<bool>>,
         predictions: StdMutex<BTreeMap<String, DynamicObject>>,
     }
 
@@ -5832,6 +5760,7 @@ mod tests {
         fn dry_run<'a>(&'a self, target: DryRunTarget<'a>) -> DryRunFuture<'a> {
             let key = target.key.canonical();
             self.calls.lock().unwrap().push(key.clone());
+            self.force.lock().unwrap().push(target.force);
             let echoed = apply_body(target.object);
             let predicted = self
                 .predictions
@@ -7374,6 +7303,7 @@ spec:
             }),
             sync_options: Some(SyncOptions {
                 create_namespace: true,
+                server_side_force: true,
                 ..SyncOptions::default()
             }),
             retry: None,
@@ -7391,6 +7321,7 @@ spec:
             vec!["/Namespace//payments".to_owned(), CONFIGMAP_KEY.to_owned()],
             "the Namespace is applied first, then the ConfigMap in the same pass"
         );
+        assert_eq!(*fixture.cluster.apply_force.lock().unwrap(), [false, true]);
         assert_eq!(
             fixture.cluster.applied_tracking_ids(),
             vec![
@@ -7413,6 +7344,35 @@ spec:
             Some("payments".to_owned()),
             "settings"
         )));
+    }
+
+    #[tokio::test]
+    async fn server_side_force_reaches_preview_and_live_apply_only_when_enabled() {
+        for force in [false, true] {
+            let mut live = config_map(
+                "settings",
+                Some("ferriscd-system/payments:/ConfigMap:payments/settings"),
+            );
+            live.data["data"]["key"] = json!("drifted");
+            let fixture = fixture(
+                FakeCluster::default()
+                    .with_namespace("payments")
+                    .with_object(live),
+            );
+            fixture.commit(&[("configmap.yaml", CONFIGMAP)]);
+            let mut app = fixture.app(".");
+            app.spec
+                .sync_policy
+                .as_mut()
+                .expect("automated fixture")
+                .sync_options = Some(SyncOptions {
+                server_side_force: force,
+                ..SyncOptions::default()
+            });
+            fixture.pipeline.apply(&app).await.expect("sync succeeds");
+            assert_eq!(*fixture.dry_run.force.lock().unwrap(), [force]);
+            assert_eq!(*fixture.cluster.apply_force.lock().unwrap(), [force]);
+        }
     }
 
     #[tokio::test]
@@ -9220,7 +9180,11 @@ spec:
     async fn deleting_an_application_whose_cluster_disappeared_releases_the_finalizer() {
         let local = FakeCluster::default().with_namespace("payments");
         // The registry knows no `prod` (its Secret was deleted).
-        let fixture = fixture_with_clusters(local, default_project_source(), Arc::default());
+        let fixture = fixture_with_clusters(
+            local,
+            FakeProjectSource::default().with_project(remote_project()),
+            Arc::default(),
+        );
         let mut app = fixture.app(".");
         app.spec.destination.cluster = "prod".to_owned();
         auto_prune(&mut app);
@@ -11939,6 +11903,51 @@ spec:
         );
     }
 
+    #[tokio::test]
+    async fn a_tenant_cascade_requires_a_service_account_and_an_allowed_destination() {
+        let owned = config_map(
+            "settings",
+            Some("team-a/payments:/ConfigMap:payments/settings"),
+        );
+        let fixture = fixture_with_policy(
+            FakeCluster::default()
+                .with_namespace("payments")
+                .with_object(owned),
+            FakeProjectSource::default().with_project(tenant_project()),
+            tenant_scope(&["team-a"]),
+        );
+        for name in [None, Some(""), Some("  ")] {
+            let mut app = tenant_application(&fixture, "team-a", name);
+            app.status = Some(status_with_inventory(&[CONFIGMAP_KEY]));
+            assert!(matches!(
+                fixture.pipeline.cleanup(&app, CleanupMode::Cascade).await,
+                Err(ReconcileError::Policy(
+                    PolicyError::TenantServiceAccountRequired { .. }
+                ))
+            ));
+        }
+
+        let mut app = tenant_application(&fixture, "team-a", Some("deployer"));
+        app.status = Some(status_with_inventory(&[CONFIGMAP_KEY]));
+        app.spec.destination.namespace = "forbidden".to_owned();
+        assert!(matches!(
+            fixture.pipeline.cleanup(&app, CleanupMode::Cascade).await,
+            Err(ReconcileError::Policy(
+                PolicyError::DestinationNotAllowed { .. }
+            ))
+        ));
+        app.spec.destination.namespace = "payments".to_owned();
+        app.status = Some(status_with_inventory(&["/ConfigMap/forbidden/settings"]));
+        assert!(matches!(
+            fixture.pipeline.cleanup(&app, CleanupMode::Cascade).await,
+            Err(ReconcileError::Policy(
+                PolicyError::ResourceNamespaceNotAllowed { .. }
+            ))
+        ));
+        assert!(fixture.identities().is_empty());
+        assert!(fixture.cluster.deletes().is_empty());
+    }
+
     /// **Finding H1 + H2(b):** a tenant can retarget `spec.serviceAccountName` and then delete the
     /// `Application`. The cascade must refuse an identity the project does not allow — *before*
     /// resolving (and therefore before building) that impersonated client — and retain the
@@ -13958,14 +13967,12 @@ spec:
 
     #[test]
     fn ssa_patch_params_are_force_false_with_the_ferriscd_field_manager() {
-        // Trap T5: `force: true` silently steals fields another manager owns (HPA,
-        // kube-controller-manager). v0.2 must never do that, and the field manager must be the
-        // engine's documented default rather than a literal that can drift.
+        // The field manager must be the engine's documented default, not a drifting literal.
         let field_manager = DynamicApiApplier::field_manager();
         assert_eq!(field_manager, ferriscd_engine::default_field_manager());
 
         let params = apply_patch_params(&field_manager, false);
-        assert!(!params.force, "a v0.2 apply must never force");
+        assert!(!params.force, "unforced SSA must omit force");
         assert!(!params.dry_run);
         assert_eq!(
             params.field_manager.as_deref(),

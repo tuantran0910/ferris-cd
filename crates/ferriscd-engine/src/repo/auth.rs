@@ -562,7 +562,8 @@ pub(crate) fn build_ssh_command(
         STRICT_HOST_KEY_CHECKING
     };
     Ok(format!(
-        "{} -i {} -o IdentitiesOnly=yes -o {} -o UserKnownHostsFile={} -o BatchMode=yes",
+        "{} -F /dev/null -i {} -o IdentitiesOnly=yes -o {} -o UserKnownHostsFile={} \
+         -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes",
         shell_quote(program)?,
         shell_quote(key)?,
         host_key_checking,
@@ -725,7 +726,7 @@ mod tests {
             AuthContext::new(&creds, &url, false, Some(program.as_path())).expect("auth context");
         let command = auth.ssh_command().expect("ssh command").to_owned();
         assert!(
-            command.starts_with("'/opt/my tools/fake ssh' -i '"),
+            command.starts_with("'/opt/my tools/fake ssh' -F /dev/null -i '"),
             "ssh program must be single-quoted: {command}"
         );
     }
@@ -763,8 +764,8 @@ mod tests {
         let command = build_ssh_command("ssh", &key, &known_hosts, false).expect("command");
         assert_eq!(
             command,
-            "'ssh' -i '/tmp/key with space/id' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-             -o UserKnownHostsFile='/tmp/kh/it'\\''s' -o BatchMode=yes"
+            "'ssh' -F /dev/null -i '/tmp/key with space/id' -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+             -o UserKnownHostsFile='/tmp/kh/it'\\''s' -o GlobalKnownHostsFile=/dev/null -o BatchMode=yes"
         );
 
         let insecure = build_ssh_command("ssh", &key, &known_hosts, true).expect("command");

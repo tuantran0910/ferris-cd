@@ -14,7 +14,7 @@
 # - `TokenReview` API authentication (`--auth-policy token-review`) + default-deny
 #   `ferriscd-rbac-cm` ConfigMap until explicit rules are added under `rbacPolicy.rules`.
 # - Default-deny `NetworkPolicy` (ingress & egress) with explicit allow rules for DNS,
-#   Kubernetes API server, and Git HTTPS/SSH (blocking cloud metadata IMDS `169.254.169.254/32`).
+#   Kubernetes API server, and Git HTTPS/SSH (blocking link-local and Alibaba IMDS by default).
 #
 # High Availability:
 # For HA active/standby deployments, see `values-ha.yaml` (sets `replicaCount: 2`,
@@ -72,6 +72,8 @@ server:
   # Authentication policy: token-review, oidc, token-review-or-oidc, deny-all,
   # or pass-through (local development only). Set OIDC issuer/client ID in extraArgs.
   authPolicy: token-review
+  # Restrict Kubernetes bearer tokens to these audiences; empty uses Kubernetes defaults.
+  tokenReviewAudiences: []
   oidcBff:
     # Enables same-origin browser sign-in when set. Existing Secret in the release
     # namespace with a base64-text sessionKey entry; only that entry is mounted.
@@ -175,8 +177,7 @@ rbac:
   create: true
 
   # Opt-in ServiceAccount impersonation (`T12.3`) for multi-tenant deployments.
-  # Grants `impersonate` on `users`, `groups`, and `serviceaccounts` in the ClusterRole.
-  # Never impersonates `system:masters` (enforced in controller code).
+  # Grants only `impersonate` on `serviceaccounts`; Kubernetes derives group membership.
   impersonation:
     enabled: false
 
@@ -378,14 +379,15 @@ networkPolicy:
         - 6443
       # Optional CIDR allowlist for the Kubernetes API server endpoint(s).
       # When empty, allows `0.0.0.0/0` excluding `except` (which blocks cloud metadata
-      # IMDS `169.254.169.254/32` by default) for portability across kind/EKS/GKE/AKS.
+      # and link-local) for portability across kind/EKS/GKE/AKS.
       # Pin to your cluster's API server CIDR(s) in hardened production clusters.
       # Note: because port 443 is included by default, pinning `gitHttps.cidrs` also
       # requires pinning `kubeApi.cidrs` (or restricting `kubeApi.ports` to `[6443]`
       # on post-DNAT CNIs) so port 443 egress is not widened by this rule.
       cidrs: []
       except:
-        - 169.254.169.254/32
+        - 169.254.0.0/16
+        - 100.100.100.200/32
 
     gitHttps:
       enabled: true
@@ -395,7 +397,8 @@ networkPolicy:
       # excluding `except` (which blocks cloud metadata IMDS SSRF by default).
       cidrs: []
       except:
-        - 169.254.169.254/32
+        - 169.254.0.0/16
+        - 100.100.100.200/32
 
     gitSsh:
       enabled: true
@@ -405,7 +408,8 @@ networkPolicy:
       # excluding `except`.
       cidrs: []
       except:
-        - 169.254.169.254/32
+        - 169.254.0.0/16
+        - 100.100.100.200/32
 
     # OpenTelemetry OTLP egress. Enabled automatically when `telemetry.otlpEndpoint` is set.
     otlp:

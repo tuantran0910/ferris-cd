@@ -136,11 +136,15 @@ impl ApiError {
         }
     }
 
+    pub(crate) fn forbidden(message: &'static str) -> Self {
+        Self::Forbidden {
+            message: message.to_owned(),
+        }
+    }
+
     /// Builds an [`Self::Backend`] from any engine/controller failure.
     ///
-    /// The failure is rendered through `Display` and bounded: nothing else is copied, and the
-    /// engine's own messages are already secret-free (they quote repository URLs through
-    /// `redact_repo_url` and never print `Secret` data).
+    /// Redact credentials and payloads that may appear in a backend error before bounding it.
     #[must_use]
     pub fn backend(err: &(impl std::fmt::Display + ?Sized)) -> Self {
         Self::Backend {
@@ -258,8 +262,9 @@ impl From<ApiError> for ApiErrorBody {
 /// Truncates `message` to [`MAX_ERROR_MESSAGE_CHARS`] characters on a boundary.
 fn bounded(message: &str) -> String {
     let message = message.trim();
+    let message = ferriscd_controller::reconcile::redact_external_error(message);
     if message.chars().count() <= MAX_ERROR_MESSAGE_CHARS {
-        return message.to_owned();
+        return message;
     }
     let mut bounded: String = message.chars().take(MAX_ERROR_MESSAGE_CHARS).collect();
     bounded.push('…');
@@ -309,10 +314,22 @@ mod tests {
         assert_eq!(error.message(), "Application team-a/payments not found");
     }
 
+    #[test]
+    fn backend_errors_redact_credentials_and_opaque_payloads() {
+        let payload = "dGhpcyBpcyBhIGxvbmcgY3JlZGVudGlhbCBwYXlsb2Fk";
+        let error = ApiError::backend(&format!(
+            "https://user:password@example.com/repo rejected payload {payload}"
+        ));
+        let message = error.message();
+        assert!(message.contains("example.com/repo"), "{message}");
+        assert!(!message.contains("user:password"), "{message}");
+        assert!(!message.contains(payload), "{message}");
+    }
+
     /// A backend message is bounded, so an engine error can never grow a response without limit.
     #[test]
     fn backend_messages_are_bounded() {
-        let long = "x".repeat(MAX_ERROR_MESSAGE_CHARS * 3);
+        let long = "long message ".repeat(MAX_ERROR_MESSAGE_CHARS);
         let error = ApiError::backend(&long);
         let message = error.message();
         assert_eq!(message.chars().count(), MAX_ERROR_MESSAGE_CHARS + 1);

@@ -235,6 +235,9 @@ pub struct RunOptions {
     /// `docs/lessons/18-drift-watchers-and-oci-gitops-sources.md`).
     pub allow_local_repos: bool,
 
+    /// Comma-separated private CIDRs allowed for OCI and OIDC HTTP traffic.
+    pub outbound_allow_private_cidrs: Option<String>,
+
     /// Directory holding the Git mirror cache and materialized worktrees.
     ///
     /// `None` uses `<system temp dir>/ferriscd-repos`. In a cluster this should be an
@@ -1139,16 +1142,22 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     // `T18.4`: the live registry transport. Built eagerly so a broken TLS configuration is a
     // startup failure instead of an `Application` that fails forever, and bounded by the same work
     // root and budgets as the Git cache.
+    let mut registry_config = ferriscd_engine::repo::RegistryOciClientConfig::new(&work_root)
+        .with_url_policy(oci_url_policy)
+        .with_worktree_limits(repo_config.worktree_limits)
+        .with_token_service_hosts(options.oci_token_service_hosts.iter().cloned());
+    registry_config.egress =
+        if options.allow_local_repos && options.outbound_allow_private_cidrs.is_none() {
+            ferriscd_engine::egress::EgressPolicy::operator()
+        } else {
+            ferriscd_engine::egress::EgressPolicy::from_allowlist_spec(
+                options.outbound_allow_private_cidrs.as_deref(),
+            )
+            .context("invalid outbound private CIDR allowlist")?
+        };
     let oci = Arc::new(
-        ferriscd_engine::repo::RegistryOciClient::new(
-            ferriscd_engine::repo::RegistryOciClientConfig::new(&work_root)
-                .with_url_policy(oci_url_policy)
-                .with_worktree_limits(repo_config.worktree_limits)
-                // `T18.4`, finding M5: a token service on another authority is refused unless the
-                // operator named it. Never a wildcard — this is where the registry credential goes.
-                .with_token_service_hosts(options.oci_token_service_hosts.iter().cloned()),
-        )
-        .context("failed to build the OCI registry client for spec.source.oci")?,
+        ferriscd_engine::repo::RegistryOciClient::new(registry_config)
+            .context("failed to build the OCI registry client for spec.source.oci")?,
     );
     if !options.oci_token_service_hosts.is_empty() {
         tracing::warn!(
@@ -1205,10 +1214,11 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     } else {
         ClusterOptions::strict()
     };
+    let discovery = DiscoveryCache::new(client.clone());
     let in_cluster = Arc::new(ClusterHandle::new(
         ClusterName::in_cluster(),
         client.clone(),
-        DiscoveryCache::new(client.clone()),
+        discovery.clone(),
         pool.clone(),
     ));
     let clusters = Arc::new(
@@ -1250,7 +1260,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     // checkout and a sync checkout of the same commit cost one fetch), the ONE `ClusterManager`
     // (so the `clusters` generator reads the lifecycle-tracked registry, never a `Secret`), the same
     // namespaced credential store, and the same `AppProject` policy/scope.
-    let applicationsets = if options.enable_applicationsets {
+    let applicationsets = if options.enable_applicationsets && owns_applicationsets(shard) {
         tracing::warn!(
             namespace = %config.namespace,
             "ApplicationSet controller enabled (--enable-applicationsets): ApplicationSets in the \
@@ -1303,6 +1313,9 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
             )),
         ))
     } else {
+        if options.enable_applicationsets {
+            tracing::info!(?shard, "ApplicationSet controller is owned by shard zero");
+        }
         None
     };
 
@@ -1316,7 +1329,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     // diff through the *same* object the controller reconciles with (`SyncPipeline::diff`).
     let mut pipeline = sync::InventorySyncPipeline::new(
         repos,
-        DiscoveryCache::new(client.clone()),
+        discovery,
         Arc::new(DynamicApiSource::new(client.clone())),
         Arc::new(DynamicApiApplier::new(client.clone())),
         // The dry-run half of drift detection (T07.1): `dryRun=All` PATCHes per resource.
@@ -1534,6 +1547,10 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     })
 }
 
+fn owns_applicationsets(shard: Option<Sharding>) -> bool {
+    shard.is_none_or(|shard| shard.shard_id() == 0)
+}
+
 /// Seeds the cluster registry from one label-filtered list of the control-plane namespace.
 ///
 /// Returns `true` when the initial list succeeded (so `/readyz` can mark cluster seeding complete)
@@ -1578,6 +1595,8 @@ async fn seed_registry(clusters: &ClusterManager, client: Client, namespace: &st
 enum TermEnd<C> {
     /// The controller set ended on its own; the term token was cancelled by [`race_term`].
     Controllers(C),
+    /// Shutdown was requested; keep renewing until all writers drain.
+    Drain,
     /// The lease holder ended: leadership was lost, or a graceful stop released the lease.
     Hold(Result<HoldOutcome, LeaderElectionError>),
 }
@@ -1590,24 +1609,77 @@ enum TermEnd<C> {
 /// black hole. Racing them means "the controller set finished" ends the term, and cancelling the
 /// token here is what stops anything from scheduling more work under it.
 ///
-/// The losing half is left untouched (only polled, never dropped by this helper), so the caller can
-/// still await it — the controller set has to drain after the lease is lost, exactly like a
-/// `SIGTERM`.
+/// Leaves the other future available for a graceful drain. A lost Lease instead ends the term
+/// immediately: the old replica must not start any further Kubernetes writes.
 async fn race_term<C>(
     controllers: &mut C,
     hold: &mut (impl Future<Output = Result<HoldOutcome, LeaderElectionError>> + Unpin),
     token: &tokio_util::sync::CancellationToken,
+    stop: &tokio_util::sync::CancellationToken,
 ) -> TermEnd<C::Output>
 where
     C: Future + Unpin,
 {
     tokio::select! {
+        biased;
+        result = hold => TermEnd::Hold(result),
         result = controllers => {
             token.cancel();
             TermEnd::Controllers(result)
         }
-        result = hold => TermEnd::Hold(result),
+        () = stop.cancelled() => {
+            token.cancel();
+            TermEnd::Drain
+        }
+        () = token.cancelled() => TermEnd::Drain,
     }
+}
+
+/// Drives one elected term. A clean drain may release; a timeout leaves the Lease to expire.
+/// A confirmed loss drops the term-owned writers instead of letting them drain into a new term.
+async fn drive_leader_term(
+    writers: impl Future<Output = Result<(), ShutdownError>>,
+    hold: impl Future<Output = Result<HoldOutcome, LeaderElectionError>>,
+    release: impl Future<Output = ()>,
+    token: &tokio_util::sync::CancellationToken,
+    stop: &tokio_util::sync::CancellationToken,
+    drain_timeout: std::time::Duration,
+) -> anyhow::Result<bool> {
+    use anyhow::Context as _;
+
+    let lease_end = {
+        let mut writers = std::pin::pin!(writers);
+        let mut hold = std::pin::pin!(hold);
+        let timeout = || ShutdownError::DrainTimeout {
+            timeout: drain_timeout,
+        };
+        match race_term(&mut writers, &mut hold, token, stop).await {
+            TermEnd::Controllers(result) => {
+                result?;
+                None
+            }
+            TermEnd::Hold(outcome) => {
+                token.cancel();
+                Some(outcome.context("holding the leader lease failed")?)
+            }
+            TermEnd::Drain => {
+                tokio::select! {
+                    biased;
+                    outcome = &mut hold => {
+                        Some(outcome.context("holding the leader lease failed")?)
+                    }
+                    result = tokio::time::timeout(drain_timeout, &mut writers) => {
+                        result.map_err(|_| timeout())??;
+                        None
+                    }
+                }
+            }
+        }
+    };
+    if lease_end.is_none() {
+        release.await;
+    }
+    Ok(lease_end == Some(HoldOutcome::Lost))
 }
 
 /// External audit sinks cloned out of a [`ControlPlane`] so shutdown can flush them after every
@@ -1683,6 +1755,7 @@ async fn run_as_leader(
         applicationsets,
     } = hooks;
     use anyhow::Context as _;
+    let _cluster_stop = cluster_stop.drop_guard();
 
     let election = LeaderElection::from_client(client.clone(), leader)?;
     // Leader-election config validated: in active/standby HA mode, standby replicas serve
@@ -1691,9 +1764,8 @@ async fn run_as_leader(
     // The standby gate is marked only after a live foreign leader is observed; the leader clears
     // it and must then complete its own controller watches before it reports ready.
     let standby_readiness = readiness.clone();
-    // `stop` is owned by the caller (`ControlPlane::run` wires it to `SIGINT`/`SIGTERM`): releasing
-    // the lease (and cancelling the leader token) is `Leadership::hold`'s job, so the release happens
-    // in one place, and a CLI that stops the API server stops the lease too.
+    // Process shutdown cancels writers first. A separate stop token keeps the renewal loop live
+    // while they drain; only the coordinator may release a cleanly drained term.
     tracing::info!(
         lease = %election.elector().config().lease_name(),
         namespace = %election.elector().config().namespace(),
@@ -1713,64 +1785,54 @@ async fn run_as_leader(
         };
         readiness.clear_standby_serving();
         let token = term.token();
-        // `T19.3`: the `ApplicationSet` loop is leader-only, like every other writer. It is spawned
-        // per term and stopped with the term token, so a standby replica never generates (or
-        // orphans) an `Application`.
-        let applicationset_task = applicationsets
-            .clone()
-            .map(|controller| tokio::spawn(controller.run(token.clone())));
-        // Boxed so one `select!` can poll both halves without moving either: the controller set has
-        // to be awaited *after* the term ends, so in-flight passes drain like a `SIGTERM`.
-        let mut controllers = Box::pin(controller::run_as_leader_with_readiness_and_drift(
-            client.clone(),
-            config.clone(),
-            ctx.clone(),
-            token.clone(),
-            readiness.clone(),
-            drift.clone(),
-        ));
-        let mut hold = Box::pin(term.hold(&stop));
-        let outcome = match race_term(&mut controllers, &mut hold, &token).await {
-            TermEnd::Controllers(result) => {
-                // The controller set ended while the lease was still ours. Hand the lease back
-                // instead of renewing an idle term: a replica that holds leadership but runs no
-                // reconcilers is a black hole no standby can take over from.
-                drop(hold);
-                tracing::warn!(
-                    lease = %term.elector().config().lease_name(),
-                    identity = %term.elector().config().identity(),
-                    "the controller set ended before the leader term; releasing the leader lease so \
-                     a standby takes over instead of renewing an idle term"
-                );
-                if let Err(err) = term.elector().release().await {
-                    tracing::warn!(
-                        lease = %term.elector().config().lease_name(),
-                        error = %err,
-                        "failed to release the leader lease; the standby will wait for it to expire"
-                    );
-                }
-                // The controller set's own failure is reported after the lease is safely released.
-                result?;
-                HoldOutcome::Released
-            }
-            TermEnd::Hold(result) => {
-                let outcome = result.context("holding the leader lease failed")?;
-                // The term token is already cancelled (lost or released): let the controller set
-                // drain rather than abandoning in-flight applies and status patches.
-                controllers.await?;
-                outcome
+        let application_sets = async {
+            if let Some(controller) = applicationsets.clone() {
+                controller.run(token.clone()).await;
             }
         };
-        if let Some(task) = applicationset_task {
-            await_terminated(task, "ApplicationSet controller").await;
-        }
-        if outcome == HoldOutcome::Lost {
+        let controllers = async {
+            let result = controller::run_as_leader_with_readiness_and_drift(
+                client.clone(),
+                config.clone(),
+                ctx.clone(),
+                token.clone(),
+                readiness.clone(),
+                drift.clone(),
+            )
+            .await;
+            token.cancel();
+            result
+        };
+        let writers = async {
+            let (result, ()) = tokio::join!(controllers, application_sets);
+            result
+        };
+        let renewing = tokio_util::sync::CancellationToken::new();
+        let release = async {
+            let release = tokio::time::timeout(
+                term.elector().config().renew_interval(),
+                term.elector().release(),
+            )
+            .await;
+            if !matches!(release, Ok(Ok(()))) {
+                tracing::warn!(?release, "leader lease release failed; it will expire");
+            }
+        };
+        if drive_leader_term(
+            writers,
+            term.hold(&renewing),
+            release,
+            &token,
+            &stop,
+            config.drain_timeout,
+        )
+        .await?
+        {
             tracing::warn!("standing by: another replica will take the leader lease");
             continue;
         }
         break;
     }
-    cluster_stop.cancel();
     Ok(())
 }
 
@@ -2198,6 +2260,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn applicationsets_have_only_one_owner_across_shards() {
+        assert!(owns_applicationsets(None));
+        for id in 0..3 {
+            let shard = Sharding::new(id, 3).expect("valid shard");
+            assert_eq!(owns_applicationsets(Some(shard)), id == 0);
+        }
+    }
+
     /// **`T13.3` wiring:** a sharded replica's `Lease` is `ferriscd-leader-shard-<id>` — never the
     /// single-leader default, which would leave every other shard unreconciled.
     #[test]
@@ -2409,10 +2480,11 @@ mod tests {
             Result<HoldOutcome, LeaderElectionError>,
         >());
 
-        match race_term(&mut controllers, &mut hold, &token).await {
+        let stop = tokio_util::sync::CancellationToken::new();
+        match race_term(&mut controllers, &mut hold, &token, &stop).await {
             TermEnd::Controllers(result) => assert!(result.is_ok()),
-            TermEnd::Hold(result) => {
-                panic!("the controller set ended first, not the lease holder: {result:?}");
+            other => {
+                panic!("the controller set ended first: {other:?}");
             }
         }
         assert!(
@@ -2431,7 +2503,8 @@ mod tests {
         let mut hold =
             Box::pin(async { Ok::<HoldOutcome, LeaderElectionError>(HoldOutcome::Lost) });
 
-        match race_term(&mut controllers, &mut hold, &token).await {
+        let stop = tokio_util::sync::CancellationToken::new();
+        match race_term(&mut controllers, &mut hold, &token, &stop).await {
             TermEnd::Hold(Ok(HoldOutcome::Lost)) => {}
             other => panic!("expected a lost lease, got {other:?}"),
         }
@@ -2439,5 +2512,62 @@ mod tests {
             !token.is_cancelled(),
             "a lost lease ends the term without this helper cancelling the token"
         );
+    }
+
+    #[tokio::test]
+    async fn graceful_term_releases_only_after_its_last_writer_drains() {
+        use std::cell::Cell;
+        use tokio_util::sync::CancellationToken;
+
+        let token = CancellationToken::new();
+        let stop = CancellationToken::new();
+        let released = Cell::new(false);
+        let (unblock, blocked) = tokio::sync::oneshot::channel();
+        let writers = async {
+            blocked.await.expect("writer unblocked");
+            Ok(())
+        };
+        let release = async { released.set(true) };
+        let test = async {
+            stop.cancel();
+            token.cancelled().await;
+            assert!(!released.get());
+            unblock.send(()).expect("writers are draining");
+        };
+        let (result, ()) = tokio::join!(
+            drive_leader_term(
+                writers,
+                std::future::pending(),
+                release,
+                &token,
+                &stop,
+                Duration::from_secs(5),
+            ),
+            test
+        );
+        assert!(!result.expect("the term drained"));
+        assert!(released.get());
+    }
+
+    #[tokio::test]
+    async fn a_stuck_writer_cannot_release_the_lease() {
+        let token = tokio_util::sync::CancellationToken::new();
+        let stop = tokio_util::sync::CancellationToken::new();
+        stop.cancel();
+        let result = drive_leader_term(
+            std::future::pending(),
+            std::future::pending(),
+            async { panic!("the lease was released before the writer drained") },
+            &token,
+            &stop,
+            Duration::from_millis(5),
+        )
+        .await;
+        assert!(matches!(
+            result
+                .expect_err("must time out")
+                .downcast_ref::<ShutdownError>(),
+            Some(ShutdownError::DrainTimeout { .. })
+        ));
     }
 }

@@ -61,7 +61,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -71,6 +71,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use ferriscd_controller::notifications::ssrf::Cidr;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use ring::aead;
@@ -351,12 +352,10 @@ impl SessionKey {
         let decoded = URL_SAFE_NO_PAD
             .decode(&trimmed)
             .or_else(|_| base64::engine::general_purpose::STANDARD.decode(&trimmed));
-        if let Ok(decoded) = decoded
-            && decoded.len() >= MIN_SESSION_KEY_BYTES
-        {
-            return Self::from_bytes(&decoded);
+        match decoded {
+            Ok(decoded) => Self::from_bytes(&decoded),
+            Err(_) => Self::from_bytes(material),
         }
-        Self::from_bytes(&trimmed)
     }
 
     fn aead_key(&self) -> Result<aead::LessSafeKey, BffError> {
@@ -400,6 +399,12 @@ pub struct BffConfig {
     pub post_login_path: String,
     /// Whether a plain-`http` issuer/redirect URI is tolerated (a local IdP only).
     pub allow_insecure_http: bool,
+    /// Only these immediate proxies may supply `X-Forwarded-For`.
+    pub trusted_proxies: Vec<Cidr>,
+    /// Maximum login attempts per client per minute.
+    pub logins_per_minute: std::num::NonZeroUsize,
+    /// Private network allowlist for server-side OIDC discovery and token exchange.
+    pub egress: ferriscd_engine::egress::EgressPolicy,
 }
 
 impl fmt::Debug for BffConfig {
@@ -433,6 +438,10 @@ impl Default for BffConfig {
             transaction_ttl: DEFAULT_TRANSACTION_TTL,
             post_login_path: DEFAULT_POST_LOGIN_PATH.to_owned(),
             allow_insecure_http: false,
+            trusted_proxies: Vec::new(),
+            logins_per_minute: std::num::NonZeroUsize::new(MAX_LOGINS_PER_CLIENT)
+                .unwrap_or(std::num::NonZeroUsize::MIN),
+            egress: ferriscd_engine::egress::EgressPolicy::strict(),
         }
     }
 }
@@ -1122,6 +1131,7 @@ pub struct HttpsOidcSession {
     issuer: String,
     client_id: String,
     allow_insecure_http: bool,
+    egress: ferriscd_engine::egress::EgressPolicy,
     client: reqwest::Client,
     endpoints: tokio::sync::Mutex<Option<OidcEndpoints>>,
 }
@@ -1148,11 +1158,16 @@ impl HttpsOidcSession {
         ca_pem: Option<&[u8]>,
         http_timeout: Duration,
     ) -> Result<Self, BffConfigError> {
+        ferriscd_controller::impersonation::ensure_crypto_provider();
         let mut builder = reqwest::Client::builder()
             .timeout(http_timeout)
             .connect_timeout(http_timeout)
             .https_only(!config.allow_insecure_http)
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .dns_resolver(Arc::new(ferriscd_engine::egress::GuardedResolver::new(
+                config.egress.clone(),
+            )))
             .user_agent(concat!("ferriscd-server/", env!("CARGO_PKG_VERSION")));
         if let Some(pem) = ca_pem {
             let certificates = reqwest::Certificate::from_pem_bundle(pem)
@@ -1171,9 +1186,15 @@ impl HttpsOidcSession {
             issuer: config.issuer.clone(),
             client_id: config.client_id.clone(),
             allow_insecure_http: config.allow_insecure_http,
+            egress: config.egress.clone(),
             client,
             endpoints: tokio::sync::Mutex::new(None),
         })
+    }
+
+    fn checked_url(&self, raw: &str) -> Result<reqwest::Url, BffError> {
+        crate::oidc::checked_oidc_url(&self.egress, raw, self.allow_insecure_http)
+            .map_err(|_| BffError::Transport)
     }
 
     /// Fetches (once) and validates the discovery document's endpoints.
@@ -1185,7 +1206,7 @@ impl HttpsOidcSession {
             }
         }
         let url = format!("{}/.well-known/openid-configuration", self.issuer);
-        let body = fetch(&self.client, &url).await?;
+        let body = fetch(&self.client, self.checked_url(&url)?).await?;
         let endpoints = parse_endpoints(&body, &self.issuer, self.allow_insecure_http)?;
         let mut cached = self.endpoints.lock().await;
         *cached = Some(endpoints.clone());
@@ -1216,7 +1237,7 @@ impl OidcSession for HttpsOidcSession {
             ])?;
             let response = self
                 .client
-                .post(&endpoints.token_endpoint)
+                .post(self.checked_url(&endpoints.token_endpoint)?)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(body)
                 .send()
@@ -1259,7 +1280,7 @@ fn form_body(pairs: &[(&str, &str)]) -> Result<String, BffError> {
 }
 
 /// Reads one bounded JSON document (no redirects, bounded body).
-async fn fetch(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, BffError> {
+async fn fetch(client: &reqwest::Client, url: reqwest::Url) -> Result<Vec<u8>, BffError> {
     let response = client
         .get(url)
         .send()
@@ -1410,12 +1431,17 @@ impl BffState {
             .ok_or(BffConfigError::MissingSessionKey)?;
         let sealer = SessionSealer::new(&key).map_err(|_| BffConfigError::MissingSessionKey)?;
         let pending = PendingTransactions::new(config.transaction_ttl, MAX_PENDING_TRANSACTIONS);
+        let logins = LoginBudget::new(
+            LOGIN_WINDOW,
+            config.logins_per_minute.get(),
+            MAX_TRACKED_LOGIN_CLIENTS,
+        );
         Ok(Self {
             config,
             session,
             sealer,
             pending: Mutex::new(pending),
-            logins: Mutex::new(LoginBudget::standard()),
+            logins: Mutex::new(logins),
         })
     }
 
@@ -1495,6 +1521,35 @@ impl<S: Send + Sync> FromRequestParts<S> for ClientAddr {
     }
 }
 
+fn login_client_ip(
+    peer: Option<SocketAddr>,
+    headers: &HeaderMap,
+    proxies: &[Cidr],
+) -> Option<IpAddr> {
+    let peer = peer?.ip().to_canonical();
+    let trusted = |ip| proxies.iter().any(|proxy| proxy.contains(ip));
+    if !trusted(peer) {
+        return Some(peer);
+    }
+    let mut values = headers.get_all("x-forwarded-for").iter();
+    let Some(chain) = values.next().and_then(|value| value.to_str().ok()) else {
+        return Some(peer);
+    };
+    if values.next().is_some() || chain.len() > 2048 {
+        return Some(peer);
+    }
+    for hop in chain.rsplit(',') {
+        let Ok(ip) = hop.trim().parse::<IpAddr>() else {
+            return Some(peer);
+        };
+        let ip = ip.to_canonical();
+        if !trusted(ip) {
+            return Some(ip);
+        }
+    }
+    Some(peer)
+}
+
 /// The query of `GET /api/v1/auth/login`.
 #[derive(Debug, Default, Deserialize)]
 pub struct LoginQuery {
@@ -1523,7 +1578,7 @@ pub struct CallbackQuery {
 /// challenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this
 /// browser — or `404` when the server was started without `--oidc-bff-enabled`.
 ///
-/// `429` is the per-client sign-in budget ([`MAX_LOGINS_PER_CLIENT`] per [`LOGIN_WINDOW`]).
+/// `429` is the configured per-client sign-in budget per [`LOGIN_WINDOW`].
 #[utoipa::path(
     get,
     path = "/api/v1/auth/login",
@@ -1541,6 +1596,7 @@ pub async fn login(
     State(state): State<AppState>,
     client_addr: ClientAddr,
     Query(query): Query<LoginQuery>,
+    headers: HeaderMap,
 ) -> Response {
     let Some(bff) = state.bff.as_ref() else {
         return StatusCode::NOT_FOUND.into_response();
@@ -1553,7 +1609,8 @@ pub async fn login(
     }
     // The budget is charged before any work is done, so the cost of a refused request is one map
     // lookup (not a discovery fetch, a CSPRNG draw and a store entry).
-    let client = client_addr.budget_key();
+    let client = login_client_ip(client_addr.address(), &headers, &bff.config.trusted_proxies)
+        .map_or_else(|| "unattributed".to_owned(), |ip| ip.to_string());
     if !bff.acquire_login(&client, Instant::now()) {
         tracing::info!(
             client = %client,

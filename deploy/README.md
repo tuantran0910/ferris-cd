@@ -234,14 +234,9 @@ rules:
 
 
   # --- Apps-in-any-namespace + ServiceAccount impersonation (`T12.2`, `T12.3`) ------
-  # `impersonate` is what lets the controller act as a tenant's ServiceAccount. It must be
-  # granted on `users` AND `groups`: Kubernetes authorizes groups, so a `RoleBinding` that
-  # names `system:serviceaccounts:<ns>` only applies if the groups are impersonated too.
-  - apiGroups: [""]
-    resources: ["users", "groups"]
-    verbs: ["impersonate"]
-  # Impersonating `system:serviceaccount:<ns>:<name>` is additionally checked against
-  # `serviceaccounts` in the *destination* namespace.
+  # Kubernetes derives ServiceAccount groups, so group RoleBindings still apply.
+  # It checks `system:serviceaccount:<ns>:<name>` against `serviceaccounts`
+  # in the destination namespace; no `users` or `groups` impersonation is needed.
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["impersonate"]
@@ -425,8 +420,7 @@ impersonates `spec.serviceAccountName` there exactly as it does in-cluster, with
 cluster's own connector (one connector per cluster, shared by every identity on it). The remote
 credential therefore needs:
 
-* the `impersonate` verbs (`users`, `groups`, `serviceaccounts`) the control plane's `ClusterRole`
-  has, and
+* `impersonate` on `serviceaccounts` in the destination namespaces; and
 * the workload verbs the project's `destinations` allow (or, with impersonation, nothing beyond
   `impersonate` — the ServiceAccount's own RBAC bounds the deploy).
 
@@ -463,6 +457,31 @@ server:
   extraArgs: ["--oidc-issuer", "https://login.example.com", "--oidc-client-id", "ferriscd"]
 ```
 
+Set `server.tokenReviewAudiences: ["ferriscd"]` (CLI: `--token-review-audiences ferriscd`)
+to require a Kubernetes token specifically minted for FerrisCD. Leave the list empty
+to keep Kubernetes' default API-server audience. This applies to the TokenReview
+fallback of `token-review-or-oidc`, not to the IdP's OIDC client ID.
+
+OCI registry and OIDC HTTP clients refuse private addresses unless their network
+is listed in `--outbound-allow-private-cidrs` (comma-separated). Scope this option
+to the registry, token service and IdP networks you need. It does not allow
+loopback, link-local or known metadata endpoints. Git uses a different transport:
+enforce its network boundary with Kubernetes NetworkPolicy or equivalent CNI rules.
+
+Each API replica caps application event streams at 256 total and 8 per subject
+(`--sse-global-limit`, `--sse-subject-limit`); over-limit connections receive HTTP 429.
+Streams close at the earlier of their known credential expiry and 10 minutes.
+Kubernetes TokenReview does not report expiry, so those streams reauthenticate
+after at most 30 seconds. BFF logout clears the browser cookies; existing streams
+in other clients close at their next deadline, not at logout.
+
+Behind an ingress, `--trusted-proxy-cidrs` opts in to using the rightmost untrusted
+address in `X-Forwarded-For` for BFF login limits. Set it only to the proxy networks;
+the ingress must sanitize or append the real peer to the header. Otherwise the server
+uses the socket peer. `--bff-logins-per-minute` defaults to 8 per client per replica
+and can be set to any value from 1 through 1024. With Helm, pass these flags in
+`server.extraArgs`.
+
 * `--auth-policy oidc` accepts **only** OIDC JWTs; `--auth-policy token-review-or-oidc` accepts an
   OIDC JWT **or** a `ServiceAccount` token (OIDC first, and a token carrying this server's issuer is
   never forwarded to the API server). The default, `token-review`, is unchanged.
@@ -495,8 +514,8 @@ data:
 * **Fallback:** with no `ferriscd-oidc` `Secret`, the IdP's certificate must chain to the **system
   roots** bundled in the image. A missing `Secret` is logged (`the OIDC Secret could not be read;
   the IdP must be trusted by the system roots`) and is not a startup failure.
-* The bundle is read **once, at startup** — rotate it and restart the server. Its contents are never
-  logged, and `Debug` renders it as a byte count.
+* The bundle is read **once, at startup** and used for JWT discovery/JWKS and the browser BFF's
+  discovery and token exchange. Rotate it and restart the server. Its contents are never logged.
 * **No RBAC change is needed:** the control plane already reads `Secret`s in its own namespace for
   repository credentials (see the namespaced `Role`/`RoleBinding` above), and this `Secret` is read
   under that same namespaced grant — never cluster-wide.
@@ -859,6 +878,9 @@ into ordinary `Application`s **in the `ApplicationSet`'s own namespace** — the
 namespace — passing every one of them through the same `AppProject` policy as a hand-authored
 `Application`.
 
+When sharding is enabled, only shard zero runs the `ApplicationSet` controller.
+The generated `Application`s still reconcile on their assigned shards.
+
 Nothing is granted for it by default: the shipped Role in `deploy/manifests/rbac.yaml` keeps the
 opt-in rules commented out, and the Helm chart gates them behind `rbac.applicationsets: false`. Add
 exactly these three rules (control-plane namespace only) before turning the flag on:
@@ -1022,7 +1044,6 @@ Operational notes:
 | `applications/finalizers` `update` | the finalizer helper adds/removes `ferriscd.io/finalizer` **on the object it was handed**, which lives in the tenant namespace (`T12.2`) | the tenant namespaces |
 | `applications` `get`, `patch` on a *deleting* object | a cascade cleanup re-reads the project and the tracked objects before deleting anything (finding H1) | the tenant namespaces |
 | `appprojects` `get` | one scoped read per reconcile, from the control-plane namespace (`T12.1`) | the control-plane namespace |
-| `users`, `groups` `impersonate` | `Impersonate-User` + the three `Impersonate-Group` headers (`T12.3`, finding H5) | cluster-scoped (impersonation is not namespaced) |
 | `serviceaccounts` `impersonate` | Kubernetes checks the impersonated `system:serviceaccount:<ns>:<name>` against this resource | the destination namespaces |
 | `secrets` `get`, `list`, `watch` | repository credential `Secret`s (`T12.4`); granted through a namespaced `Role`/`RoleBinding`, **never** a `ClusterRole` rule | the control-plane namespace only |
 | workload verbs | the actual applies/diffs/prunes, now executed as the tenant's ServiceAccount | whatever the project's `destinations` allow |
@@ -1031,35 +1052,28 @@ Notes that matter operationally:
 
 * **`system:masters` is never impersonated.** The group set is exactly
   `system:serviceaccounts`, `system:serviceaccounts:<destination namespace>` and
-  `system:authenticated`, and the code refuses `system:masters` outright (trap T12). Granting
-  the controller `impersonate` on `users`/`groups` lets it become *those* ServiceAccounts — so
-  keep `AppProject.spec.allowedServiceAccounts` curated, and never allow `*` in a shared
-  cluster.
+  `system:authenticated`. Grant `groups` and `serviceaccounts`, never `users`. Keep
+  `AppProject.spec.allowedServiceAccounts` curated and never allow `*` in a shared cluster.
 * **A tenant `Application` without `spec.serviceAccountName` is refused** with
   `Ready=False, reason=PolicyViolation`; it is never deployed with the controller's identity.
 * **The project allow-lists remain the boundary.** Impersonation narrows what a tenant *can* do;
   it does not authorize anything. An empty `spec.destinations`, `spec.sourceNamespaces`,
   `spec.allowedServiceAccounts`, or `spec.clusterResourceWhitelist` permits nothing
   (finding M2). Only `namespaceResourceWhitelist` is "empty means everything", matching Argo CD.
+* **The live resource graph uses the same AppProject and workload identity.** The application's
+  ServiceAccount needs `get` on inventory resources, plus `list` on ReplicaSets and Pods in each
+  authorized workload namespace to show discovered children.
 * **The `Application` object itself stays on the controller's identity** for `/status` and the
   finalizer: the tenant's ServiceAccount must not need RBAC on the `Application` CR (it usually
   only has RBAC in its destination namespace), while the controller must always be able to
   record what happened.
-* **A cascade never runs as an unauthorized identity.** Deleting an `Application` with
-  `ferriscd.io/cascade-delete: "true"` re-checks `AppProject.spec.allowedServiceAccounts` before
-  the ServiceAccount is resolved (finding H1): a tenant that retargets `spec.serviceAccountName`
-  and then deletes the object is refused, and nothing is deleted.
-* **The tenant finalizer can wedge, on purpose.** If a tenant `Application` is deleted while it
-  references a `ServiceAccount` the project no longer allows (or the `AppProject` itself is gone,
-  or the `ServiceAccount` is refused as invalid), the reconcile fails with
-  `Ready=False, reason=PolicyViolation` and the `ferriscd.io/finalizer` is **retained** — deleting
-  with an identity no project authorized is the privilege escalation this phase exists to prevent,
-  so the safe direction is to keep the object rather than to guess. The remedies are, in order:
-  re-add the ServiceAccount to `spec.allowedServiceAccounts` (or recreate the project); set
-  `spec.serviceAccountName` to an allowed account; or, to abandon the cascade entirely, annotate
-  the object with `ferriscd.io/force-delete: "true"` — the finalizer is then released **without
-  pruning**, and any managed objects must be removed by hand. `kubectl describe application` shows
-  the reason and the offending name.
+* **Cascade deletion re-checks Application and AppProject policy.** The controller refuses a
+  cascade if the Application, source, destination, or ServiceAccount is not authorized. Tenant
+  Applications must name a ServiceAccount; there is no controller-identity fallback.
+* **The finalizer is retained on `PolicyViolation`.** Run `kubectl describe application` to see
+  the cause. Restore the authorized configuration or annotate with
+  `ferriscd.io/force-delete: "true"` to release the finalizer **without pruning** and clean up
+  the managed resources manually.
 * **Remote clusters (`T13.1`)** need the same `impersonate` rules on their own credentials; each
   cluster has its own pool that builds one connector and reuses it for every ServiceAccount (no
   connector per reconcile, trap T12 / finding H5). At most 64 impersonated clients are cached per

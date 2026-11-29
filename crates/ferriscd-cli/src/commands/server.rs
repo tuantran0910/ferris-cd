@@ -68,6 +68,14 @@ pub struct ServerArgs {
     )]
     pub auth_policy: AuthPolicy,
 
+    /// Audiences accepted for Kubernetes tokens. Omit to use the API server's default audience.
+    #[arg(
+        long = "token-review-audiences",
+        value_delimiter = ',',
+        env = "FERRISCD_TOKEN_REVIEW_AUDIENCES"
+    )]
+    pub token_review_audiences: Vec<String>,
+
     /// OIDC issuer URL, exactly as it appears in the token's `iss` claim.
     ///
     /// Required when `--auth-policy` is `oidc` or `token-review-or-oidc`; `https://` only (see
@@ -168,6 +176,22 @@ pub struct ServerArgs {
         default_value_t = ferriscd_server::auth_bff::DEFAULT_SESSION_TTL.as_secs()
     )]
     pub oidc_bff_session_seconds: u64,
+
+    /// Immediate proxy networks trusted to append X-Forwarded-For for BFF login.
+    #[arg(long, value_delimiter = ',')]
+    pub trusted_proxy_cidrs: Vec<String>,
+
+    /// BFF login attempts allowed per client per minute.
+    #[arg(long, default_value = "8")]
+    pub bff_logins_per_minute: std::num::NonZeroUsize,
+
+    /// Maximum concurrent application event streams per API process.
+    #[arg(long, default_value_t = ferriscd_server::state::DEFAULT_SSE_GLOBAL_LIMIT)]
+    pub sse_global_limit: usize,
+
+    /// Maximum concurrent application event streams per authenticated subject.
+    #[arg(long, default_value_t = ferriscd_server::state::DEFAULT_SSE_SUBJECT_LIMIT)]
+    pub sse_subject_limit: usize,
 
     /// GitHub webhook secret (HMAC-SHA256 key for `X-Hub-Signature-256`).
     ///
@@ -430,7 +454,7 @@ fn oidc_config(args: &ServerArgs) -> Result<Option<ferriscd_server::oidc::OidcCo
             .map(ToOwned::to_owned)
             .collect()
     };
-    let config = OidcConfig::new(issuer, client_id)
+    let mut config = OidcConfig::new(issuer, client_id)
         .with_username_prefix(args.oidc_username_prefix.clone())
         .with_groups_prefix(args.oidc_groups_prefix.clone())
         .with_scopes(scopes)
@@ -438,6 +462,10 @@ fn oidc_config(args: &ServerArgs) -> Result<Option<ferriscd_server::oidc::OidcCo
         // `OidcConfigError`'s message already names the flag that has to change, so it is the
         // top-level error rather than a context wrapping it.
         .validate()?;
+    config.egress = ferriscd_engine::egress::EgressPolicy::from_allowlist_spec(
+        args.controller.outbound_allow_private_cidrs.as_deref(),
+    )
+    .context("invalid --outbound-allow-private-cidrs")?;
     Ok(Some(config))
 }
 
@@ -446,9 +474,9 @@ fn oidc_config(args: &ServerArgs) -> Result<Option<ferriscd_server::oidc::OidcCo
 /// `token-review` keeps the `TokenReview` the control plane was built with; `oidc` verifies JWTs
 /// locally; `token-review-or-oidc` composes them, OIDC first, so a token carrying our issuer never
 /// costs a `TokenReview`.
-async fn oidc_authenticator(
+fn oidc_authenticator(
     policy: AuthPolicy,
-    plane: &ferriscd_controller::ControlPlane,
+    token_review: std::sync::Arc<dyn ferriscd_server::TokenAuthenticator>,
     config: ferriscd_server::oidc::OidcConfig,
 ) -> Result<(
     std::sync::Arc<dyn ferriscd_server::TokenAuthenticator>,
@@ -460,9 +488,6 @@ async fn oidc_authenticator(
         CompositeTokenAuthenticator, HttpsJwksSource, JwksCache, OidcTokenAuthenticator,
     };
 
-    // The optional private CA for an internal IdP comes from the `ferriscd-oidc` Secret; its absence
-    // is the normal case (a public IdP is trusted by the system roots).
-    let config = config.with_ca_pem(ferriscd_server::kube::load_oidc_ca(plane).await);
     let source = HttpsJwksSource::new(&config)?;
     let keys = Arc::new(JwksCache::new(
         Arc::new(source),
@@ -501,30 +526,19 @@ async fn oidc_authenticator(
 
     let authenticator: Arc<dyn ferriscd_server::TokenAuthenticator> =
         if policy == AuthPolicy::TokenReviewOrOidc {
-            Arc::new(CompositeTokenAuthenticator::new(
-                oidc,
-                Arc::new(ferriscd_server::kube::KubeTokenAuthenticator::new(
-                    plane.client().clone(),
-                )),
-            ))
+            Arc::new(CompositeTokenAuthenticator::new(oidc, token_review))
         } else {
             oidc
         };
     Ok((authenticator, public))
 }
 
-/// Builds the optional server-side (BFF) session flow (`T19.2`).
-///
-/// Off unless `--oidc-bff-enabled`; the dependent flags are then refused rather than ignored. The
-/// session key is read from the file the `ferriscd.io/secret-type: oidc` `Secret` is mounted into (a
-/// blocking read, so it runs on the blocking pool) and is never logged.
-async fn bff_state(
+/// Validates the optional server-side session flags and key before preparing the control plane.
+async fn bff_config(
     args: &ServerArgs,
     config: &ferriscd_server::oidc::OidcConfig,
-) -> Result<Option<std::sync::Arc<ferriscd_server::BffState>>> {
-    use std::sync::Arc;
-
-    use ferriscd_server::auth_bff::{BffConfig, BffState, HttpsOidcSession, SessionKey};
+) -> Result<Option<ferriscd_server::auth_bff::BffConfig>> {
+    use ferriscd_server::auth_bff::{BffConfig, SessionKey};
 
     if !args.oidc_bff_enabled {
         anyhow::ensure!(
@@ -546,7 +560,7 @@ async fn bff_state(
         .context("reading the BFF session key panicked")?
         .context("cannot read --oidc-bff-session-key-file")?;
     let key = SessionKey::from_secret_material(&material)?;
-    let bff_config = BffConfig::new(config.issuer.clone(), config.client_id.clone())
+    let bff = BffConfig::new(config.issuer.clone(), config.client_id.clone())
         .with_scopes(config.scopes.clone())
         .with_redirect_uri(redirect_uri)
         .with_session_key(key)
@@ -554,13 +568,34 @@ async fn bff_state(
             args.oidc_bff_session_seconds,
         ))
         .with_post_login_path(args.oidc_bff_post_login_path.clone())
-        .with_allow_insecure_http(config.allow_insecure_http);
-    let session =
-        HttpsOidcSession::new(&bff_config, config.ca_pem.as_deref(), config.http_timeout)?;
-    Ok(Some(Arc::new(BffState::new(
-        bff_config,
-        Arc::new(session),
-    )?)))
+        .with_allow_insecure_http(config.allow_insecure_http)
+        .validate()?;
+    let mut bff = bff;
+    bff.egress = config.egress.clone();
+    bff.trusted_proxies = args
+        .trusted_proxy_cidrs
+        .iter()
+        .map(|network| ferriscd_controller::notifications::ssrf::Cidr::parse(network))
+        .collect::<Result<Vec<_>, _>>()
+        .context("invalid --trusted-proxy-cidrs")?;
+    anyhow::ensure!(
+        args.bff_logins_per_minute.get() <= 1024,
+        "--bff-logins-per-minute must not exceed 1024"
+    );
+    bff.logins_per_minute = args.bff_logins_per_minute;
+    Ok(Some(bff))
+}
+
+fn bff_state(
+    config: ferriscd_server::auth_bff::BffConfig,
+    oidc: &ferriscd_server::oidc::OidcConfig,
+) -> Result<std::sync::Arc<ferriscd_server::BffState>> {
+    use std::sync::Arc;
+
+    use ferriscd_server::auth_bff::{BffState, HttpsOidcSession};
+
+    let session = HttpsOidcSession::new(&config, oidc.ca_pem.as_deref(), oidc.http_timeout)?;
+    Ok(Arc::new(BffState::new(config, Arc::new(session))?))
 }
 
 /// Builds the shared control plane and runs the controller and the API server together.
@@ -574,6 +609,16 @@ async fn serve(args: ServerArgs) -> Result<()> {
     // POSTs), which is exactly what `T14.3` split apart — so the collision is refused up front
     // instead of surfacing as a confusing "address already in use" from whichever bind ran second.
     ensure_metrics_addr_differs(address, &args.controller.metrics_addr)?;
+    anyhow::ensure!(
+        args.sse_global_limit > 0 && args.sse_subject_limit > 0,
+        "application stream limits must be positive"
+    );
+    anyhow::ensure!(
+        args.token_review_audiences
+            .iter()
+            .all(|value| !value.trim().is_empty()),
+        "--token-review-audiences may not contain empty audiences"
+    );
     let webhooks = webhook_config(&args)?;
     // `T19.1`: refused before any listener is bound, so a misconfigured OIDC deployment cannot start
     // into a state where every protected request answers `401`.
@@ -588,10 +633,9 @@ async fn serve(args: ServerArgs) -> Result<()> {
         );
     }
 
-    // `T19.2`: built before the controller arguments are moved into the control plane, from the same
-    // validated OIDC configuration the JWT verifier uses.
+    // Fail on invalid flags or session material before preparing the control plane.
     let bff = match oidc.as_ref() {
-        Some(config) => bff_state(&args, config).await?,
+        Some(config) => bff_config(&args, config).await?,
         None => None,
     };
 
@@ -608,15 +652,24 @@ async fn serve(args: ServerArgs) -> Result<()> {
     if rbac_api_reachable {
         plane.readiness().mark_rbac_loaded();
     }
+    let token_review = std::sync::Arc::new(
+        ferriscd_server::kube::KubeTokenAuthenticator::new(plane.client().clone())
+            .with_audiences(args.token_review_audiences),
+    );
     let mut state = ferriscd_server::kube::app_state(&plane, webhooks)
         .with_auth(args.auth_policy)
+        .with_token_authenticator(token_review.clone())
+        .with_sse_limits(args.sse_global_limit, args.sse_subject_limit)
         .with_rbac_store(rbac_store.clone())
         .with_rbac_namespace(plane.namespace().to_owned());
     // `T19.1`: the OIDC authenticator (and, for `token-review-or-oidc`, the composite that falls back
     // to the `TokenReview` the state already holds). The public half of the configuration is what
     // `GET /api/v1/auth/config` publishes to the Web UI and the CLI.
     if let Some(config) = oidc {
-        let (authenticator, public) = oidc_authenticator(args.auth_policy, &plane, config).await?;
+        // Both the browser's server-side exchange and JWT verification trust the same CA bundle.
+        let config = config.with_ca_pem(ferriscd_server::kube::load_oidc_ca(&plane).await);
+        let bff = bff.map(|bff| bff_state(bff, &config)).transpose()?;
+        let (authenticator, public) = oidc_authenticator(args.auth_policy, token_review, config)?;
         state = state
             .with_token_authenticator(authenticator)
             .with_auth_config(public);
@@ -868,7 +921,7 @@ mod tests {
             .expect("a complete OIDC configuration")
             .expect("OIDC is configured");
         assert!(
-            bff_state(&default, &config)
+            bff_config(&default, &config)
                 .await
                 .expect("the disabled flow is not an error")
                 .is_none()
@@ -890,7 +943,7 @@ mod tests {
         let orphan_config = oidc_config(&orphan)
             .expect("a complete OIDC configuration")
             .expect("OIDC is configured");
-        let error = bff_state(&orphan, &orphan_config)
+        let error = bff_config(&orphan, &orphan_config)
             .await
             .expect_err("a redirect URI without --oidc-bff-enabled is a mistake");
         assert!(error.to_string().contains("--oidc-bff-enabled"), "{error}");
@@ -912,7 +965,7 @@ mod tests {
         let enabled_config = oidc_config(&enabled)
             .expect("a complete OIDC configuration")
             .expect("OIDC is configured");
-        let error = bff_state(&enabled, &enabled_config)
+        let error = bff_config(&enabled, &enabled_config)
             .await
             .expect_err("a session cookie needs a key");
         assert!(
@@ -923,7 +976,8 @@ mod tests {
         // A complete configuration builds the flow.
         let directory = tempfile::tempdir().expect("a scratch directory");
         let key = directory.path().join("sessionKey");
-        std::fs::write(&key, "0123456789abcdef0123456789abcdef").expect("write the key");
+        let secret = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+        std::fs::write(&key, secret).expect("write the key");
         let complete = parse(&[
             "ferriscd",
             "server",
@@ -942,10 +996,20 @@ mod tests {
         let complete_config = oidc_config(&complete)
             .expect("a complete OIDC configuration")
             .expect("OIDC is configured");
-        let bff = bff_state(&complete, &complete_config)
+        let bff = bff_config(&complete, &complete_config)
             .await
             .expect("the complete configuration is accepted")
             .expect("the flow is enabled");
+        let invalid_ca = complete_config
+            .clone()
+            .with_ca_pem(Some(b"not a PEM CA bundle".to_vec()));
+        assert!(matches!(
+            bff_state(bff.clone(), &invalid_ca)
+                .expect_err("the BFF must reject the supplied invalid CA")
+                .downcast_ref(),
+            Some(ferriscd_server::auth_bff::BffConfigError::InvalidHttpClient)
+        ));
+        let bff = bff_state(bff, &complete_config).expect("the public roots are accepted");
         assert_eq!(
             bff.config().redirect_uri,
             "https://ferriscd.example.com/api/v1/auth/callback"
@@ -955,9 +1019,10 @@ mod tests {
         // The key is never printed, not even by `Debug`.
         let rendered = format!("{bff:?}");
         assert!(!rendered.contains("0123456789abcdef"), "{rendered}");
+        assert!(!rendered.contains(secret), "{rendered}");
         // A short key file is refused.
         std::fs::write(&key, "too-short").expect("write");
-        let error = bff_state(&complete, &complete_config)
+        let error = bff_config(&complete, &complete_config)
             .await
             .expect_err("a short key is refused");
         assert!(error.to_string().contains("32 bytes"), "{error}");

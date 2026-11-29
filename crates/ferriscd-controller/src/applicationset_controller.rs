@@ -1694,7 +1694,7 @@ impl ApplicationSetController {
         schedule.tick().await;
         resync.tick().await;
 
-        loop {
+        while !stop.is_cancelled() {
             tokio::select! {
                 () = stop.cancelled() => break,
                 event = events.next() => {
@@ -1712,7 +1712,7 @@ impl ApplicationSetController {
                             tracked.remove(&name);
                         }
                         Some(Ok(ApplicationSetEvent::Resync)) => {
-                            tracked = self.resync(&tracked).await;
+                            tracked = self.resync(&tracked, &stop).await;
                         }
                         Some(Err(error)) => tracing::warn!(error = %error, "ApplicationSet watch error"),
                     }
@@ -1734,6 +1734,9 @@ impl ApplicationSetController {
                                 "external change: the affected ApplicationSet(s) are due now"
                             );
                             for name in &names {
+                                if stop.is_cancelled() {
+                                    break;
+                                }
                                 self.reconcile_tracked(&mut tracked, name).await;
                             }
                         }
@@ -1745,11 +1748,14 @@ impl ApplicationSetController {
                 _ = schedule.tick() => {
                     let now = tokio::time::Instant::now();
                     for name in due_names(&tracked, now) {
+                        if stop.is_cancelled() {
+                            break;
+                        }
                         self.reconcile_tracked(&mut tracked, &name).await;
                     }
                 }
                 _ = resync.tick() => {
-                    tracked = self.resync(&tracked).await;
+                    tracked = self.resync(&tracked, &stop).await;
                 }
             }
         }
@@ -1771,7 +1777,11 @@ impl ApplicationSetController {
     }
 
     /// Replaces the cache with the authoritative list, reconciling every object once.
-    async fn resync(&self, previous: &BTreeMap<String, Tracked>) -> BTreeMap<String, Tracked> {
+    async fn resync(
+        &self,
+        previous: &BTreeMap<String, Tracked>,
+        stop: &tokio_util::sync::CancellationToken,
+    ) -> BTreeMap<String, Tracked> {
         let listed = match self.source.list().await {
             Ok(listed) => listed,
             Err(error) => {
@@ -1795,6 +1805,9 @@ impl ApplicationSetController {
         };
         let mut next = BTreeMap::new();
         for appset in listed {
+            if stop.is_cancelled() {
+                break;
+            }
             let report = self.reconciler.reconcile(&appset).await;
             self.log_report(&report);
             next.insert(

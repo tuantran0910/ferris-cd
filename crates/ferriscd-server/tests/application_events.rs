@@ -150,7 +150,11 @@ impl OperationWriter for Operations {
 struct NoInventory;
 
 impl InventoryReader for NoInventory {
-    fn read<'a>(&'a self, _app: &'a Application) -> SeamFuture<'a, Vec<LiveResourceState>> {
+    fn read<'a>(
+        &'a self,
+        _app: &'a Application,
+        _traversal: &'a GraphTraversal,
+    ) -> SeamFuture<'a, Vec<LiveResourceState>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }
@@ -590,6 +594,71 @@ async fn the_events_endpoint_requires_authentication() {
 // ---------------------------------------------------------------------------
 // GET /api/v1/applications/stream
 // ---------------------------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn the_stream_closes_at_the_cached_credential_deadline_and_releases_connection_limits() {
+    struct IdleSnapshots;
+    impl ApplicationSnapshotSource for IdleSnapshots {
+        fn subscribe(&self) -> BoxStream<'static, Result<Vec<Application>, ApiError>> {
+            Box::pin(futures::stream::pending())
+        }
+    }
+    struct ShortCredentials;
+    impl TokenAuthenticator for ShortCredentials {
+        fn authenticate<'a>(
+            &'a self,
+            token: &'a str,
+        ) -> SeamFuture<'a, Option<AuthenticatedIdentity>> {
+            Box::pin(async move { Ok(Some(AuthenticatedIdentity::new(token, Vec::new()))) })
+        }
+
+        fn authenticate_credential<'a>(
+            &'a self,
+            token: &'a str,
+        ) -> SeamFuture<'a, Option<ferriscd_server::auth::AuthenticatedCredential>> {
+            use ferriscd_server::auth::AuthenticatedCredential;
+            Box::pin(async move {
+                Ok(Some(AuthenticatedCredential::expiring(
+                    AuthenticatedIdentity::new(token, Vec::new()),
+                    std::time::Duration::from_secs(5),
+                )))
+            })
+        }
+    }
+    let state = state_with(Arc::new(Events::default()), Arc::new(IdleSnapshots))
+        .with_token_authenticator(Arc::new(ShortCredentials))
+        .with_sse_limits(2, 1);
+    let router = ferriscd_server::router(state);
+    let open = |token: &str| {
+        router.clone().oneshot(with_token(
+            get_request("/api/v1/applications/stream"),
+            token,
+        ))
+    };
+
+    drop(open("one").await.expect("first handshake"));
+    tokio::time::advance(std::time::Duration::from_secs(3)).await;
+    let one = open("one").await.expect("cached handshake");
+    let two = open("two").await.expect("distinct subject handshake");
+    assert_eq!(one.status(), StatusCode::OK);
+    assert_eq!(two.status(), StatusCode::OK);
+    assert_eq!(
+        open("one").await.expect("subject response").status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        open("three").await.expect("global response").status(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    let mut frames = one.into_body().into_data_stream();
+    let now = tokio::time::Instant::now();
+    assert!(frames.next().await.is_none());
+    assert_eq!(now.elapsed(), std::time::Duration::from_secs(2));
+    assert_eq!(
+        open("three").await.expect("freed slot").status(),
+        StatusCode::OK
+    );
+}
 
 /// A snapshot never carries an application from a project the caller cannot see.
 #[tokio::test]

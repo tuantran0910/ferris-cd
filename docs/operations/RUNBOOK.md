@@ -105,8 +105,8 @@ Check `status.conditions` (`Ready=False`) and recent Events for the root cause:
 
 | Observed Condition / Reason | Root Cause | Safe Remedy |
 |---|---|---|
-| `reason=PolicyViolation` (missing/disallowed `serviceAccountName` or deleted `AppProject`) | Controller refuses to cascade-delete under an unauthorized identity (prevents privilege escalation) | Re-add the ServiceAccount to `AppProject.spec.allowedServiceAccounts` (or recreate the `AppProject`), or patch `spec.serviceAccountName` to an allowed ServiceAccount |
-| `reason=CleanupSkipped` (remote cluster `Secret` deleted — Finding C5) | Remote cluster registration `Secret` (`ferriscd.io/secret-type=cluster`) was deleted while terminating; controller **automatically releases the finalizer with a warning** so the CR does not wedge | Verify whether workloads remain on the remote cluster and clean them up there; or recreate the cluster `Secret` before deleting future `Application`s |
+| `reason=PolicyViolation` | The `Application` no longer passes its namespace, source, destination, or ServiceAccount policy, or its `AppProject` was removed | Check the condition message. Restore the authorized configuration or abandon the cascade with `ferriscd.io/force-delete: "true"` |
+| `reason=CleanupSkipped` (authorized remote cluster registration removed) | The controller releases the finalizer with a warning because it has no target to prune | Verify whether workloads remain on the remote cluster and clean them up there; or recreate the cluster `Secret` before deleting future `Application`s |
 | Transient API / RBAC / unreachable remote cluster error | Target API server unreachable or impersonated ServiceAccount lacks `delete` verb on a managed resource | Restore cluster connectivity or grant the missing `delete` verb to the tenant `ServiceAccount` |
 
 ### 2.2 Escape Hatch: Abandon Cascade Cleanup (`ferriscd.io/force-delete: "true"`)
@@ -174,6 +174,12 @@ kubectl -n <dest-ns> get <kind> <resource-name> -o yaml --show-managed-fields
 3. **Clean up after adoption:** Once `ferriscd app diff <app-name>` exits `0` (`Synced`) and
    `--show-managed-fields` confirms `ferriscd` owns the desired fields, remove
    `takeoverFieldManagers` from the `Application` spec in Git.
+
+Keep `serverSideForce: false` for normal operation. If you deliberately need
+to seize SSA ownership from **any** conflicting manager, set
+`spec.syncPolicy.syncOptions.serverSideForce: true`. It takes precedence over
+`takeoverFieldManagers` in both the dry-run and live apply; the unmanaged
+namespace created by `createNamespace` is never forced.
 
 ---
 
@@ -497,7 +503,7 @@ file. `ferriscd backup export` writes both into one versioned, **secret-free** b
 | Captured | Notes |
 |---|---|
 | `AppProject`, `ApplicationSet`, `Application` | every namespace, or only `--namespace` |
-| `ConfigMap/ferriscd-rbac-cm`, `ferriscd-notifications-cm`, `ferriscd-policies-cm` | read from `--control-plane-namespace` (default `ferriscd-system`); absent ones are skipped with a note |
+| `ConfigMap/ferriscd-rbac-cm`, `ferriscd-notifications-cm`, `ferriscd-policies-cm`, `ferriscd-metrics-providers-cm` | read from `--control-plane-namespace` (default `ferriscd-system`); absent ones are skipped with a note |
 | one **stub** per `Secret` labelled `ferriscd.io/secret-type={repository,cluster,oidc,notifications}` **in `--control-plane-namespace`** | its namespace, name, `ferriscd.io/*` labels and the **names** of its data keys |
 
 Never captured: `Secret.data`/`stringData` values (a stub records `password`, never its value),

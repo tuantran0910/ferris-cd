@@ -15,13 +15,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use ferriscd_controller::{
-    ClusterManager, ControlPlane, ControlPlaneReadiness, DiffPreview, Metrics, RbacReloadOutcome,
+    ApiProjectSource, ClusterManager, ClusterStateReader, ControlPlane, ControlPlaneReadiness,
+    DiffPreview, DynamicApiSource, Impersonation, Metrics, ProjectSource, RbacReloadOutcome,
     TrackingOwner,
 };
 use ferriscd_crd::annotations;
 use ferriscd_crd::{AppProject, Application};
 use ferriscd_engine::inventory::{self, Inventory};
 use ferriscd_engine::manifest::ResourceKey;
+use ferriscd_engine::policy::{AppProjectPolicy, ApplicationScope};
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
 use k8s_openapi::api::apps::v1::ReplicaSet;
@@ -94,8 +96,14 @@ pub fn app_state(plane: &ControlPlane, webhooks: WebhookConfig) -> AppState {
         Arc::new(KubeProjectCatalog::new(client.clone(), plane.namespace())),
         Arc::new(RegistryClusterCatalog::new(clusters.clone())),
         Arc::new(KubeOperationWriter::new(client.clone())),
-        Arc::new(KubeInventoryReader::new(clusters.clone())),
-        Arc::new(KubeWorkloadGraphSource::new(clusters)),
+        Arc::new(KubeInventoryReader::new(
+            clusters,
+            Arc::new(ApiProjectSource::new(client.clone(), plane.namespace())),
+            plane.application_scope(),
+        )),
+        Arc::new(KubeWorkloadGraphSource::with_lister(Arc::new(
+            KubeNodeLister,
+        ))),
         Arc::new(PipelineDiff::new(plane.sync_pipeline())),
         Arc::new(KubeControlPlaneReadiness::new(plane.readiness())),
     )
@@ -744,6 +752,8 @@ impl OperationWriter for KubeOperationWriter {
 /// because a graph endpoint has no desired set to compare against.
 pub struct KubeInventoryReader {
     clusters: Arc<ClusterManager>,
+    projects: Arc<dyn ProjectSource>,
+    scope: ApplicationScope,
 }
 
 impl std::fmt::Debug for KubeInventoryReader {
@@ -756,14 +766,46 @@ impl std::fmt::Debug for KubeInventoryReader {
 impl KubeInventoryReader {
     /// Wraps the shared registry.
     #[must_use]
-    pub fn new(clusters: Arc<ClusterManager>) -> Self {
-        Self { clusters }
+    pub fn new(
+        clusters: Arc<ClusterManager>,
+        projects: Arc<dyn ProjectSource>,
+        scope: ApplicationScope,
+    ) -> Self {
+        Self {
+            clusters,
+            projects,
+            scope,
+        }
     }
 }
 
 impl InventoryReader for KubeInventoryReader {
-    fn read<'a>(&'a self, app: &'a Application) -> SeamFuture<'a, Vec<LiveResourceState>> {
+    fn read<'a>(
+        &'a self,
+        app: &'a Application,
+        traversal: &'a GraphTraversal,
+    ) -> SeamFuture<'a, Vec<LiveResourceState>> {
         Box::pin(async move {
+            if !app
+                .metadata
+                .namespace
+                .as_deref()
+                .is_some_and(|namespace| self.scope.allows(namespace))
+            {
+                return Err(ApiError::forbidden(
+                    "the Application namespace is not authorized",
+                ));
+            }
+            let project = self
+                .projects
+                .get(&app.spec.project)
+                .await
+                .map_err(|err| ApiError::backend(&err))?
+                .ok_or_else(|| ApiError::forbidden("the Application has no authorized project"))?;
+            let policy = AppProjectPolicy::from_project(&project);
+            policy.check_application(app, &self.scope).map_err(|_| {
+                ApiError::forbidden("the AppProject does not permit this resource graph")
+            })?;
             let entries: &[ferriscd_crd::status::InventoryEntry] = app
                 .status
                 .as_ref()
@@ -780,18 +822,39 @@ impl InventoryReader for KubeInventoryReader {
                 inventory::from_status_entries(entries).map_err(|err| ApiError::backend(&err))?;
             let handle = self
                 .clusters
-                .get(&app.spec.destination.cluster)
+                .get(app.spec.destination.cluster.trim())
                 .map_err(|err| ApiError::backend(&err))?;
-            let target = handle.target();
+            let cluster = handle.name().as_str().to_owned();
+            let client = match Impersonation::for_application(app)
+                .map_err(|_| ApiError::forbidden("the workload identity is invalid"))?
+            {
+                Some(identity) => handle
+                    .base_connector()
+                    .client(&identity)
+                    .map_err(|err| ApiError::backend(&err))?,
+                None => handle.client().clone(),
+            };
+            let access = GraphAccess {
+                client,
+                policy,
+                cluster,
+            };
+            for key in inventory.keys() {
+                access.check_resource(key.namespace.as_deref(), &key.group, &key.kind)?;
+            }
+            let reader =
+                ClusterStateReader::new(Arc::new(DynamicApiSource::new(access.client.clone())));
             // No desired set: every request is an inventory key, so `plan_fetch` is the identity.
             let requests =
                 ferriscd_controller::live_state::plan_fetch(&Inventory::new(), &inventory);
-            let live = target
-                .access()
-                .reader()
-                .fetch_live(&requests, target.discovery(), &[], &[], &owner)
+            let live = reader
+                .fetch_live(&requests, handle.discovery(), &[], &[], &owner)
                 .await
                 .map_err(|err| ApiError::backend(&err))?;
+            traversal
+                .cluster_access
+                .set(access)
+                .map_err(|_| ApiError::backend(&"graph traversal was already authorized"))?;
             Ok(live
                 .into_iter()
                 .map(|(key, state)| LiveResourceState {
@@ -822,6 +885,7 @@ pub trait WorkloadNodeLister: Send + Sync + 'static {
     fn list(
         &self,
         cluster: &str,
+        traversal: &GraphTraversal,
         namespace: &str,
         kind: GraphListKind,
     ) -> SeamFuture<'_, Vec<ListedNode>>;
@@ -830,9 +894,9 @@ pub trait WorkloadNodeLister: Send + Sync + 'static {
 /// The kinds the graph traversal lists (never anything else: a `ConfigMap` owns no pods).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GraphListKind {
-    /// `apps/v1` `ReplicaSet`s (children of a `Deployment`/`StatefulSet`/`DaemonSet`).
+    /// `apps/v1` `ReplicaSet`s (children of a `Deployment`).
     ReplicaSet,
-    /// core `Pod`s (children of a `ReplicaSet`).
+    /// Core `Pod`s (children of a `ReplicaSet`, `StatefulSet`, or `DaemonSet`).
     Pod,
 }
 
@@ -854,22 +918,43 @@ impl GraphListKind {
     }
 }
 
-/// The production lister: the shared `ClusterManager`'s client for the destination cluster.
-pub struct KubeNodeLister {
-    clusters: Arc<ClusterManager>,
+/// The production lister uses the identity authorized for this request's inventory.
+#[derive(Debug)]
+pub struct KubeNodeLister;
+
+pub(crate) struct GraphAccess {
+    client: Client,
+    policy: AppProjectPolicy,
+    cluster: String,
 }
 
-impl std::fmt::Debug for KubeNodeLister {
+impl std::fmt::Debug for GraphAccess {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("KubeNodeLister").finish_non_exhaustive()
+        f.debug_struct("GraphAccess").finish_non_exhaustive()
     }
 }
 
-impl KubeNodeLister {
-    /// Wraps the shared registry.
-    #[must_use]
-    pub fn new(clusters: Arc<ClusterManager>) -> Self {
-        Self { clusters }
+impl GraphAccess {
+    fn check_resource(
+        &self,
+        namespace: Option<&str>,
+        group: &str,
+        kind: &str,
+    ) -> Result<(), ApiError> {
+        let allowed = match namespace {
+            Some(namespace) => {
+                self.policy.allows_destination(&self.cluster, namespace)
+                    && self.policy.allows_namespace_resource(group, kind)
+            }
+            None => self.policy.allows_cluster_resource(group, kind),
+        };
+        if allowed {
+            Ok(())
+        } else {
+            Err(ApiError::forbidden(
+                "the AppProject does not permit this resource graph",
+            ))
+        }
     }
 }
 
@@ -877,17 +962,23 @@ impl WorkloadNodeLister for KubeNodeLister {
     fn list(
         &self,
         cluster: &str,
+        traversal: &GraphTraversal,
         namespace: &str,
         kind: GraphListKind,
     ) -> SeamFuture<'_, Vec<ListedNode>> {
-        let cluster = cluster.to_owned();
+        let client = (|| {
+            let access = traversal.cluster_access.get().ok_or_else(|| {
+                ApiError::forbidden("the graph has no authorized workload identity")
+            })?;
+            if access.cluster != cluster.trim() {
+                return Err(ApiError::forbidden("the graph cannot read another cluster"));
+            }
+            access.check_resource(Some(namespace), child_group(kind), kind.label())?;
+            Ok(access.client.clone())
+        })();
         let namespace = namespace.to_owned();
         Box::pin(async move {
-            let handle = self
-                .clusters
-                .get(&cluster)
-                .map_err(|err| ApiError::backend(&err))?;
-            let client = handle.client().clone();
+            let client = client?;
             match kind {
                 GraphListKind::ReplicaSet => {
                     let api: Api<ReplicaSet> = Api::namespaced(client, &namespace);
@@ -940,12 +1031,6 @@ impl std::fmt::Debug for KubeWorkloadGraphSource {
 }
 
 impl KubeWorkloadGraphSource {
-    /// Wraps the shared registry.
-    #[must_use]
-    pub fn new(clusters: Arc<ClusterManager>) -> Self {
-        Self::with_lister(Arc::new(KubeNodeLister::new(clusters)))
-    }
-
     /// Builds a graph source over an explicit lister (the seam the tests substitute).
     #[must_use]
     pub fn with_lister(lister: Arc<dyn WorkloadNodeLister>) -> Self {
@@ -970,7 +1055,9 @@ impl WorkloadGraphSource for KubeWorkloadGraphSource {
             };
             let key = ListKey::new(&cluster, &namespace, list_kind.label());
             let Some(listed) = traversal
-                .listing(key, || self.lister.list(&cluster, &namespace, list_kind))
+                .listing(key, || {
+                    self.lister.list(&cluster, traversal, &namespace, list_kind)
+                })
                 .await?
             else {
                 // The request's listing budget is spent: no children, and the handler reports the
@@ -997,8 +1084,8 @@ impl WorkloadGraphSource for KubeWorkloadGraphSource {
 /// The kind of listing that has to be read to find `kind`'s children.
 fn list_kind_for(kind: &str) -> Option<GraphListKind> {
     match kind {
-        "Deployment" | "StatefulSet" | "DaemonSet" => Some(GraphListKind::ReplicaSet),
-        "ReplicaSet" => Some(GraphListKind::Pod),
+        "Deployment" => Some(GraphListKind::ReplicaSet),
+        "ReplicaSet" | "StatefulSet" | "DaemonSet" => Some(GraphListKind::Pod),
         _ => None,
     }
 }
@@ -1044,12 +1131,14 @@ impl PipelineDiff {
 
 impl DiffSource for PipelineDiff {
     fn diff<'a>(&'a self, app: &'a Application) -> SeamFuture<'a, DiffPreview> {
-        Box::pin(async move {
-            self.pipeline
-                .diff(app)
-                .await
-                .map_err(|err| ApiError::backend(&err))
-        })
+        Box::pin(async move { self.pipeline.diff(app).await.map_err(diff_api_error) })
+    }
+}
+
+fn diff_api_error(error: ferriscd_controller::ReconcileError) -> ApiError {
+    match error.failure_class() {
+        ferriscd_controller::FailureClass::Terminal => ApiError::unprocessable(error.to_string()),
+        ferriscd_controller::FailureClass::Retryable => ApiError::backend(&error),
     }
 }
 
@@ -1116,6 +1205,7 @@ impl RefreshSink for ApiRefreshSink {
 /// answers `401` (fail closed). The lesson documents the `ClusterRole`.
 pub struct KubeTokenAuthenticator {
     client: Client,
+    audiences: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for KubeTokenAuthenticator {
@@ -1129,7 +1219,27 @@ impl KubeTokenAuthenticator {
     /// Builds the validator over the controller's own client (no second connector pool).
     #[must_use]
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            audiences: None,
+        }
+    }
+
+    /// Restricts TokenReview to the configured audiences, retaining Kubernetes defaults if empty.
+    #[must_use]
+    pub fn with_audiences(mut self, audiences: Vec<String>) -> Self {
+        self.audiences = (!audiences.is_empty()).then_some(audiences);
+        self
+    }
+
+    fn review(&self, token: &str) -> TokenReview {
+        TokenReview {
+            spec: TokenReviewSpec {
+                token: Some(token.to_owned()),
+                audiences: self.audiences.clone(),
+            },
+            ..TokenReview::default()
+        }
     }
 }
 
@@ -1141,13 +1251,7 @@ impl TokenAuthenticator for KubeTokenAuthenticator {
             if token.is_empty() || token.chars().count() > MAX_BEARER_TOKEN_CHARS {
                 return Ok(None);
             }
-            let review = TokenReview {
-                spec: TokenReviewSpec {
-                    token: Some(token.to_owned()),
-                    audiences: None,
-                },
-                ..TokenReview::default()
-            };
+            let review = self.review(token);
             // `TokenReview` is cluster-scoped: `Api::all`, never a namespace.
             let api: Api<TokenReview> = Api::all(self.client.clone());
             let reviewed = api
@@ -1156,6 +1260,14 @@ impl TokenAuthenticator for KubeTokenAuthenticator {
                 .map_err(|err| ApiError::backend(&err))?;
             let status = reviewed.status.unwrap_or_default();
             if status.authenticated != Some(true) {
+                return Ok(None);
+            }
+            if let Some(expected) = &self.audiences
+                && !status
+                    .audiences
+                    .as_deref()
+                    .is_some_and(|actual| actual.iter().any(|entry| expected.contains(entry)))
+            {
                 return Ok(None);
             }
             let Some(user) = status.user else {
@@ -1603,6 +1715,226 @@ mod tests {
     use super::*;
     use crate::state::MAX_GRAPH_LIST_REQUESTS;
 
+    #[test]
+    fn diff_errors_distinguish_invalid_input_from_retryable_backend_failures() {
+        use ferriscd_controller::ReconcileError;
+        use ferriscd_engine::repo::RepoError;
+
+        let invalid = ReconcileError::Invalid {
+            message: "invalid manifest".to_owned(),
+        };
+        let retryable = ReconcileError::Repo(RepoError::TaskCancelled {
+            message: "repo worker cancelled".to_owned(),
+        });
+        assert_eq!(diff_api_error(invalid).status().as_u16(), 422);
+        assert_eq!(diff_api_error(retryable).status().as_u16(), 502);
+    }
+
+    #[tokio::test]
+    async fn token_review_requires_a_configured_audience_on_the_wire_and_in_the_result() {
+        let service = tower::service_fn(
+            |request: axum::http::Request<kube::client::Body>| async move {
+                let body = axum::body::Body::new(request.into_body());
+                let bytes = axum::body::to_bytes(body, 4096)
+                    .await
+                    .expect("request body");
+                let review: TokenReview =
+                    serde_json::from_slice(&bytes).expect("TokenReview request");
+                assert_eq!(review.spec.audiences, Some(vec!["ferriscd".to_owned()]));
+                let audiences = if review.spec.token.as_deref() == Some("matching") {
+                    "ferriscd"
+                } else {
+                    "kubernetes"
+                };
+                let reply = serde_json::json!({
+                    "apiVersion": "authentication.k8s.io/v1", "kind": "TokenReview",
+                    "spec": {},
+                    "status": {
+                        "authenticated": true, "audiences": [audiences], "user": {"username": "alice"}
+                    }
+                });
+                Ok::<_, std::convert::Infallible>(axum::http::Response::new(
+                    kube::client::Body::from(serde_json::to_vec(&reply).expect("response JSON")),
+                ))
+            },
+        );
+        let authenticator = KubeTokenAuthenticator::new(Client::new(service, "default"))
+            .with_audiences(vec!["ferriscd".to_owned()]);
+        assert!(
+            authenticator
+                .authenticate("matching")
+                .await
+                .expect("accepted")
+                .is_some()
+        );
+        assert!(
+            authenticator
+                .authenticate("other")
+                .await
+                .expect("rejected")
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn tenant_graph_uses_one_impersonated_client_for_get_and_child_lists() {
+        use ferriscd_controller::discovery::{DiscoveryFuture, DiscoverySnapshot, DiscoverySource};
+        use ferriscd_controller::impersonation::ImpersonationPool;
+        use ferriscd_controller::{
+            ClusterHandle, ClusterName, ClusterOptions, DiscoveryCache, KubeClusterBuilder,
+            ReconcileError,
+        };
+        use ferriscd_engine::policy::ApplicationNamespaces;
+        use kube::discovery::{ApiCapabilities, ApiResource, Scope};
+        use serde_json::json;
+
+        struct Discovery;
+        impl DiscoverySource for Discovery {
+            fn fetch(&self) -> DiscoveryFuture<'_> {
+                Box::pin(async {
+                    Ok(DiscoverySnapshot::new("v1.35.0").with_resource(
+                        ApiResource::erase::<k8s_openapi::api::apps::v1::Deployment>(&()),
+                        ApiCapabilities {
+                            scope: Scope::Namespaced,
+                            subresources: Vec::new(),
+                            operations: vec!["get".to_owned()],
+                        },
+                    ))
+                })
+            }
+        }
+        struct Projects(AppProject);
+        impl ProjectSource for Projects {
+            fn get<'a>(
+                &'a self,
+                _name: &'a str,
+            ) -> futures::future::BoxFuture<'a, Result<Option<AppProject>, ReconcileError>>
+            {
+                Box::pin(async { Ok(Some(self.0.clone())) })
+            }
+        }
+        let project = serde_json::from_value(json!({
+            "apiVersion": "ferriscd.io/v1alpha1", "kind": "AppProject",
+            "metadata": {"name": "payments"},
+            "spec": {
+                "sourceRepos": ["*"], "sourceNamespaces": ["team-a"],
+                "allowedServiceAccounts": ["payments/deployer"],
+                "destinations": [{"cluster": "in-cluster", "namespace": "payments"}]
+            }
+        }))
+        .expect("project JSON");
+        let mut app: Application = serde_json::from_value(json!({
+            "apiVersion": "ferriscd.io/v1alpha1", "kind": "Application",
+            "metadata": {"name": "workload", "namespace": "team-a"},
+            "spec": {
+                "project": "payments", "serviceAccountName": "deployer",
+                "source": {"git": {"repoURL": "https://example.com/repo", "path": "."}},
+                "destination": {"cluster": "in-cluster", "namespace": "payments"}
+            }
+        }))
+        .expect("application JSON");
+        app.status = Some(ferriscd_crd::status::ApplicationStatus {
+            inventory: vec![ferriscd_crd::status::InventoryEntry::new(
+                "apps/Deployment/payments/workload",
+                "apps/v1",
+            )],
+            ..Default::default()
+        });
+
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("local mock");
+        let address = listener.local_addr().expect("mock address");
+        let (requests, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let router = axum::Router::new().fallback(
+            move |headers: axum::http::HeaderMap, uri: axum::http::Uri| {
+                let path = uri.path().to_owned();
+                requests
+                    .send((path.clone(), headers.get("impersonate-user").cloned()))
+                    .expect("test consumer");
+                async move {
+                    axum::Json(match path.as_str() {
+                        "/apis/apps/v1/namespaces/payments/deployments/workload" => json!({
+                            "apiVersion": "apps/v1", "kind": "Deployment",
+                            "metadata": {"name": "workload", "namespace": "payments"}
+                        }),
+                        "/apis/apps/v1/namespaces/payments/replicasets" => json!({
+                            "apiVersion": "apps/v1", "kind": "ReplicaSetList",
+                            "metadata": {}, "items": []
+                        }),
+                        "/api/v1/namespaces/payments/pods" => json!({
+                            "apiVersion": "v1", "kind": "PodList", "metadata": {}, "items": []
+                        }),
+                        _ => panic!("unexpected Kubernetes request: {path}"),
+                    })
+                }
+            },
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, router).await });
+        let config = kube::Config::new(format!("http://{address}").parse().expect("server URI"));
+        ferriscd_controller::impersonation::ensure_crypto_provider();
+        let client = Client::try_from(config.clone()).expect("Kubernetes client");
+        let pool = Arc::new(ImpersonationPool::new(&config).expect("impersonation pool"));
+        let in_cluster = Arc::new(ClusterHandle::new(
+            ClusterName::in_cluster(),
+            client,
+            DiscoveryCache::with_source(Arc::new(Discovery), Duration::from_secs(30)),
+            pool,
+        ));
+        let options = ClusterOptions::default();
+        let clusters = Arc::new(ClusterManager::new(
+            in_cluster,
+            "ferriscd-system",
+            options,
+            Arc::new(KubeClusterBuilder::new(options)),
+        ));
+        let reader = KubeInventoryReader::new(
+            clusters,
+            Arc::new(Projects(project)),
+            ApplicationScope::new("ferriscd-system", ApplicationNamespaces::All),
+        );
+        let traversal = GraphTraversal::new();
+        assert!(
+            reader
+                .read(&app, &traversal)
+                .await
+                .expect("authorized live read")[0]
+                .present
+        );
+        for kind in [GraphListKind::ReplicaSet, GraphListKind::Pod] {
+            KubeNodeLister
+                .list("in-cluster", &traversal, "payments", kind)
+                .await
+                .expect("authorized child list");
+        }
+        for expected in ["deployments/workload", "replicasets", "pods"] {
+            let (path, user) = received.try_recv().expect("Kubernetes request");
+            assert!(path.ends_with(expected), "{path}");
+            assert_eq!(
+                user.expect("impersonation header"),
+                "system:serviceaccount:payments:deployer"
+            );
+        }
+        app.spec.service_account_name = None;
+        let err = reader
+            .read(&app, &GraphTraversal::new())
+            .await
+            .expect_err("tenant needs an identity");
+        assert_eq!(err.status(), axum::http::StatusCode::FORBIDDEN);
+        app.spec.service_account_name = Some("deployer".to_owned());
+        app.spec.destination.namespace = "other".to_owned();
+        let err = reader
+            .read(&app, &GraphTraversal::new())
+            .await
+            .expect_err("destination is forbidden");
+        assert_eq!(err.status(), axum::http::StatusCode::FORBIDDEN);
+        assert!(
+            received.try_recv().is_err(),
+            "denied graphs must not contact Kubernetes"
+        );
+        server.abort();
+    }
+
     fn owner(kind: &str, name: &str) -> OwnerReference {
         OwnerReference {
             api_version: "apps/v1".to_owned(),
@@ -1750,16 +2082,26 @@ rules:
             );
         }
         assert_eq!(list_kind_for("Deployment"), Some(GraphListKind::ReplicaSet));
-        assert_eq!(
-            list_kind_for("StatefulSet"),
-            Some(GraphListKind::ReplicaSet)
-        );
-        assert_eq!(list_kind_for("DaemonSet"), Some(GraphListKind::ReplicaSet));
+        assert_eq!(list_kind_for("StatefulSet"), Some(GraphListKind::Pod));
+        assert_eq!(list_kind_for("DaemonSet"), Some(GraphListKind::Pod));
         assert_eq!(list_kind_for("ReplicaSet"), Some(GraphListKind::Pod));
         assert_eq!(list_kind_for("ConfigMap"), None);
         assert_eq!(list_kind_for("Pod"), None);
         assert_eq!(child_group(GraphListKind::ReplicaSet), "apps");
         assert_eq!(child_group(GraphListKind::Pod), "");
+    }
+
+    #[tokio::test]
+    async fn production_graph_never_lists_without_authorized_traversal() {
+        let graph = KubeWorkloadGraphSource::with_lister(Arc::new(KubeNodeLister));
+        let error = graph
+            .children(
+                &GraphTraversal::new(),
+                &graph_request("in-cluster", "payments", "Deployment", "api"),
+            )
+            .await
+            .expect_err("a missing workload identity must fail closed");
+        assert_eq!(error.status(), axum::http::StatusCode::FORBIDDEN);
     }
 
     // -----------------------------------------------------------------------
@@ -2092,6 +2434,7 @@ rules:
         fn list(
             &self,
             cluster: &str,
+            _traversal: &GraphTraversal,
             namespace: &str,
             kind: GraphListKind,
         ) -> SeamFuture<'_, Vec<ListedNode>> {

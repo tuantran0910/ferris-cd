@@ -107,6 +107,21 @@ pub const MAX_BEARER_TOKEN_CHARS: usize = 4096;
 /// `the_rejected_credential_audit_reason_is_claim_free_and_not_redacted`).
 pub const REJECTED_CREDENTIAL_REASON: &str = "the presented credential was rejected";
 
+/// The latest instant a protected streaming request may use its resolved credential.
+#[derive(Clone, Copy)]
+pub(crate) struct CredentialDeadline(pub tokio::time::Instant);
+
+// Do not keep a stream authenticated indefinitely even when an authenticator reports no expiry
+// (Kubernetes TokenReview), or anchor an unusually long-lived JWT to one connection.
+const MAX_CREDENTIAL_STREAM_AGE: Duration = Duration::from_secs(600);
+
+fn credential_deadline(ttl: Option<Duration>) -> tokio::time::Instant {
+    tokio::time::Instant::now()
+        + ttl
+            .unwrap_or(DEFAULT_IDENTITY_CACHE_TTL)
+            .min(MAX_CREDENTIAL_STREAM_AGE)
+}
+
 /// The extension inserted on every request that reaches a protected handler.
 ///
 /// Holds no credential: the token is never stored here (nor anywhere outside [`BearerToken`], which
@@ -399,6 +414,7 @@ pub struct IdentityCache {
 struct CachedIdentity {
     stored_at: tokio::time::Instant,
     ttl: Duration,
+    deadline: tokio::time::Instant,
     identity: AuthenticatedIdentity,
 }
 
@@ -463,13 +479,21 @@ impl IdentityCache {
     /// lookup.
     #[must_use]
     pub fn get(&self, fingerprint: &[u8; 32]) -> Option<AuthenticatedIdentity> {
+        self.get_with_deadline(fingerprint)
+            .map(|(identity, _)| identity)
+    }
+
+    fn get_with_deadline(
+        &self,
+        fingerprint: &[u8; 32],
+    ) -> Option<(AuthenticatedIdentity, tokio::time::Instant)> {
         if self.ttl.is_zero() {
             return None;
         }
         let now = tokio::time::Instant::now();
         let mut entries = self.lock();
         match entries.get(fingerprint) {
-            Some(cached) if cached.is_live(now) => Some(cached.identity.clone()),
+            Some(cached) if cached.is_live(now) => Some((cached.identity.clone(), cached.deadline)),
             Some(_) => {
                 entries.remove(fingerprint);
                 None
@@ -497,6 +521,16 @@ impl IdentityCache {
         identity: AuthenticatedIdentity,
         ttl: Duration,
     ) {
+        self.insert_with_deadline(fingerprint, identity, ttl, credential_deadline(Some(ttl)));
+    }
+
+    fn insert_with_deadline(
+        &self,
+        fingerprint: [u8; 32],
+        identity: AuthenticatedIdentity,
+        ttl: Duration,
+        deadline: tokio::time::Instant,
+    ) {
         let ttl = ttl.min(self.ttl);
         if ttl.is_zero() {
             return;
@@ -523,6 +557,7 @@ impl IdentityCache {
             CachedIdentity {
                 stored_at: now,
                 ttl,
+                deadline,
                 identity,
             },
         );
@@ -671,6 +706,7 @@ pub async fn authenticate(
             // access token runs through exactly the same authenticator, cache and audit path as a
             // bearer credential, and an expired or tampered cookie is a `401` rather than a silent
             // fallback to "no credentials".
+            let mut session_deadline = None;
             if let Some(bff) = state.bff.as_ref() {
                 match bff.session_credential(request.headers(), std::time::SystemTime::now()) {
                     crate::auth_bff::SessionCredential::Absent => {}
@@ -691,6 +727,13 @@ pub async fn authenticate(
                         );
                     }
                     crate::auth_bff::SessionCredential::Active(session) => {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default();
+                        let remaining = Duration::from_secs(session.expires_at_unix)
+                            .saturating_sub(now)
+                            .min(MAX_CREDENTIAL_STREAM_AGE);
+                        session_deadline = Some(tokio::time::Instant::now() + remaining);
                         // The access token becomes the bearer credential for the rest of this request;
                         // nothing about it is logged (the fingerprint path below handles that). A
                         // browser never sends both, so the cookie winning over a stale header is the
@@ -731,13 +774,16 @@ pub async fn authenticate(
             };
             let fingerprint = token.fingerprint();
             let label = fingerprint_label(&fingerprint);
-            if let Some(identity) = state.identities.get(&fingerprint) {
+            if let Some((identity, deadline)) = state.identities.get_with_deadline(&fingerprint) {
                 tracing::debug!(
                     path = %path,
                     fingerprint = %label,
                     user = %identity.username.as_deref().unwrap_or_default(),
                     "bearer token accepted from the positive cache"
                 );
+                request.extensions_mut().insert(CredentialDeadline(
+                    session_deadline.map_or(deadline, |session| deadline.min(session)),
+                ));
                 return allow(request, identity, Some(TokenFingerprint(label)), next).await;
             }
             match state.tokens.authenticate_credential(token.expose()).await {
@@ -745,10 +791,12 @@ pub async fn authenticate(
                     let identity = credential.identity;
                     // `T19.1`: an OIDC JWT reports `exp - now`, so the entry is clamped to the token's
                     // own remaining life and never outlives it.
-                    state.identities.insert_with_ttl(
+                    let deadline = credential_deadline(credential.ttl);
+                    state.identities.insert_with_deadline(
                         fingerprint,
                         identity.clone(),
                         credential.ttl.unwrap_or_else(|| state.identities.ttl()),
+                        deadline,
                     );
                     tracing::debug!(
                         path = %path,
@@ -757,6 +805,9 @@ pub async fn authenticate(
                         groups = identity.groups.len(),
                         "the authenticator accepted the bearer token"
                     );
+                    request.extensions_mut().insert(CredentialDeadline(
+                        session_deadline.map_or(deadline, |session| deadline.min(session)),
+                    ));
                     allow(request, identity, Some(TokenFingerprint(label)), next).await
                 }
                 Ok(None) => {

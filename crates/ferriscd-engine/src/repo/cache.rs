@@ -360,7 +360,7 @@ impl RepoCache {
         }
 
         let repo_lock = self.repo_lock(&repo_key);
-        let guard = repo_lock.lock().await;
+        let guard = repo_lock.lock_owned().await;
 
         // Double-checked locking: another task may have materialized this commit while we
         // were waiting for the per-repository lock.
@@ -402,6 +402,8 @@ impl RepoCache {
         // handle is moved in and dropped there because its temporary directory has been
         // renamed away.
         let materialize_result = tokio::task::spawn_blocking(move || {
+            // Keep serialization even if the caller drops the future while the blocking worker runs.
+            let _guard = guard;
             let result = materialize(
                 &work_root,
                 &state,
@@ -443,13 +445,10 @@ impl RepoCache {
             )
         })
         .await
-        .map_err(|join_err| RepoError::RepositoryError {
-            message: format!("repo cache materialization task failed: {join_err}"),
-        })?;
+        .map_err(|err| Self::cache_task_error("materialization", err))?;
 
         materialize_result?;
 
-        drop(guard);
         // From here on the reservation's refcount is owned by the returned lease.
         reservation.publish();
 
@@ -475,6 +474,15 @@ impl RepoCache {
         }
 
         Ok(checkout)
+    }
+
+    fn cache_task_error(task: &str, err: tokio::task::JoinError) -> RepoError {
+        let message = format!("repo cache {task} task failed: {err}");
+        if err.is_cancelled() {
+            RepoError::TaskCancelled { message }
+        } else {
+            RepoError::RepositoryError { message }
+        }
     }
 
     /// Removes idle/expired entries and evicts least-recently-used inactive entries until the
@@ -541,6 +549,11 @@ impl RepoCache {
             removals
         };
 
+        // Cache hits lease entries independently. Only in-flight checkout work needs a mutex;
+        // the DashMap's shard lock makes this count check atomic with any competing Arc clone.
+        self.repo_locks
+            .retain(|_, lock| Arc::strong_count(lock) > 1);
+
         if removals.is_empty() {
             return Ok(report);
         }
@@ -548,9 +561,7 @@ impl RepoCache {
         let state = Arc::clone(&self.state);
         report.failures = tokio::task::spawn_blocking(move || delete_removals(&state, removals))
             .await
-            .map_err(|join_err| RepoError::RepositoryError {
-                message: format!("repo cache garbage collection task failed: {join_err}"),
-            })?;
+            .map_err(|err| Self::cache_task_error("garbage collection", err))?;
 
         if !report.failures.is_empty() {
             tracing::warn!(
@@ -1458,6 +1469,30 @@ mod tests {
             3,
             "per-repo lock + double-checked cache must materialize each commit exactly once"
         );
+    }
+
+    #[tokio::test]
+    async fn cache_gc_only_removes_unused_repository_locks() {
+        let work_root = tempfile::tempdir().expect("cache work root");
+        let (_, cache) = build_cache(work_root.path(), 1, TEST_MAX_AGE);
+        let held = cache.repo_lock("active");
+        drop(cache.repo_lock("idle"));
+        cache.collect_garbage().await.expect("first GC");
+        assert!(cache.repo_locks.contains_key("active"));
+        assert!(!cache.repo_locks.contains_key("idle"));
+        drop(held);
+        cache.collect_garbage().await.expect("second GC");
+        assert!(cache.repo_locks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancelled_cache_task_is_retryable() {
+        let task = tokio::spawn(std::future::pending::<()>());
+        task.abort();
+        let error =
+            RepoCache::cache_task_error("materialization", task.await.expect_err("cancelled"));
+        assert!(matches!(error, RepoError::TaskCancelled { .. }));
+        assert!(error.is_retryable());
     }
 
     #[tokio::test]

@@ -59,6 +59,7 @@ const MAX_STDERR_IN_ERROR: usize = 4096;
 const MINIMAL_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
 /// Dead proxy endpoint: port 0 is never connectable, so proxied egress fails immediately.
+/// Go's HTTP client bypasses proxies for loopback: this is defense in depth, not a network jail.
 const BLOCKED_PROXY: &str = "http://127.0.0.1:0";
 
 /// Size of one pipe read.
@@ -330,8 +331,7 @@ impl SandboxedCommand {
         let resolved = prepared.program;
         let home = prepared.home;
         let tmp = prepared.tmp;
-        // Kept alive (and deleted on drop) for the whole invocation.
-        let _scratch = prepared.scratch;
+        let scratch = prepared.scratch;
 
         let mut command = Command::new(&resolved);
         command
@@ -366,82 +366,77 @@ impl SandboxedCommand {
             source: io::Error::other("stderr pipe was not created"),
         })?;
 
-        // The waiter owns the child: aborting it drops the child, and `kill_on_drop` then kills
-        // the process, which is exactly the behaviour the timeout and output-cap paths need.
-        let mut waiter = tokio::spawn(async move { child.wait().await });
-        let mut stdout_task = tokio::spawn(read_bounded(stdout, self.max_stdout_bytes));
-        let mut stderr_task = tokio::spawn(read_bounded(stderr, self.max_stderr_bytes));
-
-        let mut stdout_bytes: Option<Vec<u8>> = None;
-        let mut stderr_bytes: Option<Vec<u8>> = None;
-        let mut exit: Option<io::Result<ExitStatus>> = None;
-
-        let deadline = tokio::time::sleep(self.timeout);
-        tokio::pin!(deadline);
-
-        let failure = loop {
-            if exit.is_some() && stdout_bytes.is_some() && stderr_bytes.is_some() {
-                break None;
-            }
-
-            tokio::select! {
-                res = &mut waiter, if exit.is_none() => {
-                    exit = Some(match res {
+        // The supervisor owns the process, pipes and scratch until it has reaped the child.
+        // Dropping the caller closes the channel and requests the same cleanup as a timeout.
+        let (cancel, mut cancelled) = tokio::sync::oneshot::channel::<()>();
+        let max_stdout = self.max_stdout_bytes;
+        let max_stderr = self.max_stderr_bytes;
+        let timeout = self.timeout;
+        let task_program = program.clone();
+        let supervisor = tokio::spawn(async move {
+            let _scratch = scratch;
+            let program = task_program;
+            let result = {
+                let execution = async {
+                    tokio::try_join!(
+                        async {
+                            child.wait().await.map_err(|source| ExecError::Io {
+                                program: program.clone(),
+                                context: "waiting for the child process".to_owned(),
+                                source,
+                            })
+                        },
+                        async {
+                            stream_result(
+                                read_bounded(stdout, max_stdout).await,
+                                &program,
+                                "stdout",
+                                max_stdout,
+                            )
+                        },
+                        async {
+                            stream_result(
+                                read_bounded(stderr, max_stderr).await,
+                                &program,
+                                "stderr",
+                                max_stderr,
+                            )
+                        },
+                    )
+                };
+                tokio::select! {
+                    _ = &mut cancelled => None,
+                    result = tokio::time::timeout(timeout, execution) => Some(match result {
                         Ok(result) => result,
-                        Err(join_err) => Err(io::Error::other(format!(
-                            "child reaper task failed: {join_err}"
-                        ))),
-                    });
+                        Err(_) => Err(ExecError::Timeout {
+                            program: program.clone(),
+                            millis: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+                        }),
+                    }),
                 }
-                res = &mut stdout_task, if stdout_bytes.is_none() => {
-                    match stream_result(res, &program, "stdout", self.max_stdout_bytes) {
-                        Ok(bytes) => stdout_bytes = Some(bytes),
-                        Err(err) => break Some(err),
-                    }
-                }
-                res = &mut stderr_task, if stderr_bytes.is_none() => {
-                    match stream_result(res, &program, "stderr", self.max_stderr_bytes) {
-                        Ok(bytes) => stderr_bytes = Some(bytes),
-                        Err(err) => break Some(err),
-                    }
-                }
-                () = &mut deadline => {
-                    break Some(ExecError::Timeout {
-                        program: program.clone(),
-                        millis: u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX),
-                    });
-                }
-            }
-        };
-
-        if let Some(err) = failure {
-            // Dropping (aborting) the waiter drops the `Child`, and `kill_on_drop` kills it.
-            waiter.abort();
-            stdout_task.abort();
-            stderr_task.abort();
-            return Err(err);
-        }
-
-        let status = match exit {
-            Some(Ok(status)) => status,
-            Some(Err(source)) => {
+            };
+            if !matches!(result, Some(Ok(_)))
+                && let Err(source) = child.kill().await
+            {
                 return Err(ExecError::Io {
                     program,
-                    context: "waiting for the child process".to_owned(),
+                    context: "terminating and reaping the child process".to_owned(),
                     source,
                 });
             }
-            None => {
-                return Err(ExecError::Io {
-                    program,
-                    context: "waiting for the child process".to_owned(),
-                    source: io::Error::other("child exit status was never observed"),
-                });
-            }
-        };
-
-        let stdout_bytes = stdout_bytes.unwrap_or_default();
-        let stderr_bytes = stderr_bytes.unwrap_or_default();
+            result.ok_or_else(|| ExecError::Io {
+                program,
+                context: "running the child process".to_owned(),
+                source: io::Error::from(io::ErrorKind::Interrupted),
+            })?
+        });
+        let result = supervisor.await;
+        drop(cancel);
+        let (status, stdout_bytes, stderr_bytes) = result.map_err(|err| ExecError::Io {
+            program: program.clone(),
+            context: "running the renderer supervisor".to_owned(),
+            source: io::Error::other(err),
+        })??;
         let stderr_text = describe_stderr(&stderr_bytes);
 
         if !status.success() {
@@ -630,29 +625,24 @@ where
     }
 }
 
-/// Flattens one reader-task result into captured bytes or an [`ExecError`].
+/// Maps a bounded pipe read into a renderer error.
 fn stream_result(
-    result: Result<Result<Vec<u8>, StreamFailure>, tokio::task::JoinError>,
+    result: Result<Vec<u8>, StreamFailure>,
     program: &str,
     stream: &'static str,
     limit: u64,
 ) -> Result<Vec<u8>, ExecError> {
     match result {
-        Ok(Ok(bytes)) => Ok(bytes),
-        Ok(Err(StreamFailure::Limit)) => Err(ExecError::OutputLimit {
+        Ok(bytes) => Ok(bytes),
+        Err(StreamFailure::Limit) => Err(ExecError::OutputLimit {
             program: program.to_owned(),
             stream,
             limit,
         }),
-        Ok(Err(StreamFailure::Io(source))) => Err(ExecError::Io {
+        Err(StreamFailure::Io(source)) => Err(ExecError::Io {
             program: program.to_owned(),
             context: format!("reading child {stream}"),
             source,
-        }),
-        Err(join_err) => Err(ExecError::Io {
-            program: program.to_owned(),
-            context: format!("reading child {stream}"),
-            source: io::Error::other(format!("{stream} reader task failed: {join_err}")),
         }),
     }
 }
@@ -746,6 +736,52 @@ mod tests {
         // The runner keeps working after a killed child: no leaked state, no stuck pipe.
         let output = shell("printf ok").run().await.expect("second invocation");
         assert_eq!(output.stdout, "ok");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancelling_the_caller_reaps_the_renderer_and_removes_scratch() {
+        let work = tempfile::tempdir().expect("work directory");
+        let scratch = tempfile::tempdir().expect("scratch directory");
+        let command = shell("printf '%s\\n' \"$$\" > pid; exec sleep 30")
+            .current_dir(work.path())
+            .scratch_parent(scratch.path());
+        let caller = tokio::spawn(async move { command.run().await });
+        let pid = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if let Ok(raw) = tokio::fs::read_to_string(work.path().join("pid")).await
+                    && let Ok(pid) = raw.trim().parse::<u32>()
+                {
+                    break pid;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the renderer was started");
+        caller.abort();
+        assert!(caller.await.expect_err("caller cancelled").is_cancelled());
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while std::fs::read_dir(scratch.path())
+                .expect("scratch parent")
+                .next()
+                .is_some()
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the cancelled renderer released scratch");
+        let probe = Command::new("/bin/kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(Stdio::null())
+            .status()
+            .await
+            .expect("process probe");
+        assert!(
+            !probe.success(),
+            "the renderer must already have been reaped"
+        );
     }
 
     #[cfg(unix)]

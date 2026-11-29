@@ -1921,14 +1921,7 @@ impl DriftWatcher {
                     Ok(ClusterLifecycleEvent::Removed(name)) => {
                         tracing::info!(cluster = %name, "drift watcher: cluster removed; cancelling its watches");
                         *epochs.entry(name.clone()).or_default() += 1;
-                        running.retain(|(cluster, _), watch| {
-                            if cluster == &name {
-                                watch.stop.cancel();
-                                false
-                            } else {
-                                true
-                            }
-                        });
+                        stop_removed_watches(&mut running, |(cluster, _)| cluster == &name).await;
                         // The cluster is gone: its cooldowns are dead weight nobody will consult.
                         parked.retain(|(cluster, _), _| cluster != &name);
                         true
@@ -1958,14 +1951,7 @@ impl DriftWatcher {
             let wanted = watch_keys(&plan, &addressable);
             // Cancel watches that left the plan (a kind removed from every inventory, or a cluster
             // whose registration was revoked).
-            running.retain(|key, watch| {
-                if wanted.contains(key) {
-                    true
-                } else {
-                    watch.stop.cancel();
-                    false
-                }
-            });
+            stop_removed_watches(&mut running, |key| !wanted.contains(key)).await;
             let now = SystemDriftClock.now();
             // A cooldown is dropped once it has expired and its key is no longer wanted: nothing
             // will consult it again, and keeping it would leak one entry per retired kind.
@@ -2007,9 +1993,9 @@ impl DriftWatcher {
                         // be holding a client the registry has already rebuilt (revoked
                         // credentials). The cooldown is carried over, so a rebuilt cluster does not
                         // become a retry loop.
-                        if let Some(previous) = running.remove(&key) {
-                            previous.stop.cancel();
-                            parked.insert(key, previous.state);
+                        if let Some(mut previous) = running.remove(&key) {
+                            previous.shutdown().await;
+                            parked.insert(key, previous.state.clone());
                         }
                         continue;
                     }
@@ -2023,40 +2009,47 @@ impl DriftWatcher {
                     .map(|watch| watch.state.clone())
                     .or_else(|| parked.remove(&key))
                     .unwrap_or_else(|| Arc::new(Mutex::new(FallbackState::default())));
-                if let Some(previous) = previous {
-                    previous.stop.cancel();
+                if let Some(mut previous) = previous {
+                    previous.shutdown().await;
                 }
                 let active = Arc::new(AtomicBool::new(false));
-                let token = CancellationToken::new();
+                let token = stop.child_token();
                 let router = self.router.clone();
                 let channels = self.channels.clone();
                 let config = self.config.clone();
                 let metrics = self.metrics.clone();
-                running.insert(
-                    key,
-                    RunningWatch {
-                        api_resource: target.api_resource.clone(),
-                        epoch,
-                        state: state.clone(),
-                        active: active.clone(),
-                        stop: token.clone(),
-                    },
-                );
-                tokio::spawn(async move {
-                    run_one_watch(
+                let api_resource = target.api_resource.clone();
+                let task_state = state.clone();
+                let task_active = active.clone();
+                let task_stop = token.clone();
+                let task = tokio::spawn(async move {
+                    tokio::select! {
+                        () = task_stop.cancelled() => {}
+                        () = run_one_watch(
                         WatchTask {
                             target,
-                            state,
-                            active,
-                            stop: token,
+                            state: task_state,
+                            active: task_active,
+                            stop: task_stop.clone(),
                         },
                         config,
                         router,
                         channels,
                         metrics,
-                    )
-                    .await;
+                        ) => {}
+                    }
                 });
+                running.insert(
+                    key,
+                    RunningWatch {
+                        api_resource,
+                        epoch,
+                        state,
+                        active,
+                        stop: token,
+                        task: Some(task),
+                    },
+                );
             }
             if let Some(metrics) = &self.metrics {
                 // Only a streaming task is an active watch: a parked or restart-delayed one is not.
@@ -2070,9 +2063,7 @@ impl DriftWatcher {
             }
         }
         // Shutdown: cancel every watch and report the gauge back to zero.
-        for (_, watch) in running {
-            watch.stop.cancel();
-        }
+        stop_removed_watches(&mut running, |_| true).await;
         if let Some(metrics) = &self.metrics {
             metrics.set_drift_active_watches(0);
         }
@@ -2096,9 +2087,20 @@ pub(crate) struct RunningWatch {
     active: Arc<AtomicBool>,
     /// Cancels the task.
     stop: CancellationToken,
+    task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl RunningWatch {
+    async fn shutdown(&mut self) {
+        self.stop.cancel();
+        if let Some(task) = self.task.as_mut()
+            && let Err(error) = task.await
+        {
+            tracing::warn!(%error, "drift watch task failed");
+        }
+        self.task = None;
+    }
+
     /// Whether this watch already runs exactly `target` at `epoch`.
     fn matches(&self, target: &WatchTarget, epoch: u64) -> bool {
         self.epoch == epoch && self.api_resource == target.api_resource
@@ -2107,6 +2109,31 @@ impl RunningWatch {
     /// Whether the task is streaming right now.
     fn is_active(&self) -> bool {
         self.active.load(Ordering::Relaxed)
+    }
+}
+
+impl Drop for RunningWatch {
+    fn drop(&mut self) {
+        if let Some(task) = &self.task {
+            task.abort();
+        }
+    }
+}
+
+async fn stop_removed_watches<K: Ord + Clone>(
+    running: &mut BTreeMap<K, RunningWatch>,
+    mut removed: impl FnMut(&K) -> bool,
+) {
+    let keys: Vec<_> = running.keys().filter(|key| removed(key)).cloned().collect();
+    for key in &keys {
+        if let Some(watch) = running.get(key) {
+            watch.stop.cancel();
+        }
+    }
+    for key in keys {
+        if let Some(mut watch) = running.remove(&key) {
+            watch.shutdown().await;
+        }
     }
 }
 
@@ -4260,6 +4287,7 @@ mod tests {
             state: Arc::new(Mutex::new(state)),
             active: Arc::new(AtomicBool::new(streaming)),
             stop: CancellationToken::new(),
+            task: None,
         }
     }
 

@@ -62,7 +62,7 @@
           "applications"
         ],
         "summary": "The SSE dashboard feed (`T17.3`): `text/event-stream` of RBAC-filtered `Application` snapshots.",
-        "description": "A `text/event-stream` feed of `Application` snapshots, each filtered to the projects the caller is authorized for (a snapshot never contains another tenant's application). Authenticated with the standard `Authorization: Bearer` header — never a query parameter, which is why the UI consumes it with `fetch()` streaming. A snapshot failure ends the stream with one `error` frame so the client can fall back to polling.",
+        "description": "A `text/event-stream` feed of `Application` snapshots filtered by project access on every frame. Authenticate with a bearer header or a BFF session cookie, never a query parameter. The stream closes at its credential deadline so the client can reconnect and authenticate again. A snapshot failure ends the stream with one `error` frame.",
         "operationId": "stream_applications",
         "responses": {
           "200": {
@@ -70,6 +70,16 @@
           },
           "401": {
             "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The per-process or per-subject stream limit was reached",
             "content": {
               "application/json": {
                 "schema": {
@@ -234,6 +244,16 @@
           },
           "404": {
             "description": "No such Application, or none visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Application cannot be diffed until it or its policy changes",
             "content": {
               "application/json": {
                 "schema": {
@@ -855,7 +875,7 @@
           "auth"
         ],
         "summary": "`GET /api/v1/auth/login` — starts the BFF flow (`T19.2`).",
-        "description": "Answers `302` to the IdP's authorization endpoint with a fresh `state`, `nonce` and `S256`\nchallenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this\nbrowser — or `404` when the server was started without `--oidc-bff-enabled`.\n\n`429` is the per-client sign-in budget ([`MAX_LOGINS_PER_CLIENT`] per [`LOGIN_WINDOW`]).",
+        "description": "Answers `302` to the IdP's authorization endpoint with a fresh `state`, `nonce` and `S256`\nchallenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this\nbrowser — or `404` when the server was started without `--oidc-bff-enabled`.\n\n`429` is the configured per-client sign-in budget per [`LOGIN_WINDOW`].",
         "operationId": "login",
         "parameters": [
           {

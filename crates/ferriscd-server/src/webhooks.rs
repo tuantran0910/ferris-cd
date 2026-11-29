@@ -9,7 +9,6 @@
 //! | `X-Hub-Signature-256` HMAC-SHA256, constant-time | forged deliveries (anyone can POST a JSON body) |
 //! | `X-GitHub-Delivery` dedupe in a bounded TTL cache (10 000 ids / 15 min) | replay storms and GitHub's own retries double-syncing |
 //! | `X-Gitlab-Token` shared secret, constant-time | forged deliveries (GitLab has no HMAC, so the token is the whole authentication) |
-//! | secondary rate limit per client | a valid-but-hostile caller hammering one repository |
 //! | per-repository 2 s debounce + jittered fan-out | a monorepo push matching 50 `Application`s becoming 50 simultaneous reconciles (thundering herd) |
 //!
 //! ## GitHub vs GitLab: two different, non-interchangeable schemes
@@ -45,9 +44,12 @@ use axum::http::HeaderMap;
 use ferriscd_crd::Application;
 use ferriscd_crd::annotations;
 use ferriscd_engine::diff::sha256;
+use futures::{StreamExt as _, stream};
 use kube::ResourceExt as _;
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use utoipa::ToSchema;
 
 use crate::audit::{AuditOutcome, RequestId, record_webhook_delivery};
@@ -359,6 +361,9 @@ pub struct FanOut {
     debounce: Duration,
     max_jitter: Duration,
     state: Mutex<FanOutState>,
+    stop: CancellationToken,
+    tasks: TaskTracker,
+    writes: Semaphore,
 }
 
 #[derive(Debug, Default)]
@@ -373,6 +378,8 @@ struct PendingFanOut {
     generation: u64,
     armed: bool,
 }
+
+const FAN_OUT_CONCURRENCY: usize = 16;
 
 impl fmt::Debug for FanOut {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -392,7 +399,25 @@ impl FanOut {
             debounce: config.debounce,
             max_jitter: config.max_jitter,
             state: Mutex::new(FanOutState::default()),
+            stop: CancellationToken::new(),
+            tasks: TaskTracker::new(),
+            writes: Semaphore::new(FAN_OUT_CONCURRENCY),
         }
+    }
+
+    pub(crate) fn shutdown(&self) {
+        let mut state = self.lock();
+        self.stop.cancel();
+        self.tasks.close();
+        state.repositories.clear();
+    }
+
+    pub(crate) async fn wait(&self) {
+        self.tasks.wait().await;
+    }
+
+    pub(crate) fn stop_token(&self) -> CancellationToken {
+        self.stop.clone()
     }
 
     /// Merges `targets` into the window for `repository`.
@@ -404,48 +429,49 @@ impl FanOut {
         repository: &str,
         targets: impl IntoIterator<Item = RefreshTarget>,
     ) -> FanOutOutcome {
-        let merged = {
-            let mut state = self.lock();
-            let now = tokio::time::Instant::now();
-            let incoming: BTreeSet<RefreshTarget> = targets.into_iter().collect();
-            // Nothing matched and no window is open: do not create one (an empty window would keep
-            // `pending_repositories` non-zero and spawn a dispatcher that has nothing to do).
-            if incoming.is_empty() && !state.repositories.contains_key(repository) {
-                return FanOutOutcome::Empty;
-            }
-            let entry = state
-                .repositories
-                .entry(repository.to_owned())
-                .or_insert_with(|| PendingFanOut {
-                    targets: BTreeSet::new(),
-                    deadline: now,
-                    generation: 0,
-                    armed: false,
-                });
-            entry.targets.extend(incoming);
-            if entry.targets.is_empty() {
-                return FanOutOutcome::Empty;
-            }
-            // A trailing debounce: every delivery inside the window pushes the deadline out, and
-            // the dispatcher task is spawned exactly once per window.
-            entry.deadline = now + self.debounce;
-            entry.generation = entry.generation.wrapping_add(1);
-            let merged = (entry.targets.len(), entry.armed);
-            entry.armed = true;
-            merged
-        };
+        let mut state = self.lock();
+        if self.stop.is_cancelled() {
+            return FanOutOutcome::Empty;
+        }
+        let now = tokio::time::Instant::now();
+        let incoming: BTreeSet<RefreshTarget> = targets.into_iter().collect();
+        if incoming.is_empty() && !state.repositories.contains_key(repository) {
+            return FanOutOutcome::Empty;
+        }
+        let entry = state
+            .repositories
+            .entry(repository.to_owned())
+            .or_insert_with(|| PendingFanOut {
+                targets: BTreeSet::new(),
+                deadline: now,
+                generation: 0,
+                armed: false,
+            });
+        entry.targets.extend(incoming);
+        if entry.targets.is_empty() {
+            return FanOutOutcome::Empty;
+        }
+        entry.deadline = now + self.debounce;
+        entry.generation = entry.generation.wrapping_add(1);
+        let merged = (entry.targets.len(), entry.armed);
+        entry.armed = true;
         let (pending, was_armed) = merged;
         if !was_armed {
             let fan_out = Arc::clone(self);
             let repository = repository.to_owned();
-            tokio::spawn(async move { fan_out.run_window(repository).await });
+            self.tasks.spawn(async move {
+                tokio::select! {
+                    () = fan_out.stop.cancelled() => {}
+                    () = fan_out.run_window(repository) => {}
+                }
+            });
             return FanOutOutcome::Scheduled { pending };
         }
         FanOutOutcome::Coalesced { pending }
     }
 
     /// Waits for the window to close, then refreshes every target once.
-    async fn run_window(self: Arc<Self>, repository: String) {
+    async fn run_window(&self, repository: String) {
         loop {
             let Some((deadline, generation)) = self.window_state(&repository) else {
                 return;
@@ -481,17 +507,16 @@ impl FanOut {
             .map(|entry| entry.targets)
     }
 
-    /// Refreshes every target concurrently, each after its own deterministic jitter.
+    /// Bounds refresh writes across all repositories, not just one delivery.
     async fn dispatch(&self, repository: &str, targets: BTreeSet<RefreshTarget>) {
-        let mut tasks = Vec::with_capacity(targets.len());
-        for (index, target) in targets.into_iter().enumerate() {
-            let delay = self.jitter_delay(repository, index);
-            let sink = Arc::clone(&self.sink);
-            tasks.push(tokio::spawn(async move {
-                if !delay.is_zero() {
-                    tokio::time::sleep(delay).await;
-                }
-                if let Err(err) = sink.refresh(target.clone()).await {
+        let started = tokio::time::Instant::now();
+        stream::iter(targets.into_iter().enumerate())
+            .for_each_concurrent(FAN_OUT_CONCURRENCY, |(index, target)| async move {
+                tokio::time::sleep_until(started + self.jitter_delay(repository, index)).await;
+                let Ok(_permit) = self.writes.acquire().await else {
+                    return;
+                };
+                if let Err(err) = self.sink.refresh(target.clone()).await {
                     tracing::warn!(
                         app = %target,
                         error = %err,
@@ -499,14 +524,8 @@ impl FanOut {
                          converges this Application"
                     );
                 }
-            }));
-        }
-        for task in tasks {
-            // A panicking refresh writer must not take the dispatcher down with it.
-            if let Err(err) = task.await {
-                tracing::warn!(error = %err, "webhook fan-out task failed");
-            }
-        }
+            })
+            .await;
         tracing::debug!(
             repository = %repository,
             "webhook fan-out dispatched"
@@ -893,8 +912,10 @@ pub async fn github(
             "a GitHub delivery must carry X-GitHub-Delivery (it is the only replay protection)",
         ));
     };
-    let delivery = delivery.trim();
-    if delivery.is_empty() || delivery.chars().count() > MAX_DELIVERY_ID_CHARS {
+    if delivery.bytes().any(|byte| byte.is_ascii_control())
+        || delivery.trim().is_empty()
+        || delivery.trim().len() > MAX_DELIVERY_ID_CHARS
+    {
         record_webhook_delivery(
             &state.audit,
             req_id,
@@ -905,9 +926,10 @@ pub async fn github(
             "malformed X-GitHub-Delivery header",
         );
         return Err(ApiError::bad_request(format!(
-            "X-GitHub-Delivery must be a non-empty id of at most {MAX_DELIVERY_ID_CHARS} characters"
+            "X-GitHub-Delivery must be a non-empty printable id of at most {MAX_DELIVERY_ID_CHARS} characters"
         )));
     }
+    let delivery = delivery.trim();
     if !state.dedupe.admit(delivery) {
         tracing::info!(delivery = %delivery, "duplicate GitHub delivery ignored");
         record_webhook_delivery(
@@ -1256,28 +1278,14 @@ fn parse_payload<T: for<'de> Deserialize<'de>>(body: &[u8]) -> Result<T, ApiErro
     })
 }
 
-/// HMAC-SHA256 (RFC 2104) over the workspace's SHA-256.
-///
-/// The workspace deliberately has one SHA-256 (`ferriscd_engine::diff::sha256`, pinned to the FIPS
-/// 180-4 known-answer vectors) instead of two; HMAC is the standard construction on top of it, and
-/// the comparison is constant-time ([`subtle`]). A vetted implementation (`ring::hmac`) should
-/// replace this the moment one is a direct dependency.
+/// HMAC-SHA256 (RFC 2104) using the same `ring` provider as OIDC and session crypto.
 #[must_use]
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    const BLOCK: usize = 64;
-    let mut key_block = [0_u8; BLOCK];
-    if key.len() > BLOCK {
-        key_block[..32].copy_from_slice(&sha256::digest(key));
-    } else {
-        key_block[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Vec::with_capacity(BLOCK + message.len());
-    inner.extend(key_block.iter().map(|byte| byte ^ 0x36));
-    inner.extend_from_slice(message);
-    let mut outer = Vec::with_capacity(BLOCK + 32);
-    outer.extend(key_block.iter().map(|byte| byte ^ 0x5c));
-    outer.extend_from_slice(&sha256::digest(&inner));
-    sha256::digest(&outer)
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key);
+    let tag = ring::hmac::sign(&key, message);
+    let mut digest = [0_u8; 32];
+    digest.copy_from_slice(tag.as_ref());
+    digest
 }
 
 /// Decodes a lowercase/uppercase hex string.
@@ -1947,5 +1955,41 @@ mod tests {
         let second = rx.recv().await.expect("a refresh");
         assert_ne!(first, second);
         assert!(rx.try_recv().is_err(), "exactly two refreshes");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn fan_out_caps_writes_across_repositories_and_shutdown_cancels_them() {
+        struct BlockingSink {
+            calls: AtomicUsize,
+            active: Arc<Semaphore>,
+        }
+        impl RefreshSink for BlockingSink {
+            fn refresh(&self, _target: RefreshTarget) -> SeamFuture<'_, ()> {
+                Box::pin(async move {
+                    let _permit = self.active.acquire().await.expect("test permit");
+                    self.calls.fetch_add(1, Ordering::SeqCst);
+                    std::future::pending().await
+                })
+            }
+        }
+        let slots = FAN_OUT_CONCURRENCY * 4;
+        let sink = Arc::new(BlockingSink {
+            calls: AtomicUsize::new(0),
+            active: Arc::new(Semaphore::new(slots)),
+        });
+        let fan_out = Arc::new(FanOut::new(
+            &config(Duration::from_millis(1), Duration::ZERO),
+            sink.clone(),
+        ));
+        fan_out.submit("one", targets(FAN_OUT_CONCURRENCY));
+        fan_out.submit("two", targets(FAN_OUT_CONCURRENCY));
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(2)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(sink.calls.load(Ordering::SeqCst), FAN_OUT_CONCURRENCY);
+        fan_out.shutdown();
+        fan_out.wait().await;
+        assert_eq!(sink.active.available_permits(), slots);
+        assert_eq!(fan_out.submit("three", targets(1)), FanOutOutcome::Empty);
     }
 }

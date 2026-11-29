@@ -157,7 +157,7 @@ jobs:
                   ipb = peer["ipBlock"]
                   next unless ipb && ipb["cidr"] == "0.0.0.0/0"
                   except = ipb["except"] || []
-                  abort("NetworkPolicy #{name} egress[#{idx}] 0.0.0.0/0 must exclude 169.254.169.254/32") unless except.include?("169.254.169.254/32")
+                  abort("NetworkPolicy #{name} egress[#{idx}] 0.0.0.0/0 must exclude link-local and Alibaba IMDS") unless (%w[169.254.0.0/16 100.100.100.200/32] - except).empty?
                 end
               end
             end
@@ -217,6 +217,11 @@ jobs:
             %w[Deployment PodDisruptionBudget ServiceMonitor NetworkPolicy ClusterRole Role].each do |k|
               abort("Missing #{k} in HA rendered manifests") unless kinds.include?(k)
             end
+            impersonation_rules = docs.select { |d| d["kind"] == "ClusterRole" }
+              .flat_map { |d| d.fetch("rules", []) }
+              .select { |r| r.fetch("verbs", []).include?("impersonate") }
+              .flat_map { |r| r.fetch("resources", []) }
+            abort("Expected impersonation only for serviceaccounts") unless impersonation_rules == ["serviceaccounts"]
             pdb = docs.find { |d| d["kind"] == "PodDisruptionBudget" }
             pdb_spec = pdb["spec"] || {}
             abort("PDB with maxUnavailable must not also set minAvailable: #{pdb_spec}") unless pdb_spec["maxUnavailable"] == 1 && !pdb_spec.key?("minAvailable")
@@ -229,7 +234,7 @@ jobs:
                   ipb = peer["ipBlock"]
                   next unless ipb && ipb["cidr"] == "0.0.0.0/0"
                   except = ipb["except"] || []
-                  abort("HA NetworkPolicy #{name} egress[#{idx}] 0.0.0.0/0 must exclude 169.254.169.254/32") unless except.include?("169.254.169.254/32")
+                  abort("HA NetworkPolicy #{name} egress[#{idx}] 0.0.0.0/0 must exclude link-local and Alibaba IMDS") unless (%w[169.254.0.0/16 100.100.100.200/32] - except).empty?
                 end
               end
             end
@@ -289,7 +294,7 @@ jobs:
                   ipb = peer["ipBlock"]
                   next unless ipb && ipb["cidr"] == "0.0.0.0/0"
                   except = ipb["except"] || []
-                  abort("Kustomize NetworkPolicy #{name} egress[#{idx}] 0.0.0.0/0 must exclude 169.254.169.254/32") unless except.include?("169.254.169.254/32")
+                  abort("Kustomize NetworkPolicy #{name} egress[#{idx}] 0.0.0.0/0 must exclude link-local and Alibaba IMDS") unless (%w[169.254.0.0/16 100.100.100.200/32] - except).empty?
                 end
               end
             end

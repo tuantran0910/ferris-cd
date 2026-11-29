@@ -216,13 +216,22 @@ where
     // sign-in budget to the *peer address* instead of to a single shared bucket. Without it the
     // handler sees `Option<ConnectInfo>` = `None` and every anonymous caller shares one budget, which
     // would refuse legitimate operators while leaving the per-client cap meaningless.
-    axum::serve(
+    let fan_out = state.fan_out.clone();
+    let _stop_fan_out_on_drop = fan_out.stop_token().drop_guard();
+    let shutdown_fan_out = fan_out.clone();
+    let result = axum::serve(
         listener,
         router(state).into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown)
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        shutdown_fan_out.shutdown();
+    })
     .await
-    .map_err(|source| ServeError::Serve { source })
+    .map_err(|source| ServeError::Serve { source });
+    fan_out.shutdown();
+    fan_out.wait().await;
+    result
 }
 
 /// Builds the router from a state (a convenience alias for [`api::router`]).
@@ -368,6 +377,7 @@ pub(crate) mod tests_support {
         fn read<'a>(
             &'a self,
             _app: &'a Application,
+            _traversal: &'a super::state::GraphTraversal,
         ) -> SeamFuture<'a, Vec<super::state::LiveResourceState>> {
             Box::pin(async { Ok(Vec::new()) })
         }

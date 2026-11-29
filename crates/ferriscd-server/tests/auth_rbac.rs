@@ -161,7 +161,11 @@ impl OperationWriter for Operations {
 struct NoInventory;
 
 impl InventoryReader for NoInventory {
-    fn read<'a>(&'a self, _app: &'a Application) -> SeamFuture<'a, Vec<LiveResourceState>> {
+    fn read<'a>(
+        &'a self,
+        _app: &'a Application,
+        _traversal: &'a GraphTraversal,
+    ) -> SeamFuture<'a, Vec<LiveResourceState>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }
@@ -721,17 +725,13 @@ async fn deny_all_and_pass_through_are_the_two_documented_extremes() {
 #[tokio::test]
 async fn a_read_only_identity_can_read_but_never_mutate() {
     let operations = Arc::new(Operations::default());
-    let state = state_with(
+    let mut state = state_with(
         tenants(),
         Arc::new(Tokens::with_policy_identities()),
         policy(),
         IdentityCache::default(),
     );
-    // The state above owns its own `Operations`; rebuild with the one this test inspects.
-    let state = AppState {
-        operations: operations.clone(),
-        ..state
-    };
+    state.operations = operations.clone();
 
     let (status, body) = get_as(
         state.clone(),
@@ -909,16 +909,13 @@ async fn group_matching_is_what_authorizes() {
 #[tokio::test]
 async fn an_admin_rule_can_do_everything_everywhere() {
     let operations = Arc::new(Operations::default());
-    let base = state_with(
+    let mut state = state_with(
         tenants(),
         Arc::new(Tokens::with_policy_identities()),
         policy(),
         IdentityCache::default(),
     );
-    let state = AppState {
-        operations: operations.clone(),
-        ..base
-    };
+    state.operations = operations.clone();
 
     let (status, body) = get_as(state.clone(), "/api/v1/applications", Some("admin-token")).await;
     assert_eq!(status, StatusCode::OK);

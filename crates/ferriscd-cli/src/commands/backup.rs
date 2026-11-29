@@ -10,7 +10,7 @@
 //! | Captured | Why |
 //! |---|---|
 //! | `AppProject`, `ApplicationSet`, `Application` | The control plane's own declarative state. |
-//! | `ConfigMap/ferriscd-rbac-cm`, `ferriscd-notifications-cm`, `ferriscd-policies-cm` | The three control-plane policies that are **not** in Git. |
+//! | `ConfigMap/ferriscd-rbac-cm`, `ferriscd-notifications-cm`, `ferriscd-policies-cm`, `ferriscd-metrics-providers-cm` | Control-plane configuration not in Git. |
 //! | A [`SecretStub`] per `ferriscd.io/secret-type={repository,cluster,oidc,notifications}` `Secret` **in the control-plane namespace** | Names, namespaces, `ferriscd.io/*` labels and **key names** only. |
 //! | Nothing else | — |
 //!
@@ -140,10 +140,11 @@ const FERRISCD_LABEL_PREFIX: &str = "ferriscd.io/";
 pub const BACKED_UP_SECRET_TYPES: [&str; 4] = ["repository", "cluster", "oidc", "notifications"];
 
 /// Control-plane `ConfigMap`s the bundle captures, in export order.
-pub const CONTROL_PLANE_CONFIGMAPS: [&str; 3] = [
-    "ferriscd-rbac-cm",
-    "ferriscd-notifications-cm",
-    "ferriscd-policies-cm",
+pub const CONTROL_PLANE_CONFIGMAPS: [&str; 4] = [
+    ferriscd_server::RBAC_CONFIGMAP_NAME,
+    ferriscd_controller::notifications::CONFIG_MAP_NAME,
+    ferriscd_engine::policy::POLICY_CONFIGMAP_NAME,
+    ferriscd_controller::METRICS_PROVIDERS_CONFIGMAP_NAME,
 ];
 
 /// Server-Side Apply field manager every restore uses.
@@ -206,8 +207,8 @@ pub struct ExportArgs {
     #[arg(long = "namespace", short = 'n', value_name = "NAMESPACE")]
     pub namespace: Option<String>,
 
-    /// Namespace holding `ferriscd-rbac-cm`, `ferriscd-notifications-cm`,
-    /// `ferriscd-policies-cm` **and** the `ferriscd.io/secret-type=*` credential `Secret`s.
+    /// Namespace holding the control-plane configuration `ConfigMap`s and the
+    /// `ferriscd.io/secret-type=*` credential `Secret`s.
     ///
     /// This is the controller's `--namespace`: every credential type FerrisCD consumes (repository,
     /// cluster, oidc, notifications) is read by a namespaced `Api<Secret>` in that one namespace, so
@@ -689,7 +690,7 @@ fn report_export(bundle: &BackupBundle) {
     }
 }
 
-/// Reads the three control-plane `ConfigMap`s and every FerrisCD custom resource.
+/// Reads the control-plane `ConfigMap`s and every FerrisCD custom resource.
 async fn collect_resources(client: &kube::Client, args: &ExportArgs) -> Result<Vec<Value>> {
     let mut resources = Vec::new();
 
@@ -2745,6 +2746,57 @@ mod tests {
                 "the export must never read {forbidden:?}: {uri}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn backup_exports_and_restores_the_metric_provider_config() {
+        let client = kube::Client::new(
+            tower::service_fn(|request: http::Request<kube::client::Body>| async move {
+                let path = request.uri().path();
+                let (status, value) = if path.ends_with("/configmaps/ferriscd-metrics-providers-cm")
+                {
+                    let mut config =
+                        config_map("ferriscd-metrics-providers-cm", CONTROL_PLANE_NAMESPACE);
+                    config["data"]["providers.yaml"] = json!("providers: []");
+                    (200, config)
+                } else if path.contains("/configmaps/") {
+                    (
+                        404,
+                        json!({"apiVersion": "v1", "kind": "Status", "status": "Failure",
+                        "code": 404, "reason": "NotFound", "message": "not found"}),
+                    )
+                } else {
+                    (200, json!({"metadata": {}, "items": []}))
+                };
+                Ok::<_, std::convert::Infallible>(
+                    http::Response::builder()
+                        .status(status)
+                        .header("content-type", "application/json")
+                        .body(kube::client::Body::from(value.to_string().into_bytes()))
+                        .expect("valid mock response"),
+                )
+            }),
+            CONTROL_PLANE_NAMESPACE,
+        );
+        let args = ExportArgs {
+            output: None,
+            namespace: None,
+            control_plane_namespace: CONTROL_PLANE_NAMESPACE.to_owned(),
+            skip_secret_inventory: true,
+            exported_at: None,
+        };
+        let resources = collect_resources(&client, &args)
+            .await
+            .expect("export succeeds");
+        let bundle = build_bundle(input(resources, Vec::new())).expect("bundle builds");
+        let plan = plan_restore(&bundle).expect("restore plan builds");
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(
+            plan.items[0].id.display(),
+            "ConfigMap/ferriscd-system/ferriscd-metrics-providers-cm"
+        );
+        let restored = serde_json::to_value(&plan.items[0].object).expect("serializes");
+        assert_eq!(restored["data"]["providers.yaml"], "providers: []");
     }
 
     /// A `kube::Client` that records every request URI and answers all of them with `secrets` (serialized

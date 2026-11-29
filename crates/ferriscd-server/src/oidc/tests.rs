@@ -1625,6 +1625,23 @@ fn the_production_key_source_is_bounded_and_validates_its_ca() {
     );
 }
 
+#[tokio::test]
+async fn production_oidc_refuses_protected_discovery_destinations() {
+    for issuer in [
+        "https://127.0.0.1",
+        "https://[::1]",
+        "https://169.254.169.254",
+    ] {
+        let source =
+            HttpsJwksSource::new(&OidcConfig::new(issuer, CLIENT_ID)).expect("build source");
+        let error = source
+            .fetch()
+            .await
+            .expect_err("discovery must not connect");
+        assert!(matches!(error, OidcError::Discovery(reason) if reason.contains("egress policy")));
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Secrets
 // ---------------------------------------------------------------------------

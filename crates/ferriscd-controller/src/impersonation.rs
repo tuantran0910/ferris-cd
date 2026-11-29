@@ -17,42 +17,15 @@
 //!   top of it. Every impersonated `kube::Client` is a cheap clone of that shared connector, and
 //!   the clients are cached per identity.
 //!
-//! ## The exact header set
+//! ## ServiceAccount identity and permissions
 //!
-//! For `system:serviceaccount:<dest_ns>:<sa_name>` (see [`Impersonation::for_service_account`]):
+//! The transport sends only `Impersonate-User: system:serviceaccount:<dest_ns>:<sa_name>`.
+//! Kubernetes authorizes that identity against `serviceaccounts` in the destination namespace,
+//! then supplies the standard ServiceAccount and authenticated groups itself when no group
+//! headers were specified. Group-based RoleBindings still apply, without giving the controller
+//! permission to impersonate arbitrary users or groups.
 //!
-//! | Header | Value |
-//! |---|---|
-//! | `Impersonate-User` | `system:serviceaccount:<dest_ns>:<sa_name>` |
-//! | `Impersonate-Group` | `system:serviceaccounts` |
-//! | `Impersonate-Group` | `system:serviceaccounts:<dest_ns>` |
-//! | `Impersonate-Group` | `system:authenticated` |
-//!
-//! ## Why the groups are not optional (finding H5)
-//!
-//! Kubernetes authorizes *groups*, not users: a `RoleBinding` that lists
-//! `kind: Group, name: system:serviceaccounts:<ns>` is how an operator grants a whole tenant
-//! namespace to every ServiceAccount in it, and a `RoleBinding` to
-//! `system:serviceaccounts` or `system:authenticated` is how cluster add-ons do it. Sending only
-//! `Impersonate-User` makes the impersonated identity belong to **no** group, so every such
-//! binding silently stops applying. The three groups above are exactly the ones the kubelet puts
-//! in a ServiceAccount's token, so an impersonated pod and a real pod are authorized identically.
-//!
-//! ## Required controller RBAC
-//!
-//! Impersonation is itself a privileged verb, so the controller's `ClusterRole` needs:
-//!
-//! ```yaml
-//! - apiGroups: [""]
-//!   resources: ["users", "groups"]
-//!   verbs: ["impersonate"]
-//! ```
-//!
-//! Impersonating a `ServiceAccount` **additionally** requires `impersonate` on
-//! `serviceaccounts` in the destination namespace (the API server checks the
-//! `system:serviceaccount:<ns>:<name>` user against that resource). `system:masters` must never
-//! be delegated: it bypasses authorization entirely, which is why
-//! [`Impersonation::new`] rejects it and the ServiceAccount constructor cannot produce it.
+//! See the [Kubernetes 1.35 impersonation filter](https://github.com/kubernetes/apiserver/blob/v0.35.0/pkg/endpoints/filters/impersonation/impersonation.go).
 //!
 //! ## Limits (documented, not hidden)
 //!
@@ -243,7 +216,7 @@ pub enum ImpersonationError {
     Config(#[from] kube::Error),
 }
 
-/// One impersonated identity: the validated `Impersonate-User`/`Impersonate-Group` header set.
+/// One validated ServiceAccount identity and its Kubernetes-derived audit groups.
 ///
 /// Also the cache key of [`ImpersonationPool`], so it is `Hash`/`Eq` and cheap to clone.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -303,7 +276,7 @@ impl Impersonation {
     ///
     /// [`ImpersonationError::ForbiddenGroup`] for `system:masters`,
     /// [`ImpersonationError::InvalidPrincipal`] for any unusable name.
-    pub fn new<I>(user: impl Into<String>, groups: I) -> Result<Self, ImpersonationError>
+    fn new<I>(user: impl Into<String>, groups: I) -> Result<Self, ImpersonationError>
     where
         I: IntoIterator<Item = String>,
     {
@@ -352,7 +325,7 @@ impl Impersonation {
         &self.user
     }
 
-    /// The `Impersonate-Group` values, in injection order.
+    /// The standard groups Kubernetes applies to this identity, for audit records.
     #[must_use]
     pub fn groups(&self) -> &[String] {
         &self.groups
@@ -364,7 +337,7 @@ impl Impersonation {
         self.groups.iter().any(|candidate| candidate == group)
     }
 
-    /// Builds the exact header map injected on every request.
+    /// Builds the ServiceAccount impersonation header injected on every request.
     ///
     /// # Errors
     ///
@@ -380,15 +353,6 @@ impl Impersonation {
                 reason,
             })?,
         );
-        for group in &self.groups {
-            headers.append(
-                IMPERSONATE_GROUP_HEADER,
-                header_value(group).map_err(|reason| ImpersonationError::InvalidPrincipal {
-                    principal: group.clone(),
-                    reason,
-                })?,
-            );
-        }
         Ok(headers)
     }
 }
@@ -541,8 +505,6 @@ where
             headers.remove(name);
         }
         for (name, value) in &self.headers {
-            // `HeaderMap` iterates one entry per value, so `append` reconstructs the
-            // multi-valued `Impersonate-Group` list exactly.
             headers.append(name.clone(), value.clone());
         }
         self.inner.call(request)
@@ -951,7 +913,7 @@ mod tests {
     }
 
     #[test]
-    fn a_service_account_produces_exactly_the_four_impersonation_headers() {
+    fn a_service_account_sends_only_its_username_and_reports_derived_groups() {
         let impersonation = deployer();
         assert_eq!(
             impersonation.user(),
@@ -964,7 +926,7 @@ mod tests {
                 "system:serviceaccounts:payments",
                 "system:authenticated",
             ],
-            "finding H5: a group-based RoleBinding only works if the groups are impersonated too"
+            "Kubernetes derives these groups from the ServiceAccount identity"
         );
 
         let headers = impersonation.headers().expect("headers");
@@ -977,20 +939,8 @@ mod tests {
             ["system:serviceaccount:payments:deployer"],
             "exactly one Impersonate-User"
         );
-        assert_eq!(
-            headers
-                .get_all(IMPERSONATE_GROUP_HEADER)
-                .iter()
-                .map(|value| value.to_str().expect("ascii"))
-                .collect::<Vec<_>>(),
-            [
-                "system:serviceaccounts",
-                "system:serviceaccounts:payments",
-                "system:authenticated",
-            ],
-            "three Impersonate-Group values, in the documented order"
-        );
-        assert_eq!(headers.len(), 4, "no other header is injected here");
+        assert!(!headers.contains_key(IMPERSONATE_GROUP_HEADER));
+        assert_eq!(headers.len(), 1, "no other header is injected here");
     }
 
     /// Trap T12 / finding H5: `system:masters` bypasses authorization, so it must never be
@@ -1124,7 +1074,7 @@ mod tests {
             );
         }
 
-        // Duplicate groups collapse, so a header list is deterministic.
+        // Duplicate audit groups collapse, so their order is deterministic.
         let deduplicated = Impersonation::new(
             "alice",
             [
@@ -1217,18 +1167,9 @@ mod tests {
             ["system:serviceaccount:payments:deployer"],
             "the pre-existing identity must be replaced, not appended to"
         );
-        assert_eq!(
-            headers
-                .get_all(IMPERSONATE_GROUP_HEADER)
-                .iter()
-                .map(|value| value.to_str().expect("ascii"))
-                .collect::<Vec<_>>(),
-            [
-                "system:serviceaccounts",
-                "system:serviceaccounts:payments",
-                "system:authenticated",
-            ],
-            "the forbidden group must not survive next to the injected ones"
+        assert!(
+            !headers.contains_key(IMPERSONATE_GROUP_HEADER),
+            "no explicit group may override the ServiceAccount's Kubernetes-derived groups"
         );
         assert!(
             !headers.contains_key(IMPERSONATE_UID_HEADER),
@@ -1240,17 +1181,13 @@ mod tests {
                 .all(|name| !name.as_str().starts_with(IMPERSONATE_EXTRA_PREFIX)),
             "a foreign Impersonate-Extra-* header must be stripped: {headers:?}"
         );
-        assert_eq!(headers.len(), 4, "only the four injected headers survive");
+        assert_eq!(headers.len(), 1, "only the ServiceAccount header survives");
     }
 
     #[test]
     fn a_layer_without_impersonation_does_not_exist_by_construction() {
         // The only way to build the layer is from a validated `Impersonation`, so there is no
         // "layer with no identity" state that could silently deploy as the controller.
-        let impersonation =
-            Impersonation::for_service_account("payments", "deployer").expect("valid");
-        let layer = ImpersonationLayer::new(&impersonation).expect("layer");
-        assert_eq!(layer.headers().len(), 4);
         assert!(
             Impersonation::for_service_account("payments", "")
                 .and_then(|impersonation| ImpersonationLayer::new(&impersonation))

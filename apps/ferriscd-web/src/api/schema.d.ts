@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * The SSE dashboard feed (`T17.3`): `text/event-stream` of RBAC-filtered `Application` snapshots.
-         * @description A `text/event-stream` feed of `Application` snapshots, each filtered to the projects the caller is authorized for (a snapshot never contains another tenant's application). Authenticated with the standard `Authorization: Bearer` header — never a query parameter, which is why the UI consumes it with `fetch()` streaming. A snapshot failure ends the stream with one `error` frame so the client can fall back to polling.
+         * @description A `text/event-stream` feed of `Application` snapshots filtered by project access on every frame. Authenticate with a bearer header or a BFF session cookie, never a query parameter. The stream closes at its credential deadline so the client can reconnect and authenticate again. A snapshot failure ends the stream with one `error` frame.
          */
         get: operations["stream_applications"];
         put?: never;
@@ -241,7 +241,7 @@ export interface paths {
          *     challenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this
          *     browser — or `404` when the server was started without `--oidc-bff-enabled`.
          *
-         *     `429` is the per-client sign-in budget ([`MAX_LOGINS_PER_CLIENT`] per [`LOGIN_WINDOW`]).
+         *     `429` is the configured per-client sign-in budget per [`LOGIN_WINDOW`].
          */
         get: operations["login"];
         put?: never;
@@ -1087,6 +1087,15 @@ export interface operations {
                     "application/json": components["schemas"]["ApiErrorBody"];
                 };
             };
+            /** @description The per-process or per-subject stream limit was reached */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
         };
     };
     get_application: {
@@ -1193,6 +1202,15 @@ export interface operations {
             };
             /** @description No such Application, or none visible to the caller */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description The Application cannot be diffed until it or its policy changes */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

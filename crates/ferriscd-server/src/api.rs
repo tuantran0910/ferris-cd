@@ -1201,12 +1201,11 @@ pub async fn get_resources(
         Action::Get,
         "read",
     )?;
-    let live = state.inventory.read(&app).await?;
+    let traversal = GraphTraversal::new();
+    let live = state.inventory.read(&app, &traversal).await?;
     let status = app.status.clone().unwrap_or_default();
     let per_resource = resource_health(&status);
 
-    // One traversal (and therefore one listing cache + one read budget) for this request.
-    let traversal = GraphTraversal::new();
     let mut nodes: Vec<ResourceNodeView> = Vec::new();
     let mut truncated = false;
     for state_of in &live {
@@ -1403,19 +1402,39 @@ pub async fn get_application_events(
 #[utoipa::path(
     get,
     path = "/api/v1/applications/stream",
-    description = "A `text/event-stream` feed of `Application` snapshots, each filtered to the projects the caller is authorized for (a snapshot never contains another tenant's application). Authenticated with the standard `Authorization: Bearer` header — never a query parameter, which is why the UI consumes it with `fetch()` streaming. A snapshot failure ends the stream with one `error` frame so the client can fall back to polling.",
+    description = "A `text/event-stream` feed of `Application` snapshots filtered by project access on every frame. Authenticate with a bearer header or a BFF session cookie, never a query parameter. The stream closes at its credential deadline so the client can reconnect and authenticate again. A snapshot failure ends the stream with one `error` frame.",
     tag = "applications",
     responses(
         (status = 200, description = "A `text/event-stream` of RBAC-filtered `Application` snapshots (`event: applications`, one `ApplicationListView` JSON body per frame)"),
         (status = 401, description = "Authentication required", body = ApiErrorBody),
+        (status = 429, description = "The per-process or per-subject stream limit was reached", body = ApiErrorBody),
     ),
     security(("bearer_auth" = [])),
 )]
-pub async fn stream_applications(
+pub(crate) async fn stream_applications(
     State(state): State<AppState>,
     Extension(identity): Extension<AuthenticatedIdentity>,
+    expires: Option<Extension<crate::auth::CredentialDeadline>>,
 ) -> Response {
-    let feed = sse_feed(state.snapshots.subscribe(), state.rbac.clone(), identity);
+    let subject = identity.username.as_deref().map(std::sync::Arc::from);
+    let permit = match state.sse_limits.acquire(subject) {
+        Ok(permit) => permit,
+        Err(error) => return error.into_response(),
+    };
+    let deadline = expires.map_or_else(
+        || tokio::time::Instant::now() + Duration::from_secs(600),
+        |Extension(crate::auth::CredentialDeadline(deadline))| deadline,
+    );
+    let stop = state.fan_out.stop_token();
+    let feed = sse_feed(state.snapshots.subscribe(), state.rbac.clone(), identity).take_until(
+        async move {
+            let _permit = permit;
+            tokio::select! {
+                () = tokio::time::sleep_until(deadline) => {}
+                () = stop.cancelled() => {}
+            }
+        },
+    );
     Sse::new(feed)
         .keep_alive(KeepAlive::new().interval(SSE_KEEP_ALIVE).text("keep-alive"))
         .into_response()
@@ -1564,9 +1583,8 @@ fn event_view(event: ApplicationEvent) -> ApplicationEventView {
 /// # Errors
 ///
 /// [`ApiError::NotFound`] for an unknown (or invisible) `Application`, [`ApiError::Forbidden`] when
-/// the caller may see it but lacks `diff`, and [`ApiError::Backend`] with the same refusal a sync
-/// would report (a denied `AppProject`, an unusable revision, an unreachable destination cluster, a
-/// render failure).
+/// the caller may see it but lacks `diff`, [`ApiError::Unprocessable`] for a terminal sync
+/// refusal, and [`ApiError::Backend`] when the diff fails for a retryable reason.
 #[utoipa::path(
     get,
     path = "/api/v1/applications/{namespace}/{name}/diff",
@@ -1581,6 +1599,7 @@ fn event_view(event: ApplicationEvent) -> ApplicationEventView {
         (status = 401, description = "Authentication required", body = ApiErrorBody),
         (status = 403, description = "The caller may see this Application but not diff it", body = ApiErrorBody),
         (status = 404, description = "No such Application, or none visible to the caller", body = ApiErrorBody),
+        (status = 422, description = "The Application cannot be diffed until it or its policy changes", body = ApiErrorBody),
         (status = 502, description = "The diff could not be computed", body = ApiErrorBody),
     ),
     security(("bearer_auth" = [])),

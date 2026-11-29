@@ -120,6 +120,10 @@ Every stage of the pipeline applies defense-in-depth controls:
 | Malicious Kustomize remote bases / SSRF / env exfiltration | `SandboxedCommand` executes pinned, SHA-256-verified `kustomize` (`v5.8.3`) and `helm` (`v4.3.2`) binaries with `env_clear()`, explicit `PATH`, strict timeouts, and `20 MiB` stdout/stderr caps. Kustomize remote URLs and load restrictions outside the worktree are blocked; Helm CRDs are disabled unless `includeCRDs: true`. |
 | Plaintext Git or unverified SSH MITM | Production policy rejects plaintext `http://` and `file://` repos (`--allow-local-repos` is opt-in for local dev only). SSH deploy keys use ephemeral `0600` files under `/tmp`, RAII zeroization, and mandatory `known_hosts` verification. |
 
+Go's HTTP client bypasses proxy settings for loopback destinations. The dead
+proxy is not a network jail; keep privileged listeners off the renderer's
+loopback network and enforce workload egress policy separately.
+
 ### 2. Secret & Credential Hygiene
 
 - **Diffs, Logs & Kubernetes Events:** All `Secret` `.data` and `.stringData` values are replaced
@@ -156,9 +160,9 @@ Every stage of the pipeline applies defense-in-depth controls:
   source repository is validated against its `AppProject` before dry-run or apply.
 - **Confused-deputy defense:** Tenant `Application`s outside the control-plane namespace must
   declare `spec.serviceAccountName` listed in `AppProject.spec.allowedServiceAccounts` and are
-  reconciled using `Impersonate-User` + `Impersonate-Group` headers (`system:masters` is
-  unconditionally refused in code). Cascade deletes re-verify project policy before deleting
-  anything.
+  reconciled as that ServiceAccount. Kubernetes derives its standard groups; FerrisCD
+  never requests explicit groups. The chart does not grant `users` or `groups` impersonation.
+  Cascade deletes re-verify project policy before deleting anything.
 
 ### 5. Container Hardening, Mounted ServiceAccount Token & NetworkPolicy
 
