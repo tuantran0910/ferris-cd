@@ -155,6 +155,26 @@ describe("ApplicationsPage (T16.2 & Trap Guard T16.2)", () => {
 
   });
 
+  it("exposes the cluster filter and can clear a linked-but-empty cluster (T20.5)", async () => {
+    const user = userEvent.setup();
+    renderApplicationsPage({}, "/?cluster=decommissioned");
+
+    // A cluster the caller linked to stays selectable even though no application is
+    // on it, so the filter is always clearable instead of stranding the view.
+    expect(
+      await screen.findByText(/No Applications match the current filters/i),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: /Filter by cluster/i }));
+    expect(
+      await screen.findByRole("option", { name: "decommissioned" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "All Clusters" }));
+    expect(await screen.findByText("payments-api")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent ?? "").not.toContain(
+      "cluster=",
+    );
+  });
+
   it("does not match a cluster by substring (T20.5)", async () => {
     // No application is on a cluster named exactly `prod`; a substring filter would
     // wrongly match every `prod-us-east` application.
