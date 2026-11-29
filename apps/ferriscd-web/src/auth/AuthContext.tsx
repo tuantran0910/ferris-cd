@@ -10,7 +10,8 @@ import {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AuthConfigView } from "../api/types";
-import { createFerrisApiClient, type FerrisApiClient } from "../api/client";
+import { ApiClientError, createFerrisApiClient, type FerrisApiClient } from "../api/client";
+import { queryKeys } from "../api/queryKeys";
 import {
   FALLBACK_AUTH_CONFIG,
   hidesTokenFormBehindDisclosure,
@@ -42,6 +43,22 @@ import { clearTransaction, saveTransaction, takeTransaction } from "./ssoTransac
 
 /** How long before expiry the UI starts asking the operator to re-authenticate. */
 export const SESSION_EXPIRY_WARNING_MS = 60_000;
+const MAX_BROWSER_TIMEOUT_MS = 2_147_483_647;
+const REJECTED_SESSION = "Your session was rejected (401 Unauthorized). Please sign in again.";
+
+function atDeadline(at: number, now: () => number, callback: () => void): () => void {
+  let timer: number | undefined;
+  function schedule() {
+    const remaining = at - now();
+    if (remaining <= 0) {
+      callback();
+    } else {
+      timer = window.setTimeout(schedule, Math.min(remaining, MAX_BROWSER_TIMEOUT_MS));
+    }
+  }
+  schedule();
+  return () => window.clearTimeout(timer);
+}
 
 /** Where an SSO session is in its lifecycle. */
 export type SessionStatus = "none" | "active" | "expiring" | "expired";
@@ -57,6 +74,7 @@ export interface AuthContextValue {
   token: string | null;
   baseUrl: string;
   isAuthenticated: boolean;
+  authReady: boolean;
   authNotice: string | null;
   apiClient: FerrisApiClient;
   authMode: AuthMode;
@@ -127,12 +145,9 @@ export function AuthProvider({
   const [ssoSession, setSsoSession] = useState<SsoSession | null>(null);
   const [ssoBusy, setSsoBusy] = useState(false);
   const [ssoError, setSsoError] = useState<string | null>(null);
-  // `T19.2` (finding `C1`): with the optional server-side (BFF) flow enabled the browser holds no
-  // token at all — the credential lives in an `HttpOnly` cookie this JavaScript cannot read. So a
-  // BFF-enabled server is an authenticated *state* until something says otherwise; the something is
-  // the existing `401 → logout` path, which sets `bffSignedOut` so the sign-in screen comes back
-  // instead of the app re-rendering a dashboard it cannot load.
-  const [bffSignedOut, setBffSignedOut] = useState(false);
+  const [authReady, setAuthReady] = useState(() => Boolean(token));
+  const [bffConfirmed, setBffConfirmed] = useState(false);
+  const logoutStarted = useRef(false);
   const [postLoginPath, setPostLoginPath] = useState<string | null>(null);
   const ssoSessionRef = useRef<SsoSession | null>(null);
   ssoSessionRef.current = ssoSession;
@@ -149,13 +164,13 @@ export function AuthProvider({
 
   const logout = useCallback(
     async (notice?: string) => {
+      if (logoutStarted.current) return;
+      logoutStarted.current = true;
       clearSsoSession();
       clearStoredToken();
       clearTransaction();
       setToken(null);
-      // A rejected or ended BFF session: stop treating the cookie as a credential, so the sign-in
-      // screen appears instead of a dashboard whose every request would be a `401`.
-      setBffSignedOut(true);
+      setBffConfirmed(false);
       setAuthNotice(notice ?? null);
       queryClient.clear();
       // The BFF cookie is not ours to delete from JavaScript (`HttpOnly`): ask the server to expire
@@ -184,32 +199,40 @@ export function AuthProvider({
         getToken: () => ssoSessionRef.current?.accessToken ?? getStoredToken(),
         fetchImpl,
       });
-    if (!client.getAuthConfig) {
-      return () => {
-        cancelled = true;
-      };
-    }
-    client
+    let probingBff = false;
+    void client
       .getAuthConfig()
-      .then((config) => {
-        if (!cancelled) {
-          // Bail out when nothing changed so a mount cannot schedule a pointless re-render.
-          setAuthConfig((previous) => (sameAuthConfig(previous, config) ? previous : config));
+      .then(async (config) => {
+        if (cancelled) return;
+        setAuthConfig((previous) => (sameAuthConfig(previous, config) ? previous : config));
+        if (!usesBffSession(config) || getStoredToken() || logoutStarted.current) return;
+
+        // Verify the HttpOnly session before mounting the dashboard and reuse the list response.
+        probingBff = true;
+        const applications = await client.listApplications();
+        if (!cancelled && !logoutStarted.current) {
+          queryClient.setQueryData(queryKeys.applications(), applications);
+          setBffConfirmed(true);
         }
       })
-      .catch(() => {
-        if (!cancelled) {
-          setAuthConfig((previous) =>
-            sameAuthConfig(previous, FALLBACK_AUTH_CONFIG) ? previous : FALLBACK_AUTH_CONFIG,
-          );
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        if (!probingBff) {
+          setAuthConfig(FALLBACK_AUTH_CONFIG);
+        } else if (error instanceof ApiClientError && error.isUnauthorized) {
+          // Before a session is confirmed, an absent cookie is a normal signed-out visit.
+          void logout();
+        } else {
+          setAuthNotice("Could not verify your browser session. Sign in again or refresh to retry.");
         }
+      })
+      .finally(() => {
+        if (!cancelled) setAuthReady(true);
       });
     return () => {
       cancelled = true;
     };
-    // Deliberately runs once per mount/mode change: the discovery document is static for a server.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clientOverride, baseUrl]);
+  }, [clientOverride, baseUrl, fetchImpl, logout, queryClient]);
 
   const login = useCallback(
     (newToken: string, nextBaseUrl?: string) => {
@@ -217,6 +240,7 @@ export function AuthProvider({
       if (!cleanedToken) {
         return;
       }
+      logoutStarted.current = false;
       clearSsoSession();
       setStoredToken(cleanedToken);
       setToken(cleanedToken);
@@ -329,7 +353,7 @@ export function AuthProvider({
       // The operator answered the IdP at the fixed callback path; the router puts them back on the
       // page they started from (`H2`).
       setPostLoginPath(transaction.returnTo);
-      setBffSignedOut(false);
+      logoutStarted.current = false;
       setAuthNotice(null);
       setSsoError(null);
       queryClient.clear();
@@ -353,7 +377,8 @@ export function AuthProvider({
     if (ssoCrossedRef.current || !supportsSso(authConfig)) {
       return;
     }
-    if (!parseCallbackParams(window.location.search).code) {
+    const { code, error } = parseCallbackParams(window.location.search);
+    if (!code && !error) {
       return;
     }
     ssoCrossedRef.current = true;
@@ -367,30 +392,22 @@ export function AuthProvider({
     if (!ssoSession?.expiresAt) {
       return;
     }
-    const nowMs = now();
-    const untilExpiry = ssoSession.expiresAt - nowMs;
-    if (untilExpiry <= 0) {
-      clearSsoSession();
-      setAuthNotice("Your SSO session expired. Sign in again to continue where you left off.");
-      return;
-    }
-    const expiryTimer = window.setTimeout(() => {
-      clearSsoSession();
-      setAuthNotice("Your SSO session expired. Sign in again to continue where you left off.");
-    }, untilExpiry);
-    const warningTimer =
-      untilExpiry > SESSION_EXPIRY_WARNING_MS
-        ? window.setTimeout(() => {
-            setAuthNotice(
-              "Your SSO session expires in less than a minute. Re-authenticate to avoid losing your place.",
-            );
-          }, untilExpiry - SESSION_EXPIRY_WARNING_MS)
-        : undefined;
-    return () => {
-      window.clearTimeout(expiryTimer);
-      if (warningTimer !== undefined) {
-        window.clearTimeout(warningTimer);
+    const expiresAt = ssoSession.expiresAt;
+    const warningAt = expiresAt - SESSION_EXPIRY_WARNING_MS;
+    const stopWarning = atDeadline(warningAt, now, () => {
+      if (now() < expiresAt) {
+        setAuthNotice(
+          "Your SSO session expires in less than a minute. Re-authenticate to avoid losing your place.",
+        );
       }
+    });
+    const stopExpiry = atDeadline(expiresAt, now, () => {
+      clearSsoSession();
+      setAuthNotice("Your SSO session expired. Sign in again to continue where you left off.");
+    });
+    return () => {
+      stopWarning();
+      stopExpiry();
     };
   }, [clearSsoSession, now, ssoSession]);
 
@@ -426,7 +443,7 @@ export function AuthProvider({
       baseUrl,
       getToken: () => ssoSessionRef.current?.accessToken ?? getStoredToken(),
       onUnauthorized: () => {
-        void logout("Your session was rejected (401 Unauthorized). Please sign in again.");
+        void logout(REJECTED_SESSION);
       },
       fetchImpl,
     });
@@ -434,23 +451,20 @@ export function AuthProvider({
   apiClientRef.current = apiClient;
 
   const effectiveToken = ssoSession?.accessToken ?? token;
-  // `C1`: in the optional server-side (BFF) mode there *is* no token in memory — the session is an
-  // `HttpOnly` cookie the browser sends on its own. Treating "no token" as "signed out" therefore left
-  // the SPA on the sign-in screen forever after `/api/v1/auth/callback` had already set the cookies.
-  // A BFF-enabled deployment is authenticated until a `401` says otherwise (`logout` → `bffSignedOut`).
+  const authMode = normalizeAuthMode(authConfig.authMode);
   const bffEnabled = usesBffSession(authConfig);
-  const bffSession = bffEnabled && !bffSignedOut;
   const isAuthenticated =
-    (effectiveToken !== null && effectiveToken.length > 0) || bffSession;
+    authMode !== "deny-all" && (Boolean(effectiveToken) || (bffEnabled && bffConfirmed));
 
   const value = useMemo<AuthContextValue>(
     () => ({
       token: effectiveToken,
       baseUrl,
+      authReady,
       isAuthenticated,
       authNotice,
       apiClient,
-      authMode: normalizeAuthMode(authConfig.authMode),
+      authMode,
       authConfig,
       ssoAvailable: supportsSso(authConfig),
       tokenLoginAvailable: supportsTokenLogin(authConfig),
@@ -473,6 +487,8 @@ export function AuthProvider({
       baseUrl,
       authNotice,
       apiClient,
+      authMode,
+      authReady,
       authConfig,
       bffEnabled,
       isAuthenticated,

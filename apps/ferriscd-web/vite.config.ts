@@ -11,10 +11,19 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         output: {
-          manualChunks: {
-            "react-vendor": ["react", "react-dom", "react-router-dom"],
-            "query-vendor": ["@tanstack/react-query", "openapi-fetch"],
-            "graph-vendor": ["@xyflow/react", "dagre"],
+          onlyExplicitManualChunks: true,
+          manualChunks(id) {
+            const dependency = id.split("/node_modules/").at(-1);
+            if (!dependency || dependency === id) return;
+            if (/^(react|react-dom|react-router|react-router-dom|scheduler)\//.test(dependency)) {
+              return "react-vendor";
+            }
+            if (/^(@tanstack\/(react-query|query-core)|openapi-fetch)\//.test(dependency)) {
+              return "query-vendor";
+            }
+            if (/^(@xyflow\/|dagre\/|graphlib\/)/.test(dependency)) {
+              return "graph-vendor";
+            }
           },
         },
       },

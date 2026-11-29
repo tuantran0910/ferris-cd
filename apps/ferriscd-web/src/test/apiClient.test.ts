@@ -70,4 +70,17 @@ describe("FerrisApiClient OpenAPI contract (T16.1)", () => {
       expect(apiErr.message).toBe("project sync denied");
     }
   });
+
+  it("does not start another sign-out when the logout endpoint returns 401", async () => {
+    const onUnauthorized = vi.fn();
+    const client = createFerrisApiClient({
+      baseUrl: "https://ferriscd.test",
+      getToken: () => null,
+      onUnauthorized,
+      fetchImpl: async () =>
+        Response.json({ error: { code: "Unauthorized", message: "expired" } }, { status: 401 }),
+    });
+    await expect(client.logoutSession()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
 });

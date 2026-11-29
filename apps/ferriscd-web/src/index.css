@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "@xyflow/react/dist/style.css";
 /* Motion tokens + utility classes. Imported after Tailwind so the utility
  * classes win over Preflight and can be used from any component. */
 @import "./motion/motion.css";

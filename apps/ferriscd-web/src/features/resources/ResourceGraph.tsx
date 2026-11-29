@@ -7,9 +7,12 @@ import {
   ReactFlow,
   type NodeProps,
   type NodeTypes,
+  type NodeMouseHandler,
+  type OnInit,
 } from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 import { AlertTriangle, GitFork, Table2 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ResourceGraphView } from "../../api/types";
 import { EmptyState } from "../../ui/EmptyState";
 import { HealthStatusBadge, SyncStatusBadge } from "../../ui/StatusBadges";
@@ -100,6 +103,19 @@ const ResourceNodeCard = memo(function ResourceNodeCard({
 const nodeTypes: NodeTypes = {
   resourceNode: ResourceNodeCard,
 };
+const NARROW_QUERY = "(max-width: 640px)";
+const FIT_VIEW = { padding: 0.2, maxZoom: 1 };
+const PRO_OPTIONS = { hideAttribution: true };
+const MINIMAP_STYLE = { background: "var(--color-surface)" };
+
+const nodeColor = (node: ResourceFlowNode): string => {
+  switch (node.data.healthStatus) {
+    case "Degraded": return "var(--color-danger)";
+    case "Healthy": return "var(--color-success)";
+    case "Progressing": return "var(--color-info)";
+    default: return "var(--color-ink-subtle)";
+  }
+};
 
 export interface ResourceGraphProps {
   appNamespace: string;
@@ -115,11 +131,11 @@ export function ResourceGraph({
   onInspectDiff,
 }: ResourceGraphProps) {
   const isLargeGraph = graph.nodes.length >= LARGE_GRAPH_THRESHOLD;
-  const [narrowScreen] = useState(
+  const [narrowScreen, setNarrowScreen] = useState(
     () =>
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
-      window.matchMedia("(max-width: 640px)").matches,
+      window.matchMedia(NARROW_QUERY).matches,
   );
   const [viewMode, setViewMode] = useState<"graph" | "table">(() =>
     isLargeGraph || narrowScreen ? "table" : "graph",
@@ -128,6 +144,24 @@ export function ResourceGraph({
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const fitTimer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(fitTimer.current), []);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(NARROW_QUERY);
+    const onChange = () => setNarrowScreen(media.matches);
+    onChange();
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  const onInit = useCallback<OnInit<ResourceFlowNode>>((instance) => {
+    window.clearTimeout(fitTimer.current);
+    // Wait for node measurement before fitting the right-most column.
+    fitTimer.current = window.setTimeout(() => void instance.fitView(FIT_VIEW), 0);
+  }, []);
+
+  const onNodeClick = useCallback<NodeMouseHandler<ResourceFlowNode>>((_event, node) => {
+    if (node.data.resource) setSelectedKey(node.data.resource.key);
+  }, []);
 
   const selectedResource = useMemo(
     () =>
@@ -206,7 +240,7 @@ export function ResourceGraph({
                 : "text-ink-body hover:text-ink-strong"
             }`}
           >
-            <GitFork className="h-3.5 w-3.5" />
+            <GitFork className="h-3.5 w-3.5" aria-hidden="true" />
             Graph View
           </button>
           <button
@@ -219,7 +253,7 @@ export function ResourceGraph({
                 : "text-ink-body hover:text-ink-strong"
             }`}
           >
-            <Table2 className="h-3.5 w-3.5" />
+            <Table2 className="h-3.5 w-3.5" aria-hidden="true" />
             Resource Table View
           </button>
         </div>
@@ -232,7 +266,7 @@ export function ResourceGraph({
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-warning motion-fade-in"
         >
           <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
+            <AlertTriangle className="h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
             <span>
               Large application detected ({graph.nodes.length} resources &ge;{" "}
               {LARGE_GRAPH_THRESHOLD}). Defaulted to searchable Resource Table
@@ -257,7 +291,7 @@ export function ResourceGraph({
           data-testid="narrow-graph-hint"
           className="flex items-center gap-2 rounded-lg border border-line bg-elevated px-4 py-2 text-xs text-ink-muted"
         >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-ink-muted" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
           <span>
             Narrow viewport: showing the searchable Resource Table. Switch to
             Graph View to see the topology.
@@ -270,7 +304,7 @@ export function ResourceGraph({
           role="status"
           className="flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-4 py-2 text-xs text-info motion-fade-in"
         >
-          <AlertTriangle className="h-4 w-4 shrink-0 text-info" />
+          <AlertTriangle className="h-4 w-4 shrink-0 text-info" aria-hidden="true" />
           <span>
             Graph response was truncated by the server&apos;s node limit (
             <code>MAX_GRAPH_NODES</code>).
@@ -299,39 +333,22 @@ export function ResourceGraph({
             edgesFocusable={false}
             edgesReconnectable={false}
             fitView
-            fitViewOptions={{ padding: 0.2, maxZoom: 1 }}
+            fitViewOptions={FIT_VIEW}
             minZoom={0.15}
-            onInit={(instance) => {
-              // Nodes are measured after the first frame; fitting immediately
-              // can leave the right-most column clipped in a fixed-height card.
-              fitTimer.current = window.setTimeout(() => {
-                void instance.fitView({ padding: 0.2, maxZoom: 1 });
-              }, 0);
-            }}
+            onInit={onInit}
             maxZoom={1.8}
-            proOptions={{ hideAttribution: true }}
-            onNodeClick={(_evt, node) => {
-              const flowNode = node as ResourceFlowNode;
-              if (flowNode.data.resource) {
-                setSelectedKey(flowNode.data.resource.key);
-              }
-            }}
+            proOptions={PRO_OPTIONS}
+            onNodeClick={onNodeClick}
           >
             <Background color="var(--color-elevated)" gap={20} />
             <Controls />
             {layout.nodes.length > 8 && (
             <MiniMap
               position="top-right"
-              style={{ background: "var(--color-surface)" }}
+              style={MINIMAP_STYLE}
               maskColor="var(--color-canvas)"
               nodeStrokeColor="var(--color-line-strong)"
-              nodeColor={(n) => {
-                const flowNode = n as ResourceFlowNode;
-                if (flowNode.data?.healthStatus === "Degraded") return "var(--color-danger)";
-                if (flowNode.data?.healthStatus === "Healthy") return "var(--color-success)";
-                if (flowNode.data?.healthStatus === "Progressing") return "var(--color-info)";
-                return "var(--color-ink-subtle)";
-              }}
+              nodeColor={nodeColor}
             />
             )}
           </ReactFlow>
@@ -340,7 +357,7 @@ export function ResourceGraph({
         <ResourceTable
           nodes={graph.nodes}
           graph={graph}
-          onSelect={(key) => setSelectedKey(key)}
+          onSelect={setSelectedKey}
         />
       )}
 

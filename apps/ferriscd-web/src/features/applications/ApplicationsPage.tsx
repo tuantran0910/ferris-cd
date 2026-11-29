@@ -9,6 +9,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { LiveRegion } from "../../ui/LiveRegion";
 import {
   selectApplicationsData,
+  selectApplicationsError,
   useApplicationStream,
 } from "./useApplicationStream";
 import { Skeleton } from "../../ui/Skeleton";
@@ -104,12 +105,13 @@ export function ApplicationsPage() {
 
   const { status: streamStatus, snapshot: streamedSnapshot } =
     useApplicationStream();
-  const { data: polledData, isLoading, isFetching, error, refetch } =
+  const { data: polledData, isLoading, isFetching, error: pollError, refetch } =
     useApplications(
       true,
       streamStatus === "live" ? false : APPLICATIONS_POLL_INTERVAL_MS,
     );
   const data = selectApplicationsData(streamStatus, streamedSnapshot, polledData);
+  const error = selectApplicationsError(streamStatus, pollError);
 
   const apps: ApplicationSummary[] = useMemo(() => data?.items ?? [], [data]);
 

@@ -4,21 +4,37 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthProvider } from "../auth/AuthContext";
-import { resetTokenMemoryCache, setStoredToken } from "../auth/tokenStorage";
-import { useApplicationStream } from "../features/applications/useApplicationStream";
+import { clearStoredToken, resetTokenMemoryCache, setStoredToken } from "../auth/tokenStorage";
+import {
+  selectApplicationsError,
+  useApplicationStream,
+} from "../features/applications/useApplicationStream";
 import { createMockApiClient } from "./fixtures";
 
 const encoder = new TextEncoder();
 const frame = `event: applications\ndata: ${JSON.stringify({ items: [] })}\n\n`;
 let nativeFetch: typeof fetch;
 
-function wrapper({ children }: { children: ReactNode }) {
+function wrapper({ children, bff = false }: { children: ReactNode; bff?: boolean }) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  const client = createMockApiClient(
+    bff
+      ? {
+          getAuthConfig: async () => ({
+            authMode: "oidc",
+            issuer: "https://idp.example.com",
+            clientId: "ferriscd",
+            scopes: [],
+            bffEnabled: true,
+          }),
+        }
+      : {},
+  );
   return (
     <QueryClientProvider client={queryClient}>
-      <AuthProvider clientOverride={createMockApiClient()}>
+      <AuthProvider clientOverride={client}>
         {children}
       </AuthProvider>
     </QueryClientProvider>
@@ -48,6 +64,17 @@ async function tick(ms: number): Promise<void> {
   });
 }
 
+describe("selectApplicationsError", () => {
+  it("drops a stale poll failure once the stream is live", () => {
+    const failure = new Error("poll failed");
+    expect(selectApplicationsError("polling", failure)).toBe(failure);
+    expect(selectApplicationsError("connecting", failure)).toBe(failure);
+    expect(selectApplicationsError("idle", failure)).toBe(failure);
+    expect(selectApplicationsError("live", failure)).toBeNull();
+    expect(selectApplicationsError("live", null)).toBeNull();
+  });
+});
+
 describe("useApplicationStream liveness watchdog", () => {
   beforeEach(() => {
     nativeFetch = globalThis.fetch;
@@ -59,6 +86,28 @@ describe("useApplicationStream liveness watchdog", () => {
   afterEach(() => {
     vi.useRealTimers();
     globalThis.fetch = nativeFetch;
+  });
+
+  it("opens a live stream with only the browser cookie session", async () => {
+    clearStoredToken();
+    const fetchStream = vi.fn((_input: RequestInfo | URL, init?: RequestInit) =>
+      Promise.resolve(
+        streamResponse((controller) => controller.enqueue(encoder.encode(frame)), init?.signal ?? undefined),
+      ),
+    );
+    globalThis.fetch = fetchStream;
+
+    const { result, unmount } = renderHook(() => useApplicationStream(), {
+      wrapper: ({ children }) => wrapper({ children, bff: true }),
+    });
+    await tick(0);
+    expect(result.current.status).toBe("live");
+    expect(fetchStream).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchStream.mock.calls[0]!;
+    expect(String(url)).toMatch(/\/api\/v1\/applications\/stream$/);
+    expect(init?.credentials).toBe("same-origin");
+    expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    unmount();
   });
 
   it("aborts a half-open stream into the retry path and never retries after unmount", async () => {
@@ -103,15 +152,10 @@ describe("useApplicationStream liveness watchdog", () => {
       if (String(input).includes("/api/v1/applications/stream")) {
         calls += 1;
         return Promise.resolve(
-          streamResponse((controller) => {
+          streamResponse((controller, signal) => {
             controller.enqueue(encoder.encode(frame));
-            setInterval(() => {
-              try {
-                controller.enqueue(encoder.encode(frame));
-              } catch {
-                // The abort listener already errored the controller.
-              }
-            }, 20);
+            const timer = setInterval(() => controller.enqueue(encoder.encode(frame)), 20);
+            signal?.addEventListener("abort", () => clearInterval(timer), { once: true });
           }, init?.signal ?? undefined),
         );
       }

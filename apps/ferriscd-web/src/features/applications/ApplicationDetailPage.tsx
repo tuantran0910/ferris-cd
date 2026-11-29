@@ -9,7 +9,7 @@ import {
   ShieldOff,
   TriangleAlert,
 } from "lucide-react";
-import { useCallback, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/AuthContext";
 import { ApiErrorAlert } from "../../ui/ApiErrorBoundary";
@@ -18,7 +18,6 @@ import { LiveRegion } from "../../ui/LiveRegion";
 import { Skeleton } from "../../ui/Skeleton";
 import { HealthStatusBadge, SyncStatusBadge } from "../../ui/StatusBadges";
 import { DiffViewer } from "../diff/DiffViewer";
-import { ResourceGraph } from "../resources/ResourceGraph";
 import { RollbackModal } from "../sync/RollbackModal";
 import { SyncModal } from "../sync/SyncModal";
 import { SyncWindowBadge, SyncWindowNotice } from "../sync/SyncWindows";
@@ -34,6 +33,10 @@ import {
   useInvalidateAfterOperation,
   useResources,
 } from "./hooks";
+
+const ResourceGraph = lazy(() =>
+  import("../resources/ResourceGraph").then((m) => ({ default: m.ResourceGraph })),
+);
 
 const DETAIL_TABS = [
   "resources",
@@ -375,6 +378,7 @@ function ApplicationDetailContent({
                 onRetry={() => void resourcesQuery.refetch()}
               />
             ) : resourcesQuery.data ? (
+              <Suspense fallback={<Skeleton className="h-80" />}>
               <ResourceGraph
                 appNamespace={app.namespace}
                 appName={app.name}
@@ -384,6 +388,7 @@ function ApplicationDetailContent({
                   selectTab("diff");
                 }}
               />
+              </Suspense>
             ) : null}
           </div>
         )}

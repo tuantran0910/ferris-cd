@@ -38,6 +38,41 @@ test.describe("login", () => {
   });
 });
 
+test("opens live application updates using a BFF cookie", async ({ page, baseURL }) => {
+  await page.context().addCookies([
+    {
+      name: "ferriscd_test_session",
+      value: "browser-test-session",
+      url: baseURL!,
+      httpOnly: true,
+    },
+  ]);
+  await mockApi(page);
+  await page.route("**/api/v1/auth/config", (route) =>
+    route.fulfill({
+      json: {
+        authMode: "oidc",
+        issuer: "https://idp.example.com",
+        clientId: "ferriscd",
+        scopes: [],
+        bffEnabled: true,
+      },
+    }),
+  );
+  await page.route("**/api/v1/applications/stream", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: 'event: applications\ndata: {"items":[]}\n\n',
+    }),
+  );
+  const stream = page.waitForRequest("**/api/v1/applications/stream");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Applications" })).toBeVisible();
+  const headers = await (await stream).allHeaders();
+  expect(headers.authorization).toBeUndefined();
+  expect(headers.cookie).toContain("ferriscd_test_session=browser-test-session");
+});
+
 test.describe("applications", () => {
   test("lists applications, filters them and keeps the layout intact", async ({
     page,
@@ -141,6 +176,13 @@ test.describe("applications", () => {
 });
 
 test.describe("navigation", () => {
+  test("loads the fleet overview from primary navigation", async ({ page }) => {
+    await signIn(page);
+    await page.getByRole("link", { name: "Overview" }).click();
+    await expect(page.getByRole("heading", { name: "Fleet overview" })).toBeVisible();
+    await expect(page.getByTestId("overview-kpi-total")).toBeVisible();
+  });
+
   test("projects and clusters pages render", async ({ page }) => {
     await signIn(page);
 
@@ -247,6 +289,7 @@ test.describe("responsive", () => {
     ).toBeVisible();
     await expect(page.getByRole("link", { name: "Projects" })).toBeVisible();
     await expect(page.getByRole("link", { name: "Clusters" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Search" })).toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
 });

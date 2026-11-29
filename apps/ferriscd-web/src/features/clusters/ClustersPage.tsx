@@ -185,7 +185,7 @@ function ClusterCard({
 }) {
   const filterLink = {
     pathname: "/",
-    search: `?${new URLSearchParams({ q: cluster.name }).toString()}`,
+    search: `?${new URLSearchParams({ cluster: cluster.name }).toString()}`,
   };
   const worstSync: string | undefined =
     rollup.total === 0 ? undefined : rollup.outOfSync > 0 ? "OutOfSync" : "Synced";

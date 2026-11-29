@@ -202,6 +202,19 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
     expect(hasStoredTransaction()).toBe(false);
   });
 
+  it("handles an IdP refusal without attempting a code exchange", async () => {
+    await seedTransaction("issued-state");
+    window.history.replaceState({}, "", `${SSO_CALLBACK_PATH}?error=access_denied&state=issued-state`);
+    const { fetchImpl, calls } = idpFetch({});
+
+    render(<App clientOverride={clientWith(oidcConfig)} fetchImpl={fetchImpl} />);
+
+    expect(await screen.findByText(/identity provider refused the sign-in/i)).toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    expect(hasStoredTransaction()).toBe(false);
+    expect(calls.some((call) => call.url.endsWith("/token"))).toBe(false);
+  });
+
   it("aborts on a state mismatch without ever exchanging the code", async () => {
     await seedTransaction("the-issued-state");
     window.history.replaceState({}, "", callbackUrl("forged-state", "attacker-code"));
@@ -246,6 +259,22 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
     // The expired token was dropped from memory, not persisted anywhere.
     expect(JSON.stringify(window.sessionStorage)).not.toContain(SSO_TOKEN);
     expect(window.localStorage.length).toBe(0);
+  });
+
+  it("does not expire a long-lived SSO session because the browser timer overflows", async () => {
+    await seedTransaction("long-session", "/projects");
+    window.history.replaceState({}, "", callbackUrl("long-session"));
+    const { fetchImpl } = idpFetch({
+      token: { access_token: SSO_TOKEN, token_type: "Bearer", expires_in: 30 * 24 * 60 * 60 },
+    });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    render(<App clientOverride={clientWith(oidcConfig)} fetchImpl={fetchImpl} />);
+    expect(await screen.findByRole("heading", { name: /projects/i })).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(screen.getByRole("heading", { name: /projects/i })).toBeInTheDocument();
+    expect(screen.queryByText(/Your SSO session expired|less than a minute/i)).not.toBeInTheDocument();
   });
 
   it("warns before expiry and offers a one-click re-authenticate that keeps the route", async () => {
@@ -386,8 +415,7 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
     expect(window.localStorage.length).toBe(0);
   });
 
-  /** The other half of `C1`: expiry is still detected, by the existing `401 → logout` path. */
-  it("returns to the sign-in screen when the BFF session is rejected with 401", async () => {
+  it("shows a clean sign-in screen when bootstrap finds no usable BFF session", async () => {
     setStoredBaseUrl(window.location.origin);
     const { fetchImpl, calls } = bffFetch(
       () =>
@@ -400,13 +428,10 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
     );
 
     render(<App fetchImpl={fetchImpl} />);
-
-    // Back on the sign-in screen, told why, with the SSO button available again.
-    expect(
-      await screen.findByText(/Your session was rejected/i),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Sign in with SSO/i })).toBeInTheDocument();
-    // The dead session was also cleared server-side (the cookie is `HttpOnly`: only the server can).
+    expect(await screen.findByRole("button", { name: /Sign in with SSO/i })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Applications" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Your session was rejected/i)).not.toBeInTheDocument();
+    // The response cannot distinguish an absent cookie from an expired one; clear either.
     await waitFor(() =>
       expect(calls.some((call) => call.url.endsWith("/api/v1/auth/logout"))).toBe(true),
     );

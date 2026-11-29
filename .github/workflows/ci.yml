@@ -445,11 +445,21 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Lint TypeScript and accessibility
+        run: npm run lint
+
       - name: Run tests
         run: npm run test
 
       - name: Build production bundle
-        run: npm run build
+        run: |
+          npm run build
+          node --input-type=module <<'JS'
+          import { readFileSync } from "node:fs";
+          if (readFileSync("dist/index.html", "utf8").includes("graph-vendor")) {
+            throw new Error("The login entrypoint must not preload the resource graph");
+          }
+          JS
 
   web-e2e:
     name: Web E2E (Playwright, mocked API)

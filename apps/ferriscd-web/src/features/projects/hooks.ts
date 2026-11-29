@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
-import {
-  PLATFORM_POLL_INTERVAL_MS,
-  queryKeys,
-} from "../applications/hooks";
+import { queryKeys } from "../../api/queryKeys";
+import { PLATFORM_POLL_INTERVAL_MS } from "../applications/hooks";
 
 /**
  * Data hooks for the `AppProject` catalogue (`GET /api/v1/projects`, `T17.3`).

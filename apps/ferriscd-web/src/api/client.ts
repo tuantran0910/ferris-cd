@@ -159,8 +159,16 @@ export function createFerrisApiClient(options: FerrisClientOptions): FerrisApiCl
       }
       return request;
     },
-    onResponse({ response }) {
-      if (response.status === 401 && options.onUnauthorized) {
+    onResponse({ response, schemaPath, request }) {
+      const token = options.getToken();
+      const currentAuthorization = token ? `Bearer ${token}` : null;
+      if (
+        response.status === 401 &&
+        schemaPath !== "/api/v1/auth/logout" &&
+        schemaPath !== "/api/v1/auth/config" &&
+        request.headers.get("Authorization") === currentAuthorization &&
+        options.onUnauthorized
+      ) {
         options.onUnauthorized();
       }
       return response;

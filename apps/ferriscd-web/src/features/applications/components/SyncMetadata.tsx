@@ -28,7 +28,7 @@ export function SyncMetadata({ app }: { app: ApplicationSummary }) {
   return (
     <Card className="text-xs">
       <p className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-ink-muted">
-        <GitBranch className="h-3.5 w-3.5 text-warning" />
+        <GitBranch className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
         Sync Metadata
       </p>
       <dl className="mt-3 space-y-1.5">
@@ -77,10 +77,11 @@ export function SyncMetadata({ app }: { app: ApplicationSummary }) {
             {formatTimestamp(app.sync?.lastSyncedAt)}
           </dd>
         </div>
+      </dl>
         {showPerSource ? (
           <div
             data-testid="per-source-revisions"
-            className="border-t border-line-strong pt-1.5"
+            className="mt-1.5 border-t border-line-strong pt-1.5"
           >
             <p className="text-ink-subtle">Source Revisions</p>
             <ul aria-label="Source revisions" className="mt-1 space-y-1">
@@ -116,7 +117,6 @@ export function SyncMetadata({ app }: { app: ApplicationSummary }) {
             </ul>
           </div>
         ) : null}
-      </dl>
     </Card>
   );
 }

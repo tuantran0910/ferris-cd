@@ -1,20 +1,24 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import type { FerrisApiClient } from "../api/client";
+import { ApiClientError, type FerrisApiClient } from "../api/client";
 import { AuthProvider, useAuth } from "../auth/AuthContext";
 import { SSO_CALLBACK_PATH } from "../auth/pkce";
-import { ApplicationDetailPage } from "../features/applications/ApplicationDetailPage";
-import { ApplicationsPage } from "../features/applications/ApplicationsPage";
-import { ClustersPage } from "../features/clusters/ClustersPage";
-import { FleetOverviewPage } from "../features/overview/FleetOverviewPage";
-import { ProjectsPage } from "../features/projects/ProjectsPage";
 import { ApiErrorBoundary } from "../ui/ApiErrorBoundary";
 import { Layout } from "./Layout";
 import { LoginScreen } from "./LoginScreen";
 
+const ApplicationsPage = lazy(() => import("../features/applications/ApplicationsPage").then((m) => ({ default: m.ApplicationsPage })));
+const ApplicationDetailPage = lazy(() => import("../features/applications/ApplicationDetailPage").then((m) => ({ default: m.ApplicationDetailPage })));
+const ClustersPage = lazy(() => import("../features/clusters/ClustersPage").then((m) => ({ default: m.ClustersPage })));
+const FleetOverviewPage = lazy(() => import("../features/overview/FleetOverviewPage").then((m) => ({ default: m.FleetOverviewPage })));
+const ProjectsPage = lazy(() => import("../features/projects/ProjectsPage").then((m) => ({ default: m.ProjectsPage })));
+
 function AuthenticatedRoutes() {
-  const { isAuthenticated, logout, postLoginPath } = useAuth();
+  const { authReady, isAuthenticated, logout, postLoginPath } = useAuth();
+  if (!authReady && !isAuthenticated) {
+    return <p role="status">Checking sign-in options…</p>;
+  }
 
   if (!isAuthenticated) {
     // The sign-in screen gets the same error boundary as the authenticated
@@ -39,19 +43,23 @@ function AuthenticatedRoutes() {
           element={<Navigate to={postLoginPath ?? "/"} replace />}
         />
         <Route element={<Layout />}>
-          <Route path="/" element={<ApplicationsPage />} />
-          <Route path="/overview" element={<FleetOverviewPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/clusters" element={<ClustersPage />} />
+          <Route path="/" element={<RouteContent><ApplicationsPage /></RouteContent>} />
+          <Route path="/overview" element={<RouteContent><FleetOverviewPage /></RouteContent>} />
+          <Route path="/projects" element={<RouteContent><ProjectsPage /></RouteContent>} />
+          <Route path="/clusters" element={<RouteContent><ClustersPage /></RouteContent>} />
           <Route
             path="/applications/:namespace/:name"
-            element={<ApplicationDetailPage />}
+            element={<RouteContent><ApplicationDetailPage /></RouteContent>}
           />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
     </ApiErrorBoundary>
   );
+}
+
+function RouteContent({ children }: { children: React.ReactNode }) {
+  return <Suspense fallback={<p role="status">Loading page…</p>}>{children}</Suspense>;
 }
 
 export interface AppProps {
@@ -67,7 +75,9 @@ export function App({ clientOverride, now, fetchImpl }: AppProps) {
       new QueryClient({
         defaultOptions: {
           queries: {
-            retry: false,
+            staleTime: 5_000,
+            retry: (count, error) =>
+              count < 2 && error instanceof ApiClientError && error.status >= 500 && error.status < 600,
             refetchOnWindowFocus: false,
           },
         },

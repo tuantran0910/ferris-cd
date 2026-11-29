@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../auth/AuthContext";
-import {
-  PLATFORM_POLL_INTERVAL_MS,
-  queryKeys,
-} from "../applications/hooks";
+import { queryKeys } from "../../api/queryKeys";
+import { PLATFORM_POLL_INTERVAL_MS } from "../applications/hooks";
 
 /**
  * Data hook for the project-scoped cluster registry (`GET /api/v1/clusters`, `T13.1`/`T17.1`).

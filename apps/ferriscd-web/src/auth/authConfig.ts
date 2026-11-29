@@ -47,7 +47,7 @@ export function normalizeAuthMode(value: string | undefined | null): AuthMode {
 export function supportsSso(config: AuthConfigView): boolean {
   const mode = normalizeAuthMode(config.authMode);
   const enabled = mode === "oidc" || mode === "token-review-or-oidc";
-  return enabled && typeof config.issuer === "string" && config.issuer.length > 0;
+  return enabled && Boolean(config.issuer?.trim()) && Boolean(config.clientId?.trim());
 }
 
 /** Whether the server still accepts a pasted Kubernetes `ServiceAccount` bearer token. */

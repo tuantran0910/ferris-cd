@@ -66,13 +66,7 @@ export function SourcePanel({ app }: { app: ApplicationSummary }) {
     app.source.repoUrl.startsWith("./") ||
     app.source.repoUrl.startsWith("../") ||
     app.source.repoUrl.startsWith("~");
-  const repoHref =
-    repoWeb ??
-    (localPath
-      ? app.source.repoUrl.startsWith("file://")
-        ? app.source.repoUrl
-        : `file://${app.source.repoUrl}`
-      : null);
+  const repoHref = repoWeb;
   const sources = declaredSources(app);
   const multiSource = app.source.multiSource === true || sources.length > 1;
   return (

@@ -11,9 +11,8 @@ import axe from "axe-core";
  * Two honest limitations, documented so the suite never over-claims:
  *
  * 1. **Colour contrast is checked separately.** jsdom has no layout engine, so axe cannot resolve
- *    computed colours and returns `color-contrast` as *incomplete* rather than passing it. The
- *    contrast requirement (>= 4.5:1) is therefore proven arithmetically in `contrast.test.ts`
- *    against the exact palette the components use.
+ *    computed colours. The browser smoke tests exercise axe's colour-contrast rule;
+ *    `contrast.test.ts` also checks the exact palette arithmetically.
  * 2. **Keyboard behaviour is checked directly.** axe cannot press `Tab`/`Escape`; the focus-trap,
  *    skip-link and shortcut behaviour is asserted with `userEvent` in the component tests.
  */
@@ -30,6 +29,7 @@ export async function a11yViolations(container: HTMLElement): Promise<A11yResult
       type: "tag",
       values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"],
     },
+    rules: { "color-contrast": { enabled: false } },
   });
   const byImpact = (impact: string) =>
     results.violations.filter((violation) => violation.impact === impact);

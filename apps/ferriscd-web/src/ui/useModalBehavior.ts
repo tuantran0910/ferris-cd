@@ -9,6 +9,23 @@ const FOCUSABLE_SELECTOR = [
   "[tabindex]:not([tabindex='-1'])",
 ].join(",");
 
+function focusTargets(container: HTMLElement): HTMLElement[] {
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (element) => {
+      if (element.tabIndex < 0 || element.matches(":disabled") || element.closest("[hidden], [inert]")) {
+        return false;
+      }
+      const { visibility } = getComputedStyle(element);
+      if (visibility === "hidden" || visibility === "collapse") return false;
+      for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
+        if (getComputedStyle(ancestor).display === "none") return false;
+        if (ancestor === container) break;
+      }
+      return true;
+    },
+  );
+}
+
 export interface ModalBehaviorOptions {
   /** Blocks `Escape` (e.g. while a request is in flight). */
   dismissible?: boolean;
@@ -25,9 +42,7 @@ export interface ModalBehaviorOptions {
  * - locks background scrolling,
  * - restores focus to the element that opened the dialog on close.
  *
- * The effect deliberately depends only on `open`/`dismissible`: callbacks and
- * parents re-render on every poll, and re-running this effect would yank focus
- * back to the first field every ten seconds.
+ * Focus and scroll ownership follow the open interval, never a submission or poll.
  */
 export function useModalBehavior(
   open: boolean,
@@ -36,10 +51,15 @@ export function useModalBehavior(
   { dismissible = true }: ModalBehaviorOptions = {},
 ): void {
   const onCloseRef = useRef(onClose);
+  const dismissibleRef = useRef(dismissible);
 
   useEffect(() => {
     onCloseRef.current = onClose;
   }, [onClose]);
+
+  useEffect(() => {
+    dismissibleRef.current = dismissible;
+  }, [dismissible]);
 
   useEffect(() => {
     if (!open) {
@@ -51,16 +71,14 @@ export function useModalBehavior(
         : null;
 
     const dialog = dialogRef.current;
-    const initialFocus =
-      dialog?.querySelector<HTMLElement>(FOCUSABLE_SELECTOR) ?? dialog;
-    initialFocus?.focus();
+    if (dialog) (focusTargets(dialog)[0] ?? dialog).focus();
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        if (dismissible) {
+        if (dismissibleRef.current) {
           event.preventDefault();
           onCloseRef.current();
         }
@@ -73,11 +91,7 @@ export function useModalBehavior(
       if (!container) {
         return;
       }
-      const focusable = Array.from(
-        container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
-      ).filter(
-        (element) => element.offsetParent !== null || element === container,
-      );
+      const focusable = focusTargets(container);
       if (focusable.length === 0) {
         event.preventDefault();
         container.focus();
@@ -86,7 +100,7 @@ export function useModalBehavior(
       const first = focusable[0]!;
       const last = focusable[focusable.length - 1]!;
       const active = document.activeElement;
-      if (event.shiftKey && (active === first || !container.contains(active))) {
+      if (event.shiftKey && (active === first || active === container || !container.contains(active))) {
         event.preventDefault();
         last.focus();
       } else if (
@@ -104,5 +118,5 @@ export function useModalBehavior(
       document.body.style.overflow = previousOverflow;
       previouslyFocused?.focus();
     };
-  }, [open, dismissible, dialogRef]);
+  }, [open, dialogRef]);
 }

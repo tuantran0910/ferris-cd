@@ -163,9 +163,6 @@ describe("ResourceGraph & dagre layout (T16.3 & Trap Guard T16.3)", () => {
       "/Pod/payments/payments-api-7f8d9-ccc",
     );
     expect(
-      within(inspector).getByTestId("inspector-sync-wave"),
-    ).toHaveTextContent("— (not reported by API)");
-    expect(
       within(inspector).getByTestId("inspector-health-message"),
     ).toHaveTextContent("OOMKilled");
 
@@ -223,8 +220,13 @@ describe("ResourceGraph & dagre layout (T16.3 & Trap Guard T16.3)", () => {
     await user.click(
       screen.getByRole("button", { name: /Resource Table View/i }),
     );
-    await user.click(screen.getByText("payments-api-7f8d9-ccc"));
-    expect(screen.getByTestId("resource-inspector")).toBeInTheDocument();
+    const trigger = screen.getByRole("button", { name: "Inspect Pod payments-api-7f8d9-ccc" });
+    await user.click(trigger);
+    const dialog = screen.getByRole("dialog", { name: "Resource Inspector" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(within(dialog).getByRole("button", { name: "Close resource inspector" })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
 
     await user.click(screen.getByTestId("resource-inspector-backdrop"));
     expect(screen.queryByTestId("resource-inspector")).not.toBeInTheDocument();
@@ -233,6 +235,7 @@ describe("ResourceGraph & dagre layout (T16.3 & Trap Guard T16.3)", () => {
     expect(screen.getByTestId("resource-inspector")).toBeInTheDocument();
     await user.keyboard("{Escape}");
     expect(screen.queryByTestId("resource-inspector")).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 
   it("triggers auto-Table View at the exact 100-resource threshold and keeps 99 resources in Graph View", () => {

@@ -12,10 +12,11 @@ import { ApplicationsPage } from "../features/applications/ApplicationsPage";
 import { ClustersPage } from "../features/clusters/ClustersPage";
 import { FleetOverviewPage } from "../features/overview/FleetOverviewPage";
 import { ProjectsPage } from "../features/projects/ProjectsPage";
+import { ResourceInspector } from "../features/resources/ResourceInspector";
 import { RollbackModal } from "../features/sync/RollbackModal";
 import { SyncModal } from "../features/sync/SyncModal";
 import { expectNoA11yViolations } from "./a11y";
-import { createMockApiClient, sampleAppDetail } from "./fixtures";
+import { createMockApiClient, make15NodeResourceGraph, sampleAppDetail } from "./fixtures";
 
 /**
  * Automated WCAG 2.2 AA regression suite (`T17.3`).
@@ -151,6 +152,19 @@ describe("WCAG 2.2 AA automated checks (T17.3)", () => {
       />,
     );
     // The dialog is portalled to `document.body`.
+    await expectNoA11yViolations(document.body);
+  });
+
+  it("announces the resource inspector as a named modal dialog", async () => {
+    render(
+      <ResourceInspector
+        resource={make15NodeResourceGraph().nodes[0]!}
+        appSyncStatus="Synced"
+        onClose={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog", { name: "Resource Inspector" });
+    expect(dialog).toHaveAttribute("aria-modal", "true");
     await expectNoA11yViolations(document.body);
   });
 

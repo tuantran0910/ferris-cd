@@ -3,6 +3,7 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { ApplicationSummary } from "../api/types";
 import { SourcePanel } from "../features/applications/components/SourcePanel";
+import { expectNoA11yViolations } from "./a11y";
 import { sampleApps, sampleMultiSourceApp } from "./fixtures";
 
 const CHART_DIGEST =
@@ -109,10 +110,11 @@ describe("SourcePanel multi-source (T20.1)", () => {
     );
   });
 
-  it("lists one revision per source next to the composite revision", () => {
-    sourceCard(sampleMultiSourceApp);
+  it("lists one revision per source next to the composite revision", async () => {
+    const card = sourceCard(sampleMultiSourceApp);
 
     const revisions = screen.getByTestId("per-source-revisions");
+    expect(revisions.closest("dl")).toBeNull();
     expect(within(revisions).getByText("Source Revisions")).toBeInTheDocument();
     const rows = within(revisions).getAllByRole("listitem");
     expect(rows).toHaveLength(2);
@@ -132,6 +134,7 @@ describe("SourcePanel multi-source (T20.1)", () => {
         name: "Copy source values revision",
       }),
     ).toBeInTheDocument();
+    await expectNoA11yViolations(card.parentElement!);
   });
 
   it("shows no per-source block for a multi-source app that has never synced", () => {

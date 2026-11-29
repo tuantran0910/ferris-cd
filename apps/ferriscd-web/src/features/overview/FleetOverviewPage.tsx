@@ -20,7 +20,12 @@ import {
   normalizeHealthStatus,
   normalizeSyncStatus,
 } from "../../ui/StatusBadges";
-import { useApplications } from "../applications/hooks";
+import { APPLICATIONS_POLL_INTERVAL_MS, useApplications } from "../applications/hooks";
+import {
+  selectApplicationsData,
+  selectApplicationsError,
+  useApplicationStream,
+} from "../applications/useApplicationStream";
 import { useClusters } from "../clusters/hooks";
 import { useProjects } from "../projects/hooks";
 import {
@@ -56,13 +61,18 @@ export const TRIAGE_LIMIT = 8;
  * the fleet changes.
  */
 export function FleetOverviewPage() {
-  const applicationsQuery = useApplications();
+  const stream = useApplicationStream();
+  const applicationsQuery = useApplications(
+    true,
+    stream.status === "live" ? false : APPLICATIONS_POLL_INTERVAL_MS,
+  );
+  const data = selectApplicationsData(stream.status, stream.snapshot, applicationsQuery.data);
   const clustersQuery = useClusters();
   const projectsQuery = useProjects();
 
   const applications = useMemo(
-    () => applicationsQuery.data?.items ?? [],
-    [applicationsQuery.data],
+    () => data?.items ?? [],
+    [data],
   );
   const clusters = useMemo(
     () => (clustersQuery.data?.items ?? []).map((cluster) => cluster.name),
@@ -84,15 +94,15 @@ export function FleetOverviewPage() {
   // re-deriving a narrower sum (which silently dropped policy-blocked and
   // never-reconciled applications).
   const attention = rollup.triage.length;
-  const isLoading = applicationsQuery.isLoading;
-  const error =
-    applicationsQuery.error ?? clustersQuery.error ?? projectsQuery.error;
+  const isLoading = !data && applicationsQuery.isLoading;
+  const applicationsError = selectApplicationsError(stream.status, applicationsQuery.error);
+  const error = applicationsError ?? clustersQuery.error ?? projectsQuery.error;
 
   return (
     <div className="space-y-6">
       <LiveRegion
         message={
-          applicationsQuery.data
+          data
             ? `Fleet overview: ${totals.total} applications visible, ${totals.outOfSync} out of sync, ${totals.degraded} degraded, ${totals.policyViolations} with a blocking policy violation.`
             : ""
         }
@@ -105,7 +115,7 @@ export function FleetOverviewPage() {
             Fleet overview
           </h1>
           <p className="mt-1 text-xs text-ink-body">
-            {applicationsQuery.data
+            {data
               ? `${totals.total} ${
                   totals.total === 1 ? "application" : "applications"
                 } visible to your identity across ${rollup.byCluster.length} ${
