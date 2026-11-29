@@ -1232,8 +1232,6 @@ mod tests {
             "ferriscd.io/secret-type=cluster",
             "serviceAccountName",
             "impersonate",
-            "users",
-            "groups",
             "serviceaccounts",
             "appprojects",
             "applications/status",
