@@ -324,8 +324,8 @@ pub struct RepoCache {
 struct ResolvedKey {
     repo: String,
     revision: String,
-    /// FNV-1a digest of the credential material; the secret never leaves `fingerprint_credentials`.
-    credentials: u64,
+    /// SHA-256 of the credential material; the secret itself is never retained.
+    credentials: [u8; 32],
 }
 
 /// One cached revision resolution and when it was stored.
@@ -340,41 +340,44 @@ struct ResolvedEntry {
 /// A hash, not the value: the map is debug-printed and lives for the process lifetime. Collisions
 /// only cost a stale-but-correct-shaped answer inside one TTL window, and the input includes the
 /// variant tag so `Anonymous` cannot collide with an empty token.
-fn fingerprint_credentials(creds: &RepoCredentials) -> u64 {
-    let mut digest = FNV_OFFSET_BASIS;
-    let mut feed = |bytes: &[u8]| {
-        for byte in bytes {
-            digest ^= u64::from(*byte);
-            digest = digest.wrapping_mul(FNV_PRIME);
-        }
+fn fingerprint_credentials(creds: &RepoCredentials) -> [u8; 32] {
+    // SHA-256, not a 64-bit hash: the fingerprint is a cache key, so a collision would let one
+    // caller's resolution answer a different caller's request. Each field is length-prefixed so no
+    // two distinct credential tuples can concatenate to the same input.
+    use sha2::Digest as _;
+    let mut hasher = sha2::Sha256::new();
+    let mut feed = |tag: &[u8], bytes: &[u8]| {
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(tag);
+        hasher.update(bytes);
     };
     match creds {
-        RepoCredentials::Anonymous => feed(b"anon"),
+        RepoCredentials::Anonymous => feed(b"anon", b""),
         RepoCredentials::HttpToken { token } => {
-            feed(b"token");
-            feed(token.as_bytes());
+            feed(b"token", b"");
+            feed(b"value", token.as_bytes());
         }
         RepoCredentials::HttpBasic { username, password } => {
-            feed(b"basic");
-            feed(username.as_bytes());
-            feed(password.as_bytes());
+            feed(b"basic", b"");
+            feed(b"user", username.as_bytes());
+            feed(b"pass", password.as_bytes());
         }
         RepoCredentials::SshKey {
             private_key_pem,
             passphrase,
             known_hosts,
         } => {
-            feed(b"ssh");
-            feed(private_key_pem.as_bytes());
+            feed(b"ssh", b"");
+            feed(b"key", private_key_pem.as_bytes());
             if let Some(passphrase) = passphrase {
-                feed(passphrase.as_bytes());
+                feed(b"passphrase", passphrase.as_bytes());
             }
             if let Some(known_hosts) = known_hosts {
-                feed(known_hosts.as_bytes());
+                feed(b"known_hosts", known_hosts.as_bytes());
             }
         }
     }
-    digest
+    hasher.finalize().into()
 }
 
 impl fmt::Debug for RepoCache {
@@ -1527,6 +1530,35 @@ mod tests {
             fingerprint_credentials(&RepoCredentials::HttpToken {
                 token: "b".to_owned()
             })
+        );
+    }
+
+    /// Concurrent misses for one revision perform exactly one Git round-trip.
+    #[tokio::test]
+    async fn concurrent_misses_are_single_flight() {
+        let fx = build_fixture();
+        let work_root = tempfile::tempdir().expect("create cache work root");
+        let (client, cache) = build_cache(work_root.path(), 8, TEST_MAX_AGE);
+        let cache = Arc::new(cache);
+        let src = source(&fx);
+
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            let cache = Arc::clone(&cache);
+            let src = src.clone();
+            tasks.push(tokio::spawn(async move {
+                cache
+                    .resolve_revision(&src, &RepoCredentials::Anonymous)
+                    .await
+            }));
+        }
+        for task in tasks {
+            task.await.expect("join").expect("resolve");
+        }
+        assert_eq!(
+            client.resolves.load(Ordering::SeqCst),
+            1,
+            "a burst of concurrent misses must coalesce into one Git call"
         );
     }
 
