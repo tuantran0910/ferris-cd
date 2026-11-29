@@ -96,8 +96,12 @@ pub async fn run(args: ApplyFileArgs) -> Result<()> {
 /// Parses a single YAML manifest into a [`DynamicObject`], validates required metadata,
 /// derives its [`GroupVersionKind`], and strips any top-level `status` field.
 pub fn parse_and_prepare_manifest(yaml: &str) -> Result<PreparedManifest> {
-    let mut object: DynamicObject =
-        serde_saphyr::from_str(yaml).context("failed to parse YAML manifest into DynamicObject")?;
+    // The engine's guarded parser, not a raw `serde_saphyr::from_str`: it enforces the whole-stream
+    // YAML budget (document size, alias expansion, replay) that every other manifest path in
+    // FerrisCD already applies, so a hand-written `apply-file` document cannot exhaust memory the
+    // way an untrusted repository manifest cannot.
+    let mut object: DynamicObject = ferriscd_engine::manifest::parse_document(yaml)
+        .map_err(|err| anyhow::anyhow!("failed to parse YAML manifest: {err}"))?;
 
     let tm = object
         .types
@@ -251,6 +255,33 @@ mod tests {
         assert_eq!(prepared.gvk.kind, "Namespace");
         assert_eq!(prepared.name, "ferriscd-demo");
         assert_eq!(prepared.object.metadata.namespace, None);
+    }
+
+    /// `apply-file` must use the engine's budgeted parser, not a raw `from_str`: a YAML bomb that
+    /// every rendered-manifest path already rejects may not be accepted here.
+    #[test]
+    fn rejects_a_document_that_breaches_the_yaml_budget() {
+        // A billion-laughs style alias expansion: small input, exponential expansion.
+        let bomb = r#"
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bomb
+a: &a ["lol","lol","lol","lol","lol","lol","lol","lol","lol"]
+b: &b [*a,*a,*a,*a,*a,*a,*a,*a,*a]
+c: &c [*b,*b,*b,*b,*b,*b,*b,*b,*b]
+d: &d [*c,*c,*c,*c,*c,*c,*c,*c,*c]
+e: &e [*d,*d,*d,*d,*d,*d,*d,*d,*d]
+f: &f [*e,*e,*e,*e,*e,*e,*e,*e,*e]
+g: &g [*f,*f,*f,*f,*f,*f,*f,*f,*f]
+"#;
+        let error = parse_and_prepare_manifest(bomb)
+            .expect_err("an alias-expansion bomb must be refused by the budget");
+        assert!(
+            error.to_string().to_lowercase().contains("yaml")
+                || error.to_string().to_lowercase().contains("budget"),
+            "{error}"
+        );
     }
 
     #[test]
