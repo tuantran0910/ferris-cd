@@ -23,7 +23,7 @@
 //! userinfo, query parameters, fragments, and control characters before emission.
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -63,12 +63,6 @@ const WEBHOOK_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Per-request timeout for the async audit webhook sink.
 const WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Alibaba Cloud link-local-equivalent metadata IP (`100.100.100.200`).
-const ALIBABA_IMDS_V4: Ipv4Addr = Ipv4Addr::new(100, 100, 100, 200);
-
-/// AWS EC2 IPv6 Instance Metadata Service (`fd00:ec2::254`).
-const AWS_IMDS_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
 
 /// All five low-cardinality audit categories (`T17.2`).
 pub const AUDIT_CATEGORIES: [&str; 5] = [
@@ -690,79 +684,9 @@ impl ValidatedAuditWebhookUrl {
 /// Returns `true` if `ip` must be blocked by the audit webhook SSRF guard.
 #[must_use]
 pub fn is_blocked_ssrf_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_blocked_ssrf_v4(v4),
-        IpAddr::V6(v6) => is_blocked_ssrf_v6(v6),
-    }
-}
-
-fn is_blocked_ssrf_v4(v4: Ipv4Addr) -> bool {
-    let octets = v4.octets();
-    v4.is_loopback()
-        || v4.is_link_local() // 169.254.0.0/16 (AWS/GCP/Azure IMDS 169.254.169.254)
-        || v4 == ALIBABA_IMDS_V4 // 100.100.100.200 (Alibaba Cloud IMDS)
-        || v4.is_unspecified()
-        || v4.is_broadcast()
-        || v4.is_multicast()
-        || octets[0] == 0 // 0.0.0.0/8 "this network"
-}
-
-fn is_blocked_ssrf_v6(v6: Ipv6Addr) -> bool {
-    if let Some(mapped) = v6.to_ipv4_mapped() {
-        return is_blocked_ssrf_v4(mapped);
-    }
-    // Deprecated IPv4-compatible IPv6 (`::a.b.c.d`, e.g. `::169.254.169.254`).
-    if let Some(compat) = v6.to_ipv4()
-        && !v6.is_loopback()
-        && !v6.is_unspecified()
-    {
-        return is_blocked_ssrf_v4(compat);
-    }
-    let segments = v6.segments();
-    // NAT64 well-known prefix `64:ff9b::/96` (RFC 6052) embedding an IPv4 address in the low 32 bits.
-    if segments[0] == 0x0064
-        && segments[1] == 0xff9b
-        && segments[2] == 0
-        && segments[3] == 0
-        && segments[4] == 0
-        && segments[5] == 0
-    {
-        let embedded = Ipv4Addr::new(
-            (segments[6] >> 8) as u8,
-            (segments[6] & 0xff) as u8,
-            (segments[7] >> 8) as u8,
-            (segments[7] & 0xff) as u8,
-        );
-        return is_blocked_ssrf_v4(embedded);
-    }
-    let is_unicast_link_local = (segments[0] & 0xffc0) == 0xfe80;
-    v6 == AWS_IMDS_V6
-        || v6.is_loopback()
-        || v6.is_unspecified()
-        || v6.is_multicast()
-        || is_unicast_link_local
-}
-
-/// Custom `reqwest` DNS resolver enforcing [`is_blocked_ssrf_ip`] on every resolution so one
-/// pooled HTTPS client stays immune to DNS rebinding without rebuilding TLS connectors per batch.
-struct SsrfGuardedDnsResolver;
-
-impl reqwest::dns::Resolve for SsrfGuardedDnsResolver {
-    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
-        let host = name.as_str().to_owned();
-        Box::pin(async move {
-            let addrs = resolve_safe_socket_addrs(&host, 0).await.map_err(
-                |reason| -> Box<dyn std::error::Error + Send + Sync> {
-                    Box::new(std::io::Error::new(
-                        std::io::ErrorKind::PermissionDenied,
-                        reason,
-                    ))
-                },
-            )?;
-            let iter: reqwest::dns::Addrs = Box::new(addrs.into_iter());
-            Ok(iter)
-        })
-    }
+    crate::notifications::ssrf::EgressPolicy::operator()
+        .permits(ip)
+        .is_err()
 }
 
 /// Non-blocking, async batched HTTPS webhook audit sink (`--audit-webhook-url`).
@@ -804,7 +728,9 @@ impl WebhookAuditSink {
             .no_proxy()
             .timeout(WEBHOOK_REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
-            .dns_resolver(Arc::new(SsrfGuardedDnsResolver))
+            .dns_resolver(Arc::new(crate::notifications::ssrf::GuardedResolver::new(
+                crate::notifications::ssrf::EgressPolicy::operator(),
+            )))
             .build()
             .map_err(|err| AuditSinkError::HttpClient {
                 message: err.without_url().to_string(),

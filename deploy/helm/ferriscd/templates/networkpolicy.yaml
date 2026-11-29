@@ -82,7 +82,7 @@ spec:
         {{- end }}
     {{- end }}
     {{- if .Values.networkPolicy.egress.gitHttps.enabled }}
-    # Git HTTPS remotes (blocks cloud metadata IMDS `169.254.169.254/32` by default).
+    # Git HTTPS remotes (blocks link-local and Alibaba IMDS by default).
     - ports:
         {{- range .Values.networkPolicy.egress.gitHttps.ports }}
         - protocol: TCP
@@ -104,7 +104,7 @@ spec:
         {{- end }}
     {{- end }}
     {{- if .Values.networkPolicy.egress.gitSsh.enabled }}
-    # Git SSH remotes (blocks cloud metadata IMDS `169.254.169.254/32` by default).
+    # Git SSH remotes (blocks link-local and Alibaba IMDS by default).
     - ports:
         {{- range .Values.networkPolicy.egress.gitSsh.ports }}
         - protocol: TCP
@@ -139,7 +139,8 @@ spec:
         - ipBlock:
             cidr: 0.0.0.0/0
             except:
-              - 169.254.169.254/32
+              - 169.254.0.0/16
+              - 100.100.100.200/32
         {{- end }}
     {{- end }}
     {{- with .Values.networkPolicy.egress.extraRules }}

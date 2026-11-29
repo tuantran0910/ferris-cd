@@ -570,8 +570,6 @@ impl AppProjectPolicy {
         cluster: &str,
         resource: &DesiredResource,
     ) -> Result<(), PolicyError> {
-        let group = resource.gvk.group.as_str();
-        let kind = resource.gvk.kind.as_str();
         let resolved = non_empty(resource.key.namespace.as_deref());
         let declared = non_empty(resource.object.metadata.namespace.as_deref());
 
@@ -583,23 +581,47 @@ impl AppProjectPolicy {
                     metadata_namespace: declared.to_owned(),
                 });
             }
-            (Some(namespace), _) | (None, Some(namespace)) => namespace,
-            (None, None) => {
-                // Cluster-scoped: only an explicit `clusterResourceWhitelist` entry authorizes it.
-                if self.allows_cluster_resource(group, kind) {
-                    return Ok(());
-                }
-                return Err(PolicyError::ClusterResourceNotAllowed {
-                    resource: resource.key.canonical(),
-                    project: self.name.clone(),
-                    group_kind: group_kind_label(group, kind),
-                });
+            (Some(namespace), _) | (None, Some(namespace)) => Some(namespace),
+            (None, None) => None,
+        };
+        self.check_key_scope(cluster, &resource.key, namespace)
+    }
+
+    /// Authorizes the actual namespace and kind of a previously normalized inventory key.
+    ///
+    /// # Errors
+    ///
+    /// Returns the terminal policy violation that blocks access to the resource.
+    pub fn check_inventory_key(
+        &self,
+        cluster: &str,
+        key: &crate::manifest::ResourceKey,
+    ) -> Result<(), PolicyError> {
+        self.check_key_scope(cluster, key, key.namespace.as_deref())
+    }
+
+    fn check_key_scope(
+        &self,
+        cluster: &str,
+        key: &crate::manifest::ResourceKey,
+        namespace: Option<&str>,
+    ) -> Result<(), PolicyError> {
+        let group = key.group.as_str();
+        let kind = key.kind.as_str();
+        let Some(namespace) = namespace else {
+            if self.allows_cluster_resource(group, kind) {
+                return Ok(());
             }
+            return Err(PolicyError::ClusterResourceNotAllowed {
+                resource: key.canonical(),
+                project: self.name.clone(),
+                group_kind: group_kind_label(group, kind),
+            });
         };
 
         if !self.allows_destination(cluster, namespace) {
             return Err(PolicyError::ResourceNamespaceNotAllowed {
-                resource: resource.key.canonical(),
+                resource: key.canonical(),
                 project: self.name.clone(),
                 cluster: cluster.trim().to_owned(),
                 namespace: namespace.to_owned(),
@@ -612,7 +634,7 @@ impl AppProjectPolicy {
             .any(|denied| group_kind_matches(denied, group, kind))
         {
             return Err(PolicyError::NamespaceResourceBlacklisted {
-                resource: resource.key.canonical(),
+                resource: key.canonical(),
                 project: self.name.clone(),
                 group_kind: group_kind_label(group, kind),
             });
@@ -621,7 +643,7 @@ impl AppProjectPolicy {
             && !self.allows_namespace_resource(group, kind)
         {
             return Err(PolicyError::NamespaceResourceNotAllowed {
-                resource: resource.key.canonical(),
+                resource: key.canonical(),
                 project: self.name.clone(),
                 group_kind: group_kind_label(group, kind),
             });

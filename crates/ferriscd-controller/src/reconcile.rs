@@ -522,6 +522,8 @@ pub struct PolicyGateRefusal {
     pub inventory: Inventory,
     /// The revision that could not be synced.
     pub revision: Option<String>,
+    /// The resolved source revisions in spec order, empty for legacy `spec.source`.
+    pub revisions: Vec<String>,
 }
 
 impl std::fmt::Display for PolicyGateRefusal {
@@ -661,6 +663,7 @@ impl ReconcileError {
             Self::PartialSync { revisions, .. }
             | Self::SyncConflict { revisions, .. }
             | Self::OwnershipConflict { revisions, .. } => revisions,
+            Self::PolicyGate(refusal) => &refusal.revisions,
             _ => &[],
         }
     }
@@ -1206,6 +1209,16 @@ pub(crate) fn redact_payloads(message: &str) -> String {
     }
     flush(&mut run, &mut redacted);
     redacted
+}
+
+/// Scrubs URL credentials and opaque payloads from an error destined for a public response.
+#[must_use]
+pub fn redact_external_error(message: &str) -> String {
+    if message.contains("://") {
+        redact_payloads(&crate::telemetry::redact_urls_in_text(message))
+    } else {
+        redact_payloads(message)
+    }
 }
 
 /// Truncates `message` to [`MAX_STATUS_MESSAGE_CHARS`] on a UTF-8 boundary.
@@ -2114,6 +2127,7 @@ mod tests {
                     advisories_omitted: 0,
                     inventory: Inventory::new(),
                     revision: Some("deadbeef".to_owned()),
+                    revisions: Vec::new(),
                 })),
                 FailureClass::Terminal,
             ),
@@ -2231,6 +2245,7 @@ mod tests {
             advisories_omitted: 0,
             inventory: Inventory::new(),
             revision: Some("deadbeef".to_owned()),
+            revisions: Vec::new(),
         }));
         assert_eq!(failure_reason(&gate), REASON_POLICY_GATE_VIOLATION);
         assert_ne!(
@@ -2413,7 +2428,10 @@ mod tests {
     #[tokio::test]
     async fn a_policy_gate_refusal_keeps_the_last_synced_revision_and_the_inventory() {
         let mut app = application(&[]);
-        app.status = Some(inventory_status());
+        let mut previous = inventory_status();
+        previous.sync.as_mut().expect("prior sync").revisions =
+            vec!["old-1".to_owned(), "old-2".to_owned()];
+        app.status = Some(previous);
         app.metadata.generation = Some(9);
         // The pipeline reports the inventory it started from: nothing was applied, so nothing
         // changed (this is `prepare_pass`'s `prev_inventory`).
@@ -2439,6 +2457,7 @@ mod tests {
                 advisories_omitted: 0,
                 inventory: reported.clone(),
                 revision: Some("newsha".to_owned()),
+                revisions: vec!["new-1".to_owned(), "new-2".to_owned()],
             }))
         });
         let writer = RecordingStatusWriter::default();
@@ -2474,6 +2493,8 @@ mod tests {
             .as_ref()
             .expect("a refused pass reports OutOfSync, never nothing");
         assert_eq!(sync.status, SyncStatus::OutOfSync);
+        assert_eq!(sync.revision.as_deref(), Some("newsha"));
+        assert_eq!(sync.revisions, ["new-1", "new-2"]);
         assert_eq!(
             sync.last_synced_revision.as_deref(),
             Some("oldsha"),
@@ -2523,6 +2544,7 @@ mod tests {
                 rules: 2,
                 inventory: Inventory::new(),
                 revision: Some("newsha".to_owned()),
+                revisions: Vec::new(),
             }))
         });
         let writer = RecordingStatusWriter::default();

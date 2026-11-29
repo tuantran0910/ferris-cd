@@ -5,6 +5,7 @@
 
 pub mod applicationset;
 pub mod diff;
+pub mod egress;
 pub mod graph;
 pub mod health;
 pub mod inventory;

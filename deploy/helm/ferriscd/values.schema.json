@@ -106,6 +106,10 @@
         "apiPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
         "metricsPort": { "type": "integer", "minimum": 1024, "maximum": 65535 },
         "authPolicy": { "type": "string", "enum": ["token-review", "oidc", "token-review-or-oidc", "deny-all", "pass-through"] },
+        "tokenReviewAudiences": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "oidcBff": {
           "type": "object",
           "properties": {

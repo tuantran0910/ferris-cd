@@ -422,6 +422,11 @@ fn session_keys_are_validated_and_never_printed() {
         SessionKey::from_secret_material(b"   \n").err(),
         Some(BffConfigError::MissingSessionKey)
     );
+    assert_eq!(
+        SessionKey::from_secret_material(b"0123456789abcdef0123456789abcdef").err(),
+        Some(BffConfigError::SessionKeyTooShort),
+        "valid base64 for a 24-byte key must not fall back to raw bytes"
+    );
     // A base64-encoded 32-byte key file is decoded, not truncated.
     let encoded = URL_SAFE_NO_PAD.encode(TEST_KEY);
     let decoded = SessionKey::from_secret_material(encoded.as_bytes()).expect("a key");
@@ -1116,6 +1121,44 @@ async fn the_login_route_spends_a_bounded_per_client_budget() {
     // Another address keeps its own budget: one client cannot lock everybody out.
     let (status, _, _) = send_from(state, operator, get(LOGIN_PATH)).await;
     assert_eq!(status, StatusCode::FOUND);
+}
+
+#[tokio::test]
+async fn only_trusted_proxies_split_the_configured_budget_between_forwarded_clients() {
+    let mut config = bff_config();
+    config.trusted_proxies = vec![Cidr::parse("10.8.0.0/16").expect("proxy CIDR")];
+    config.logins_per_minute = std::num::NonZeroUsize::MIN;
+    let state = state_with_bff(bff_state(config));
+    let request = |chain: &'static str| {
+        let mut request = get(LOGIN_PATH);
+        request.headers_mut().insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_static(chain),
+        );
+        request
+    };
+    let proxy: SocketAddr = "10.8.0.1:5000".parse().expect("proxy address");
+    let direct: SocketAddr = "203.0.113.5:5000".parse().expect("direct address");
+    for (peer, chain, expected) in [
+        (
+            proxy,
+            "198.51.100.1, 192.0.2.10, 10.8.0.2",
+            StatusCode::FOUND,
+        ),
+        (
+            proxy,
+            "198.51.100.2, 192.0.2.10, 10.8.0.2",
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        (proxy, "192.0.2.11, 10.8.0.2", StatusCode::FOUND),
+        (direct, "192.0.2.10", StatusCode::FOUND),
+        (direct, "192.0.2.11", StatusCode::TOO_MANY_REQUESTS),
+    ] {
+        assert_eq!(
+            send_from(state.clone(), peer, request(chain)).await.0,
+            expected
+        );
+    }
 }
 
 /// The budget is a sliding window over client-supplied *addresses*, and it is bounded in memory.

@@ -69,7 +69,7 @@ const MAX_REFERENCE_DEPTH: usize = 16;
 const LOAD_RESTRICTOR_ARG: &str = "--load-restrictor=LoadRestrictionsRootOnly";
 
 /// List-valued fields whose entries are *paths or URLs* to other kustomizations or files.
-const PATH_LIST_FIELDS: [&str; 8] = [
+const PATH_LIST_FIELDS: [&str; 9] = [
     "resources",
     "bases",
     "components",
@@ -77,11 +77,12 @@ const PATH_LIST_FIELDS: [&str; 8] = [
     "crds",
     "generators",
     "transformers",
+    "validators",
     "patchesStrategicMerge",
 ];
 
 /// Fields whose entries are either a path (`- path.yaml`) or an object with a `path` key.
-const PATCH_FIELDS: [&str; 2] = ["patches", "patchesJson6902"];
+const PATCH_FIELDS: [&str; 3] = ["patches", "patchesJson6902", "replacements"];
 
 /// Generators whose `files`/`envs` entries are file-system paths too.
 const GENERATOR_FIELDS: [&str; 2] = ["configMapGenerator", "secretGenerator"];
@@ -363,6 +364,16 @@ fn collect_references(
     }
 
     let mut references = Vec::new();
+    if let Some(path) = object
+        .get("openapi")
+        .and_then(|entry| entry.get("path"))
+        .and_then(Value::as_str)
+    {
+        references.push(Reference {
+            field: "openapi.path",
+            value: path.to_owned(),
+        });
+    }
 
     for generator in GENERATOR_FIELDS {
         let Some(items) = object.get(generator) else {
@@ -379,13 +390,21 @@ fn collect_references(
                 continue;
             };
             for key in GENERATOR_PATH_KEYS {
-                let Some(paths) = entry.get(key).and_then(Value::as_array) else {
+                let Some(value) = entry.get(key) else {
                     continue;
+                };
+                let paths = match value {
+                    Value::String(_) if key == "env" => std::slice::from_ref(value),
+                    Value::Array(paths) => paths.as_slice(),
+                    _ => continue,
                 };
                 for path in paths {
                     let Some(path) = path.as_str() else { continue };
-                    // `files: [key=path]` carries the destination key before the path.
-                    let path = path.split_once('=').map_or(path, |(_, path)| path);
+                    let path = if key == "files" {
+                        path.split_once('=').map_or(path, |(_, path)| path)
+                    } else {
+                        path
+                    };
                     references.push(Reference {
                         field: generator,
                         value: path.to_owned(),
@@ -857,6 +876,43 @@ mod tests {
             other => panic!("expected UnsafeReference, got {other:?}"),
         }
         assert_eq!(fake.invocations(), 0);
+    }
+
+    #[test]
+    fn nested_file_references_cannot_leave_the_checkout() {
+        let temp = TempDir::new().expect("checkout");
+        let root = temp.path();
+        for reference in ["https://example.com/config", "../outside.yaml"] {
+            for (field, doc) in [
+                (
+                    "openapi.path",
+                    serde_json::json!({"openapi": {"path": reference}}),
+                ),
+                ("validators", serde_json::json!({"validators": [reference]})),
+                (
+                    "replacements",
+                    serde_json::json!({"replacements": [{"path": reference}]}),
+                ),
+                (
+                    "configMapGenerator",
+                    serde_json::json!({"configMapGenerator": [{"env": reference}]}),
+                ),
+                (
+                    "secretGenerator",
+                    serde_json::json!({"secretGenerator": [{"env": reference}]}),
+                ),
+            ] {
+                let paths = collect_references("kustomization.yaml", &doc).expect("references");
+                assert_eq!(paths.len(), 1, "{field}");
+                assert!(
+                    matches!(
+                        check_reference(root, "kustomization.yaml", root, &paths[0]),
+                        Err(ManifestError::UnsafeReference { field: rejected, .. }) if rejected == field
+                    ),
+                    "{field}: {reference}"
+                );
+            }
+        }
     }
 
     #[tokio::test]

@@ -150,6 +150,8 @@ pub struct RegistryOciClientConfig {
     /// a corporate proxy, an ECR/GAR endpoint fronted by a different authority — has to be named
     /// here by the operator who owns both ends.
     pub token_service_hosts: Vec<String>,
+    /// CIDRs allowed for private registry and token hosts; metadata is never allowed.
+    pub egress: crate::egress::EgressPolicy,
 }
 
 impl Default for RegistryOciClientConfig {
@@ -161,6 +163,7 @@ impl Default for RegistryOciClientConfig {
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             token_service_hosts: Vec::new(),
+            egress: crate::egress::EgressPolicy::strict(),
         }
     }
 }
@@ -286,6 +289,10 @@ impl RegistryOciClient {
             // Never follow a redirect: see the module docs (an `Authorization` header must not be
             // carried to a host the operator never configured).
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(crate::egress::GuardedResolver::new(
+                config.egress.clone(),
+            )))
             .build()
             .map_err(|error| RepoError::RepositoryError {
                 message: format!("failed to build the OCI registry HTTP client: {error}"),
@@ -572,6 +579,22 @@ impl RegistryOciClient {
             .await
     }
 
+    fn checked_url(&self, raw: &str) -> Result<reqwest::Url, RepoError> {
+        let invalid = || redact_oci_url_credentials(raw);
+        let url = reqwest::Url::parse(raw).map_err(|_| RepoError::InvalidUrl {
+            url: invalid(),
+            reason: "registry endpoint is not an absolute URL".to_owned(),
+        })?;
+        self.config
+            .egress
+            .check_url(&url, self.config.url_policy == OciUrlPolicy::AllowLocal)
+            .map_err(|reason| RepoError::InvalidUrl {
+                url: invalid(),
+                reason: format!("registry endpoint blocked by egress policy ({reason})"),
+            })?;
+        Ok(url)
+    }
+
     /// Issues one HTTP request with an optional `Authorization` value.
     async fn execute(
         &self,
@@ -580,7 +603,7 @@ impl RegistryOciClient {
         accept: Option<&str>,
         authorization: Option<&str>,
     ) -> Result<reqwest::Response, RepoError> {
-        let mut request = self.http.request(method, url);
+        let mut request = self.http.request(method, self.checked_url(url)?);
         if let Some(accept) = accept {
             request = request.header(reqwest::header::ACCEPT, accept);
         }
@@ -640,7 +663,7 @@ impl RegistryOciClient {
             url.push_str(&format!("service={}&", urlencode(service)));
         }
         url.push_str(&format!("scope={}", urlencode(scope)));
-        let request = self.http.get(url);
+        let request = self.http.get(self.checked_url(&url)?);
         // Only a basic credential can authenticate the token endpoint itself. A token credential is
         // presented as a bearer token (registries that mint tokens from a PAT accept it there).
         let request = match creds {
@@ -1709,6 +1732,21 @@ mod tests {
             assert!(
                 !realm_transport_allowed(unusable, OciUrlPolicy::AllowLocal),
                 "{unusable:?} must never be dialled"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn production_oci_refuses_protected_registry_destinations() {
+        let work = tempfile::tempdir().expect("work root");
+        let registry = client(OciUrlPolicy::Production, work.path());
+        for host in ["127.0.0.1", "[::1]", "169.254.169.254"] {
+            let source = source(&format!("oci://{host}/charts"), Some("1.0.0"), None, "");
+            let result = registry
+                .resolve_digest(&source, &RepoCredentials::Anonymous)
+                .await;
+            assert!(
+                matches!(result, Err(RepoError::InvalidUrl { reason, .. }) if reason.contains("egress policy"))
             );
         }
     }

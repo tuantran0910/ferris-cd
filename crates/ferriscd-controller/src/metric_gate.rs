@@ -248,9 +248,16 @@ impl ReqwestMetricTransport {
     ///
     /// [`MetricQueryError::Transport`] when the TLS/HTTP stack cannot be initialized.
     pub fn build() -> Result<Self, MetricQueryError> {
+        crate::impersonation::ensure_crypto_provider();
         let client = reqwest::Client::builder()
             .timeout(METRIC_GATE_QUERY_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .dns_resolver(std::sync::Arc::new(
+                crate::notifications::ssrf::GuardedResolver::new(
+                    crate::notifications::ssrf::EgressPolicy::operator(),
+                ),
+            ))
             .build()
             .map_err(|_| MetricQueryError::Transport)?;
         Ok(Self {
@@ -280,9 +287,13 @@ impl MetricQueryTransport for ReqwestMetricTransport {
                 request.url.trim_end_matches('/'),
                 percent_encode(request.query)
             );
+            let url = reqwest::Url::parse(&url).map_err(|_| MetricQueryError::Transport)?;
+            crate::notifications::ssrf::EgressPolicy::operator()
+                .check_host(url.host_str().unwrap_or_default())
+                .map_err(|_| MetricQueryError::Transport)?;
             let response = self
                 .client
-                .get(&url)
+                .get(url)
                 .timeout(request.timeout)
                 .send()
                 .await
@@ -794,24 +805,20 @@ fn validate_provider_url(
     if url.is_empty() {
         return Err(reject("url must not be empty"));
     }
-    let authority = if let Some(rest) = url.strip_prefix("http://") {
-        rest
-    } else if let Some(rest) = url.strip_prefix("https://") {
-        rest
-    } else {
+    let parsed =
+        reqwest::Url::parse(url).map_err(|_| reject("url must be an absolute endpoint"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
         return Err(reject("url must start with http:// or https://"));
-    };
-    let authority = authority.split('/').next().unwrap_or_default();
-    if authority.is_empty() {
-        return Err(reject("url has no host"));
     }
-    if authority.contains('@') {
+    if !parsed.username().is_empty() || parsed.password().is_some() {
         return Err(reject(
             "url must not embed credentials: a ConfigMap is not a Secret, and the value would be \
              echoed by transport errors",
         ));
     }
-    if let Some(reason) = denied_host(authority) {
+    if let Err(reason) = crate::notifications::ssrf::EgressPolicy::operator()
+        .check_host(parsed.host_str().unwrap_or_default())
+    {
         return Err(reject(&format!(
             "url must name the provider's in-cluster service; a {reason} address is refused \
              (either a typo pointing the query at the controller's own pod, or a request forwarder \
@@ -827,35 +834,6 @@ fn validate_provider_url(
         ));
     }
     Ok(())
-}
-
-/// Why `authority` is an address a metrics provider must never point at, if it is one.
-///
-/// Returns `None` for everything a real in-cluster provider looks like: a DNS name
-/// (`prometheus.monitoring.svc`), an IPv6 service VIP, or a routable IPv4 address.
-fn denied_host(authority: &str) -> Option<&'static str> {
-    // Strip an IPv6 literal's brackets and any `:port`, without ever failing on a malformed value
-    // (a `ConfigMap` entry is untrusted input for the purposes of this function).
-    let host = match authority.strip_prefix('[') {
-        Some(rest) => rest.split(']').next().unwrap_or_default(),
-        None => authority.split(':').next().unwrap_or_default(),
-    };
-    let lower = host.trim().to_ascii_lowercase();
-    if lower == "localhost" || lower.ends_with(".localhost") {
-        return Some("loopback");
-    }
-    let address: std::net::IpAddr = lower.parse().ok()?;
-    if address.is_loopback() {
-        return Some("loopback");
-    }
-    if address.is_unspecified() {
-        return Some("unspecified");
-    }
-    match address {
-        std::net::IpAddr::V4(v4) if v4.is_link_local() => Some("link-local"),
-        std::net::IpAddr::V6(v6) if v6.is_unicast_link_local() => Some("link-local"),
-        _ => None,
-    }
 }
 
 /// Why `ConfigMap/ferriscd-metrics-providers-cm` is unusable.
@@ -2288,6 +2266,12 @@ mod tests {
             "http://127.8.8.8:9090",
             "http://localhost:9090",
             "http://prometheus.localhost:9090",
+            "http://localhost.:9090",
+            "http://metadata.google.internal",
+            "http://100.100.100.200",
+            "http://[fd00:ec2::254]",
+            "http://[::ffff:127.0.0.1]",
+            "http://[64:ff9b::a9fe:a9fe]",
             "http://[::1]:9090",
             "http://0.0.0.0:9090",
             "http://[::]:9090",

@@ -175,10 +175,7 @@ rules:
     verbs: ["create", "patch", "get", "list"]
   {{- end }}
   {{- if .Values.rbac.impersonation.enabled }}
-  # Opt-in ServiceAccount impersonation (`T12.3`). Controller refuses `system:masters`.
-  - apiGroups: [""]
-    resources: ["users", "groups"]
-    verbs: ["impersonate"]
+  # Kubernetes derives the canonical groups for an impersonated ServiceAccount.
   - apiGroups: [""]
     resources: ["serviceaccounts"]
     verbs: ["impersonate"]

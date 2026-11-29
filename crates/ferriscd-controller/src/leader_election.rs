@@ -939,7 +939,7 @@ impl Leadership {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         // The first tick completes immediately; the first renewal happens after one interval.
         ticker.tick().await;
-        let mut last_ok = Instant::now();
+        let mut deadline = tokio::time::Instant::now() + self.elector.config.lost_deadline();
         loop {
             tokio::select! {
                 () = stop.cancelled() => {
@@ -962,10 +962,16 @@ impl Leadership {
                     }
                     return Ok(HoldOutcome::Released);
                 }
+                () = tokio::time::sleep_until(deadline) => {
+                    return Ok(self.renewal_expired());
+                }
                 _ = ticker.tick() => {
-                    match self.elector.renew().await {
-                        Ok(()) => last_ok = Instant::now(),
-                        Err(err) if err.is_lost() => {
+                    match tokio::time::timeout_at(deadline, self.elector.renew()).await {
+                        Err(_) => return Ok(self.renewal_expired()),
+                        Ok(Ok(())) => {
+                            deadline = tokio::time::Instant::now() + self.elector.config.lost_deadline();
+                        }
+                        Ok(Err(err)) if err.is_lost() => {
                             tracing::warn!(
                                 lease = %self.elector.config.lease_name,
                                 error = %err,
@@ -974,21 +980,7 @@ impl Leadership {
                             self.token.cancel();
                             return Ok(HoldOutcome::Lost);
                         }
-                        Err(err) => {
-                            // Tolerate transient API failures, but only until the lease could be
-                            // taken over: after that this replica must stop.
-                            if last_ok.elapsed() >= self.elector.config.lost_deadline() {
-                                tracing::warn!(
-                                    lease = %self.elector.config.lease_name,
-                                    error = %err,
-                                    waited = ?last_ok.elapsed(),
-                                    "leader lease could not be renewed before its deadline; \
-                                     stopping reconciliation and standing by"
-                                );
-                                self.token.cancel();
-                                self.elector.forget();
-                                return Ok(HoldOutcome::Lost);
-                            }
+                        Ok(Err(err)) => {
                             tracing::warn!(
                                 lease = %self.elector.config.lease_name,
                                 error = %err,
@@ -999,6 +991,16 @@ impl Leadership {
                 }
             }
         }
+    }
+
+    fn renewal_expired(&self) -> HoldOutcome {
+        tracing::warn!(
+            lease = %self.elector.config.lease_name,
+            "leader lease could not be renewed before its deadline; stopping reconciliation"
+        );
+        self.token.cancel();
+        self.elector.forget();
+        HoldOutcome::Lost
     }
 }
 
@@ -1174,6 +1176,8 @@ mod tests {
         replaces: Mutex<Vec<String>>,
         /// When set, every call fails with this status code.
         fail_with: AtomicUsize,
+        /// When set, an in-flight renewal never returns.
+        stall_replace: std::sync::atomic::AtomicBool,
     }
 
     impl FakeLeaseApi {
@@ -1317,6 +1321,9 @@ mod tests {
             mut lease: Lease,
         ) -> futures::future::BoxFuture<'a, Result<Lease, kube::Error>> {
             Box::pin(async move {
+                if self.stall_replace.load(Ordering::SeqCst) {
+                    std::future::pending::<()>().await;
+                }
                 match self.code() {
                     0 => {}
                     code => return Err(api_error(code as u16)),
@@ -1826,6 +1833,30 @@ mod tests {
             "the term must last until the lease could be taken over ({deadline:?}), not longer"
         );
         stop.cancel();
+    }
+
+    #[tokio::test]
+    async fn a_stalled_renewal_does_not_outlive_the_lease_deadline() {
+        let api = Arc::new(FakeLeaseApi::default());
+        let config = fast_config("pod-0");
+        let deadline = config.lost_deadline();
+        let election = LeaderElection::new(Arc::new(
+            LeaseElector::new(api.clone(), config).expect("config"),
+        ));
+        let stop = CancellationToken::new();
+        let leadership = election
+            .campaign(&stop)
+            .await
+            .expect("campaign")
+            .expect("leadership");
+        api.stall_replace.store(true, Ordering::SeqCst);
+        let outcome =
+            tokio::time::timeout(deadline + Duration::from_secs(1), leadership.hold(&stop))
+                .await
+                .expect("stalled renewal is bounded")
+                .expect("hold");
+        assert_eq!(outcome, HoldOutcome::Lost);
+        assert!(leadership.token().is_cancelled());
     }
 
     /// Two electors over the same store: exactly one ends up leading, and the other keeps standing

@@ -343,6 +343,8 @@ pub struct ExecutionPolicy {
     pub crd_interval: Duration,
     /// `syncOptions.takeoverFieldManagers`.
     pub takeover_field_managers: Vec<String>,
+    /// Force SSA on the first attempt instead of doing selective conflict recovery.
+    pub server_side_force: bool,
     /// Delete → wait `404` → re-apply pacing.
     pub replace: ReplacePolicy,
 }
@@ -353,6 +355,7 @@ impl Default for ExecutionPolicy {
             crd_timeout: DEFAULT_CRD_ESTABLISH_TIMEOUT,
             crd_interval: DEFAULT_CRD_POLL_INTERVAL,
             takeover_field_managers: Vec::new(),
+            server_side_force: false,
             replace: ReplacePolicy::default(),
         }
     }
@@ -367,6 +370,7 @@ impl ExecutionPolicy {
             crd_timeout: Duration::ZERO,
             crd_interval: Duration::ZERO,
             takeover_field_managers: Vec::new(),
+            server_side_force: false,
             replace: ReplacePolicy {
                 timeout: Duration::ZERO,
                 interval: Duration::ZERO,
@@ -828,7 +832,7 @@ impl<'a> SyncExecutor<'a> {
                         resource,
                         api_resource: &target.api_resource,
                         namespace: namespace.as_deref(),
-                        force: false,
+                        force: self.policy.server_side_force,
                     })
                     .await
                 {
@@ -840,7 +844,7 @@ impl<'a> SyncExecutor<'a> {
                     Err(ReconcileError::Apply {
                         resource: offending,
                         source,
-                    }) => {
+                    }) if !self.policy.server_side_force => {
                         match classify_apply_failure(&source, &self.policy.takeover_field_managers)
                         {
                             Recovery::Propagate => {

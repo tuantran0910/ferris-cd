@@ -143,7 +143,11 @@ impl OperationWriter for AcceptOperations {
 
 struct NoInventory;
 impl InventoryReader for NoInventory {
-    fn read<'a>(&'a self, _app: &'a Application) -> SeamFuture<'a, Vec<LiveResourceState>> {
+    fn read<'a>(
+        &'a self,
+        _app: &'a Application,
+        _traversal: &'a GraphTraversal,
+    ) -> SeamFuture<'a, Vec<LiveResourceState>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }

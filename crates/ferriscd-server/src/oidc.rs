@@ -318,6 +318,8 @@ pub struct OidcConfig {
     /// An optional PEM CA bundle to trust the IdP with, from the `ferriscd.io/secret-type: oidc`
     /// `Secret` (`ca.crt`).
     pub ca_pem: Option<Vec<u8>>,
+    /// Private network allowlist for discovery and JWKS.
+    pub egress: ferriscd_engine::egress::EgressPolicy,
 }
 
 impl std::fmt::Debug for OidcConfig {
@@ -364,6 +366,7 @@ impl Default for OidcConfig {
             http_timeout: DEFAULT_HTTP_TIMEOUT,
             allow_insecure_http: false,
             ca_pem: None,
+            egress: ferriscd_engine::egress::EgressPolicy::strict(),
         }
     }
 }
@@ -1373,6 +1376,7 @@ pub struct DiscoveryDocument {
 pub struct HttpsJwksSource {
     issuer: String,
     allow_insecure_http: bool,
+    egress: ferriscd_engine::egress::EgressPolicy,
     client: reqwest::Client,
     discovery: Arc<Mutex<Option<DiscoveryDocument>>>,
 }
@@ -1405,6 +1409,7 @@ impl HttpsJwksSource {
     /// [`OidcConfigError::InvalidCa`] when the CA bundle is not a PEM certificate,
     /// [`OidcConfigError::InvalidHttpClient`] when the TLS client cannot be built.
     pub fn new(config: &OidcConfig) -> Result<Self, OidcConfigError> {
+        ferriscd_controller::impersonation::ensure_crypto_provider();
         let mut builder = reqwest::Client::builder()
             .timeout(config.http_timeout)
             .connect_timeout(config.http_timeout)
@@ -1412,6 +1417,10 @@ impl HttpsJwksSource {
             // No redirects: a JWKS fetch must not be steerable to another host, and following one
             // would defeat the https-only rule above.
             .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .dns_resolver(Arc::new(ferriscd_engine::egress::GuardedResolver::new(
+                config.egress.clone(),
+            )))
             .user_agent(concat!("ferriscd-server/", env!("CARGO_PKG_VERSION")));
         if let Some(pem) = config.ca_pem.as_deref() {
             let certificates = reqwest::Certificate::from_pem_bundle(pem)
@@ -1429,6 +1438,7 @@ impl HttpsJwksSource {
         Ok(Self {
             issuer: config.issuer.clone(),
             allow_insecure_http: config.allow_insecure_http,
+            egress: config.egress.clone(),
             client,
             discovery: Arc::new(Mutex::new(None)),
         })
@@ -1446,6 +1456,7 @@ impl JwksSource for HttpsJwksSource {
         let client = self.client.clone();
         let issuer = self.issuer.clone();
         let allow_insecure_http = self.allow_insecure_http;
+        let egress = self.egress.clone();
         let slot = Arc::clone(&self.discovery);
         Box::pin(async move {
             let memoized = {
@@ -1455,13 +1466,16 @@ impl JwksSource for HttpsJwksSource {
             let discovery = match memoized {
                 Some(document) => document,
                 None => {
-                    let document = fetch_discovery(&client, &issuer, allow_insecure_http).await?;
+                    let document =
+                        fetch_discovery(&client, &issuer, allow_insecure_http, &egress).await?;
                     let mut guard = slot.lock().unwrap_or_else(PoisonError::into_inner);
                     *guard = Some(document.clone());
                     document
                 }
             };
-            let document = fetch_json(&client, &discovery.jwks_uri, MAX_JWKS_BYTES)
+            let url = checked_oidc_url(&egress, &discovery.jwks_uri, allow_insecure_http)
+                .map_err(OidcError::Jwks)?;
+            let document = fetch_json(&client, url, MAX_JWKS_BYTES)
                 .await
                 .map_err(OidcError::Jwks)?;
             JwkSet::parse_json(&document)
@@ -1474,9 +1488,15 @@ async fn fetch_discovery(
     client: &reqwest::Client,
     issuer: &str,
     allow_insecure_http: bool,
+    egress: &ferriscd_engine::egress::EgressPolicy,
 ) -> Result<DiscoveryDocument, OidcError> {
-    let url = format!("{issuer}/.well-known/openid-configuration");
-    let document = fetch_json(client, &url, MAX_DISCOVERY_BYTES)
+    let url = checked_oidc_url(
+        egress,
+        &format!("{issuer}/.well-known/openid-configuration"),
+        allow_insecure_http,
+    )
+    .map_err(OidcError::Discovery)?;
+    let document = fetch_json(client, url, MAX_DISCOVERY_BYTES)
         .await
         .map_err(OidcError::Discovery)?;
     validate_discovery(&document, issuer, allow_insecure_http)
@@ -1540,11 +1560,28 @@ fn validate_discovery(
     })
 }
 
+pub(crate) fn checked_oidc_url(
+    policy: &ferriscd_engine::egress::EgressPolicy,
+    raw: &str,
+    local_http: bool,
+) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw)
+        .map_err(|_| "the identity provider endpoint is not an absolute URL".to_owned())?;
+    policy.check_url(&url, local_http).map_err(|reason| {
+        format!("identity provider endpoint blocked by egress policy ({reason})")
+    })?;
+    Ok(url)
+}
+
 /// Reads one JSON document with a hard size bound.
 ///
 /// `bytes()` would allocate whatever the peer sends (and a chunked response declares no length), so
 /// the body is assembled from a byte stream that stops at `cap`.
-async fn fetch_json(client: &reqwest::Client, url: &str, cap: usize) -> Result<Vec<u8>, String> {
+async fn fetch_json(
+    client: &reqwest::Client,
+    url: reqwest::Url,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
     let response = client
         .get(url)
         .send()

@@ -806,10 +806,8 @@ async fn run_until_with_readiness(
         .map(|l| (*l).to_owned())
         .collect();
     let readiness = controllers.wait_until_ready();
-    // `T18.2`: start the opt-in supervisor before the reconcile pumps run, so the first metadata
-    // event can be delivered as soon as an `Application` has completed its list. It is spawned with
-    // the same `stop` token, so a lost lease or a `SIGTERM` stops the watches with everything else.
-    let drift_task = match (config.drift_watcher.enabled, drift) {
+    // Drive the supervisor inside the term; dropping a lost term also drops its watches.
+    let drift_watcher = match (config.drift_watcher.enabled, drift) {
         (true, Some(runtime)) => match controllers.drift_triggers() {
             Some(triggers) => {
                 let channels = Arc::new(triggers.clone().with_metrics(runtime.metrics.clone()));
@@ -822,7 +820,7 @@ async fn run_until_with_readiness(
                     config.shard,
                     runtime.metrics,
                 );
-                Some(tokio::spawn(watcher.run(stop.clone())))
+                Some(watcher)
             }
             // Enabled but unwired: a construction bug, never a silent downgrade.
             None => {
@@ -919,15 +917,12 @@ async fn run_until_with_readiness(
     // streams are polled. The pump is what ends the work, exactly as before (a graceful shutdown
     // stops every controller, so every stream ends).
     //
-    // `T18.2`: the drift supervisor joins them. It ends when `stop` is cancelled (it is the same
-    // token), so it can never hold shutdown open, and a panicking supervisor is reported instead of
-    // aborting the drain.
+    // `T18.2`: the drift supervisor exits on the same cancellation signal and joins its watches.
+    let watch_stop = stop.clone();
     let work = async move {
         let drift = async move {
-            if let Some(task) = drift_task
-                && let Err(err) = task.await
-            {
-                tracing::warn!(error = %err, "the drift watcher task ended abnormally");
+            if let Some(watcher) = drift_watcher {
+                watcher.run(watch_stop).await;
             }
         };
         let ((), (), ()) = tokio::join!(drive, readiness, drift);

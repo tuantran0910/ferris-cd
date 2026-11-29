@@ -109,6 +109,7 @@ pub struct GraphTraversal {
     listings: Mutex<BTreeMap<ListKey, Arc<Vec<ListedNode>>>>,
     issued: AtomicUsize,
     exhausted: AtomicBool,
+    pub(crate) cluster_access: std::sync::OnceLock<crate::kube::GraphAccess>,
 }
 
 impl Default for GraphTraversal {
@@ -127,6 +128,7 @@ impl GraphTraversal {
             listings: Mutex::new(BTreeMap::new()),
             issued: AtomicUsize::new(0),
             exhausted: AtomicBool::new(false),
+            cluster_access: std::sync::OnceLock::new(),
         }
     }
 
@@ -445,8 +447,12 @@ pub struct LiveResourceState {
 /// **On demand, never an informer** (ADR-004): a request costs one scoped read per inventory key on
 /// the destination cluster and nothing is cached between requests.
 pub trait InventoryReader: Send + Sync + 'static {
-    /// Reads every key of `app.status.inventory` for `app`.
-    fn read<'a>(&'a self, app: &'a Application) -> SeamFuture<'a, Vec<LiveResourceState>>;
+    /// Authorizes and reads the app's inventory, preparing the same identity for graph listings.
+    fn read<'a>(
+        &'a self,
+        app: &'a Application,
+        traversal: &'a GraphTraversal,
+    ) -> SeamFuture<'a, Vec<LiveResourceState>>;
 }
 
 /// One child discovered by `metadata.ownerReferences` traversal.
@@ -605,6 +611,7 @@ pub struct AppState {
     pub auth_config: PublicAuthConfig,
     /// `T19.2` optional server-side (BFF) session flow. `None` = the SPA does its own PKCE flow.
     pub bff: Option<Arc<crate::auth_bff::BffState>>,
+    pub(crate) sse_limits: Arc<SseLimits>,
     /// `T14.4` / `T17.1` live-reloading project-scoped authorization policy store (empty = deny
     /// every authenticated caller).
     pub rbac: RbacPolicyStore,
@@ -622,6 +629,64 @@ pub struct AppState {
     /// non-blocking file/webhook sinks.
     pub audit: AuditLogger,
 }
+
+pub(crate) struct SseLimits {
+    global: usize,
+    per_subject: usize,
+    active: Mutex<ActiveStreams>,
+}
+
+#[derive(Default)]
+struct ActiveStreams {
+    total: usize,
+    subjects: BTreeMap<Option<Arc<str>>, usize>,
+}
+
+pub(crate) struct SsePermit {
+    limits: Arc<SseLimits>,
+    subject: Option<Arc<str>>,
+}
+
+impl SseLimits {
+    pub(crate) fn acquire(
+        self: &Arc<Self>,
+        subject: Option<Arc<str>>,
+    ) -> Result<SsePermit, ApiError> {
+        let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
+        let subject_total = active.subjects.get(&subject).copied().unwrap_or(0);
+        if subject_total >= self.per_subject || active.total >= self.global {
+            return Err(ApiError::too_many_requests("too many application streams"));
+        }
+        active.total += 1;
+        *active.subjects.entry(subject.clone()).or_default() += 1;
+        Ok(SsePermit {
+            limits: self.clone(),
+            subject,
+        })
+    }
+}
+
+impl Drop for SsePermit {
+    fn drop(&mut self) {
+        let mut active = self
+            .limits
+            .active
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        active.total -= 1;
+        if let Some(count) = active.subjects.get_mut(&self.subject) {
+            *count -= 1;
+            if *count == 0 {
+                active.subjects.remove(&self.subject);
+            }
+        }
+    }
+}
+
+/// Default number of application streams per API process.
+pub const DEFAULT_SSE_GLOBAL_LIMIT: usize = 256;
+/// Default number of application streams per authenticated subject per API process.
+pub const DEFAULT_SSE_SUBJECT_LIMIT: usize = 8;
 
 impl fmt::Debug for AppState {
     /// Never prints a webhook secret, an application object, or a diff: this type is cloned into
@@ -676,6 +741,11 @@ impl AppState {
             identities: Arc::new(IdentityCache::default()),
             auth_config: PublicAuthConfig::default(),
             bff: None,
+            sse_limits: Arc::new(SseLimits {
+                global: DEFAULT_SSE_GLOBAL_LIMIT,
+                per_subject: DEFAULT_SSE_SUBJECT_LIMIT,
+                active: Mutex::new(ActiveStreams::default()),
+            }),
             rbac: RbacPolicyStore::empty(),
             rbac_namespace: crate::rbac::DEFAULT_RBAC_NAMESPACE.to_owned(),
             webhooks,
@@ -684,6 +754,17 @@ impl AppState {
             fan_out,
             audit: AuditLogger::default(),
         }
+    }
+
+    /// Sets per-process and per-subject concurrent application stream limits.
+    #[must_use]
+    pub fn with_sse_limits(mut self, global: usize, per_subject: usize) -> Self {
+        self.sse_limits = Arc::new(SseLimits {
+            global,
+            per_subject,
+            active: Mutex::new(ActiveStreams::default()),
+        });
+        self
     }
 
     /// Replaces the webhook configuration (and rebuilds the fan-out around it).
