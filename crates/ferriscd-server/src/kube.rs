@@ -1885,7 +1885,7 @@ mod tests {
         let clusters = Arc::new(ClusterManager::new(
             in_cluster,
             "ferriscd-system",
-            options.clone(),
+            options,
             Arc::new(KubeClusterBuilder::new(options)),
         ));
         let reader = KubeInventoryReader::new(
