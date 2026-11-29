@@ -1708,8 +1708,10 @@ async fn reconcile_gate(
     let api = ctx.apps_api_for(app);
     let inner_ctx = ctx.clone();
 
+    let cleanup_key = key.clone();
     let result = finalizer::finalizer(&api, FINALIZER, app.clone(), move |event| {
         let ctx = inner_ctx.clone();
+        let cleanup_key = cleanup_key.clone();
         async move {
             match event {
                 Event::Apply(object) => {
@@ -1717,8 +1719,21 @@ async fn reconcile_gate(
                         .await
                 }
                 Event::Cleanup(object) => {
-                    cleanup_once_with_events(&object, ctx.pipeline(), ctx.status(), ctx.events())
-                        .await
+                    let released = cleanup_once_with_events(
+                        &object,
+                        ctx.pipeline(),
+                        ctx.status(),
+                        ctx.events(),
+                    )
+                    .await;
+                    // The object is gone once the finalizer is released, so its backoff entry would
+                    // otherwise outlive it forever (a slow leak across create/delete churn).
+                    if released.is_ok() {
+                        // `Ok` from the delete branch means the finalizer was released (a retained
+                        // finalizer returns `Err`), so the object is going away.
+                        ctx.backoff().reset(&cleanup_key);
+                    }
+                    released
                 }
             }
         }
