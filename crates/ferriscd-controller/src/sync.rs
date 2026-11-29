@@ -934,7 +934,7 @@ impl InventorySyncPipeline {
     /// Wires the Prometheus recorder (`T15.1`).
     ///
     /// Without one the pipeline behaves exactly as before: no allocation, no lock, no metric. The
-    /// recorder observes the Git fetch duration ([`Self::fetch_desired`]) and bridges the render
+    /// recorder observes the Git fetch duration (`Self::fetch_desired`) and bridges the render
     /// cache's existing counters — the pipeline does not keep its own copy of any of them.
     #[must_use]
     pub fn with_metrics(mut self, metrics: crate::metrics::Metrics) -> Self {
@@ -951,8 +951,8 @@ impl InventorySyncPipeline {
 
     /// Selects what the ownership stamp writes (`T18.1`).
     ///
-    /// [`StampOptions::tracking_id_only`] (the default) stamps the `ferriscd.io/tracking-id`
-    /// annotation only. [`StampOptions::with_drift_labels`] additionally stamps the
+    /// `StampOptions::tracking_id_only` (the default) stamps the `ferriscd.io/tracking-id`
+    /// annotation only. `StampOptions::with_drift_labels` additionally stamps the
     /// `ferriscd.io/managed-by` and `ferriscd.io/app-hash` labels, which is what lets a
     /// label-scoped `DriftWatcher` filter server-side (`T18.2`, `--enable-drift-watcher`).
     #[must_use]
@@ -4281,9 +4281,9 @@ fn status_inventory(app: &Application) -> Result<Inventory, ReconcileError> {
 ///
 /// A present operation used to mean "manual, forever": nothing consumed it, so one request kept
 /// every later reconcile executing (and, through the API, made every later sync/rollback a
-/// conflict). [`Pipeline::consume_operation`] now clears the annotation once a pass has settled, so
+/// conflict). `Pipeline::consume_operation` now clears the annotation once a pass has settled, so
 /// "present" really means "pending": the request is honoured **once**, by the pass
-/// [`honoured_operation`] identifies.
+/// `honoured_operation` identifies.
 #[must_use]
 pub fn manual_operation(app: &Application) -> bool {
     honoured_operation(app).is_some()
@@ -4715,6 +4715,43 @@ fn plan_requeue(
     hint: Option<Duration>,
     window: Option<Duration>,
 ) -> Duration {
+    plan_requeue_with(
+        execute,
+        pending,
+        health,
+        app,
+        hint,
+        window,
+        crate::controller::jitter_unit(),
+    )
+}
+
+/// `plan_requeue` at the neutral jitter draw (`0.5` ⇒ multiplier `1.0`), for tests that assert
+/// the schedule itself rather than its spread.
+#[cfg(test)]
+fn plan_requeue_neutral(
+    execute: bool,
+    pending: usize,
+    health: HealthStatus,
+    app: &Application,
+    hint: Option<Duration>,
+    window: Option<Duration>,
+) -> Duration {
+    plan_requeue_with(execute, pending, health, app, hint, window, 0.5)
+}
+
+/// [`plan_requeue`] with an explicit jitter draw in `[0, 1)` (deterministic test seam).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+fn plan_requeue_with(
+    execute: bool,
+    pending: usize,
+    health: HealthStatus,
+    app: &Application,
+    hint: Option<Duration>,
+    window: Option<Duration>,
+    jitter: f64,
+) -> Duration {
     let configured = Duration::from_secs(u64::from(app.spec.requeue_after_seconds));
     // A blocked window is the tightest bound there is: a pass blocked now must be re-evaluated at
     // the instant the window closes, and never later.
@@ -4734,7 +4771,21 @@ fn plan_requeue(
     if health == HealthStatus::Progressing {
         return bound(PROGRESSING_REQUEUE.min(configured));
     }
-    bound(configured)
+    // Only the steady-state interval is jittered: it is the one that repeats forever on an idle
+    // fleet, so 250 applications that started together would otherwise poll in the same instant.
+    // The pending, converging and window-boundary paths stay exact — a pass waiting on a CRD, a
+    // rollout, or an about-to-close window must wake at the instant it computed, not a spread one.
+    bound(jittered(configured, jitter))
+}
+
+/// Spreads `delay` by ±[`REQUEUE_JITTER`] around itself, clamped to never reach zero.
+///
+/// Deterministic in `jitter`, so a test can assert the exact bounds; production passes an OS draw.
+fn jittered(delay: Duration, jitter: f64) -> Duration {
+    let span = crate::controller::REQUEUE_JITTER;
+    // Map the draw from `[0, 1)` onto the symmetric multiplier `[1 - span, 1 + span)`.
+    let scale = 1.0 - span + 2.0 * span * jitter.clamp(0.0, 1.0);
+    delay.mul_f64(scale)
 }
 
 /// The per-source pins a pass must honour for a multi-source `Application` (`T20.1`).
@@ -4993,6 +5044,21 @@ mod tests {
     // ---------------------------------------------------------------------
     // Fixtures
     // ---------------------------------------------------------------------
+
+    /// Asserts a settled requeue is `seconds` spread by the documented ±[`REQUEUE_JITTER`].
+    ///
+    /// The steady-state interval is intentionally jittered, so an end-to-end pass cannot predict
+    /// the exact duration; it must still land inside the symmetric bound around the configured one.
+    fn assert_settled_requeue(actual: Option<Duration>, seconds: u64) {
+        let expected = Duration::from_secs(seconds);
+        let low = expected.mul_f64(1.0 - crate::controller::REQUEUE_JITTER);
+        let high = expected.mul_f64(1.0 + crate::controller::REQUEUE_JITTER);
+        let actual = actual.expect("a settled pass requeues");
+        assert!(
+            actual >= low && actual <= high,
+            "settled requeue {actual:?} must be within [{low:?}, {high:?}] for {seconds}s"
+        );
+    }
 
     /// Scripted API server: live objects keyed by canonical GKNN.
     #[derive(Default)]
@@ -7792,7 +7858,7 @@ spec:
         );
         // There is no next transition (the schedule can never fire), so the pass falls back to its
         // configured interval instead of inventing a boundary.
-        assert_eq!(outcome.requeue, Some(Duration::from_secs(180)));
+        assert_settled_requeue(outcome.requeue, 180);
 
         // The same pass with a project that has no windows applies normally: the gate is the only
         // difference.
@@ -10674,13 +10740,8 @@ spec:
         let state = fourth.operation_state.clone().expect("state");
         assert_eq!(state.phase, OperationPhase::Succeeded);
         assert_eq!(state.sync_phase, Some(SyncPhase::Succeeded));
-        assert_eq!(
-            fourth.requeue,
-            Some(Duration::from_secs(u64::from(
-                DEFAULT_REQUEUE_AFTER_SECONDS
-            ))),
-            "a finished operation falls back to the drift-detection interval, not the 5 s wave one"
-        );
+        // A finished operation falls back to the drift-detection interval, not the 5 s wave one.
+        assert_settled_requeue(fourth.requeue, u64::from(DEFAULT_REQUEUE_AFTER_SECONDS));
         assert_eq!(
             fourth.reason, REASON_SYNC_SUCCEEDED,
             "the last wave completes the sync: {}",
@@ -13677,11 +13738,7 @@ spec:
             Inventory::new(),
         );
         assert_eq!(complete.reason, REASON_SYNC_SUCCEEDED);
-        assert_eq!(
-            complete.requeue,
-            Some(Duration::from_secs(600)),
-            "a settled sync honors spec.requeueAfterSeconds"
-        );
+        assert_settled_requeue(complete.requeue, 600);
         let sync = complete.sync.as_ref().unwrap();
         assert_eq!(sync.status, SyncStatus::Synced);
         assert_eq!(
@@ -13778,13 +13835,7 @@ spec:
             "the skip reason must be explained: {}",
             outcome.message
         );
-        assert_eq!(
-            outcome.requeue,
-            Some(Duration::from_secs(u64::from(
-                DEFAULT_REQUEUE_AFTER_SECONDS
-            ))),
-            "a skipped pass requeues on the spec interval, not the pending one"
-        );
+        assert_settled_requeue(outcome.requeue, u64::from(DEFAULT_REQUEUE_AFTER_SECONDS));
         let sync = outcome.sync.expect("sync state");
         assert_eq!(
             sync.status,
@@ -14182,12 +14233,7 @@ spec:
             health.message
         );
         // Degraded is settled: a faster poll cannot change it, so the full interval is used.
-        assert_eq!(
-            outcome.requeue,
-            Some(Duration::from_secs(u64::from(
-                DEFAULT_REQUEUE_AFTER_SECONDS
-            )))
-        );
+        assert_settled_requeue(outcome.requeue, u64::from(DEFAULT_REQUEUE_AFTER_SECONDS));
     }
 
     #[tokio::test]
@@ -14227,10 +14273,10 @@ spec:
                 .and_then(|health| health.message.clone()),
             Some("all 1 resource(s) are healthy".to_owned())
         );
-        assert_eq!(
-            outcome.requeue,
-            Some(Duration::from_secs(300)),
-            "a settled Application uses spec.requeueAfterSeconds"
+        let requeue = outcome.requeue.expect("a settled pass requeues");
+        assert!(
+            requeue >= Duration::from_secs(270) && requeue <= Duration::from_secs(330),
+            "a settled Application uses spec.requeueAfterSeconds spread by bounded jitter, got {requeue:?}"
         );
     }
 
@@ -14240,16 +14286,16 @@ spec:
         let mut app = application("https://example.com/repo.git", ".", "payments");
         app.spec.requeue_after_seconds = 180;
         assert_eq!(
-            plan_requeue(true, 2, HealthStatus::Healthy, &app, None, None),
+            plan_requeue_neutral(true, 2, HealthStatus::Healthy, &app, None, None),
             PENDING_REQUEUE,
             "a deferred CRD/namespace is retried quickly regardless of health"
         );
         assert_eq!(
-            plan_requeue(true, 0, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(true, 0, HealthStatus::Progressing, &app, None, None),
             PROGRESSING_REQUEUE
         );
         assert_eq!(
-            plan_requeue(false, 0, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(false, 0, HealthStatus::Progressing, &app, None, None),
             PROGRESSING_REQUEUE,
             "a skipped pass still polls fast while a rollout converges"
         );
@@ -14261,7 +14307,7 @@ spec:
             HealthStatus::Unknown,
         ] {
             assert_eq!(
-                plan_requeue(true, 0, settled, &app, None, None),
+                plan_requeue_neutral(true, 0, settled, &app, None, None),
                 Duration::from_secs(180),
                 "{settled:?} is settled"
             );
@@ -14270,11 +14316,11 @@ spec:
         // The progressing interval never *lengthens* an operator's explicit faster interval.
         app.spec.requeue_after_seconds = 3;
         assert_eq!(
-            plan_requeue(true, 0, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(true, 0, HealthStatus::Progressing, &app, None, None),
             Duration::from_secs(3)
         );
         assert_eq!(
-            plan_requeue(true, 1, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(true, 1, HealthStatus::Progressing, &app, None, None),
             PENDING_REQUEUE,
             "a pending dependency outranks the health interval"
         );
@@ -14283,19 +14329,19 @@ spec:
         app.spec.requeue_after_seconds = 180;
         let boundary = Some(Duration::from_secs(45));
         assert_eq!(
-            plan_requeue(false, 0, HealthStatus::Healthy, &app, None, boundary),
+            plan_requeue_neutral(false, 0, HealthStatus::Healthy, &app, None, boundary),
             Duration::from_secs(45),
             "a blocked pass wakes at the window boundary, not on its periodic interval"
         );
         // While converging, the shorter of the two wins: a 10 s health poll is still a 10 s poll
         // when the window closes in 45 s, and a 10 s window boundary shortens the health poll.
         assert_eq!(
-            plan_requeue(false, 0, HealthStatus::Progressing, &app, None, boundary),
+            plan_requeue_neutral(false, 0, HealthStatus::Progressing, &app, None, boundary),
             PROGRESSING_REQUEUE,
             "the boundary never lengthens the converging interval"
         );
         assert_eq!(
-            plan_requeue(
+            plan_requeue_neutral(
                 false,
                 0,
                 HealthStatus::Progressing,
@@ -14307,13 +14353,13 @@ spec:
             "a boundary inside the converging interval shortens it"
         );
         assert_eq!(
-            plan_requeue(true, 0, HealthStatus::Healthy, &app, None, boundary),
+            plan_requeue_neutral(true, 0, HealthStatus::Healthy, &app, None, boundary),
             Duration::from_secs(45),
             "the next window transition is also a wake-up point: automation must re-evaluate a \
              settled pass exactly when a deny window is about to open"
         );
         assert_eq!(
-            plan_requeue(
+            plan_requeue_neutral(
                 false,
                 0,
                 HealthStatus::Healthy,
@@ -14325,7 +14371,7 @@ spec:
             "an operation hint never sleeps past the boundary either"
         );
         assert_eq!(
-            plan_requeue(
+            plan_requeue_neutral(
                 false,
                 0,
                 HealthStatus::Healthy,
@@ -14337,6 +14383,64 @@ spec:
             "a shorter hint still wins (min, not override)"
         );
         app.spec.requeue_after_seconds = 3;
+    }
+
+    /// The steady-state interval is the only path that spreads its delay (`AUD-020`).
+    #[test]
+    fn plan_requeue_jitters_only_the_steady_state_interval() {
+        use crate::controller::REQUEUE_JITTER;
+        let mut app = application("https://example.com/repo.git", ".", "payments");
+        app.spec.requeue_after_seconds = 180;
+        let configured = Duration::from_secs(180);
+        let low = configured.mul_f64(1.0 - REQUEUE_JITTER);
+        let high = configured.mul_f64(1.0 + REQUEUE_JITTER);
+
+        // Every draw lands inside the symmetric bound, and the extremes are the bound itself.
+        for draw in [0.0, 0.13, 0.5, 0.87, 0.999_999] {
+            let delay = plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, draw);
+            assert!(
+                delay >= low && delay <= high,
+                "{draw} -> {delay:?} out of bounds"
+            );
+        }
+        assert_eq!(
+            plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 0.0),
+            low
+        );
+        assert_eq!(
+            plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 1.0),
+            high
+        );
+
+        // Two applications drawn independently no longer agree to the millisecond.
+        let a = plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 0.1);
+        let b = plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 0.9);
+        assert_ne!(a, b, "the point of the jitter is that they differ");
+
+        // A pending dependency, a converging rollout, and a window boundary stay exact: those passes
+        // are waiting on an event, not on a timer, so a spread delay would hide the instant it fires.
+        for draw in [0.0, 0.5, 1.0] {
+            assert_eq!(
+                plan_requeue_with(true, 2, HealthStatus::Healthy, &app, None, None, draw),
+                PENDING_REQUEUE
+            );
+            assert_eq!(
+                plan_requeue_with(false, 0, HealthStatus::Progressing, &app, None, None, draw),
+                PROGRESSING_REQUEUE
+            );
+            assert_eq!(
+                plan_requeue_with(
+                    false,
+                    0,
+                    HealthStatus::Healthy,
+                    &app,
+                    None,
+                    Some(Duration::from_secs(45)),
+                    draw
+                ),
+                Duration::from_secs(45)
+            );
+        }
     }
 
     #[test]

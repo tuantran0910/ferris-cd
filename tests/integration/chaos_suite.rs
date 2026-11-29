@@ -739,6 +739,18 @@ fn kube_status_error(code: u16, reason: &str, message: &str) -> kube::Error {
     )
 }
 
+/// Asserts a retryable backoff stays inside its documented equal-jitter bounds.
+///
+/// The retry delay is intentionally spread into `[0.5d, 1.0d]` so a fleet that failed together does
+/// not retry in lock-step, so the schedule is a bound rather than an exact instant.
+fn assert_backoff_within_jitter(expected: Duration, actual: Duration, attempt: usize) {
+    let low = expected.mul_f64(0.5);
+    assert!(
+        actual <= expected && actual >= low,
+        "attempt {attempt}: backoff {actual:?} must be within [{low:?}, {expected:?}]"
+    );
+}
+
 fn inventory_keys(status: &ApplicationStatus) -> Vec<String> {
     status
         .inventory
@@ -1320,10 +1332,7 @@ async fn chaos_hermetic_git_outage_never_prunes_and_recovers_automatically() {
             FailureClass::Retryable,
             "attempt {attempt}: Git outage must be classified Retryable"
         );
-        assert_eq!(
-            delay, *expected_delay,
-            "attempt {attempt}: exponential backoff mismatch"
-        );
+        assert_backoff_within_jitter(*expected_delay, delay, attempt);
 
         let st = cluster.status().expect("status patched on Git outage");
         assert_ready_status(&st, ConditionStatus::False, "during Git outage");
@@ -1753,10 +1762,7 @@ async fn chaos_hermetic_k8s_api_rate_limit_and_503_backoff_and_recovery() {
             FailureClass::Retryable,
             "attempt {attempt}: 429/503 API error must be Retryable, got {err:?}"
         );
-        assert_eq!(
-            delay, *expected_delay,
-            "attempt {attempt}: backoff sequence must double and cap at RETRY_MAX_DELAY"
-        );
+        assert_backoff_within_jitter(*expected_delay, delay, attempt);
         match attempt {
             0 | 1 => assert!(matches!(*err, ReconcileError::Live(_)), "got {err:?}"),
             2 | 3 => assert!(matches!(*err, ReconcileError::Diff(_)), "got {err:?}"),
