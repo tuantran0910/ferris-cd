@@ -335,12 +335,19 @@ struct ResolvedKey {
     credentials: [u8; 32],
 }
 
-/// One cached revision resolution and when it was stored.
+/// One cached revision resolution and when it was fetched/stored.
 #[derive(Debug, Clone)]
 struct ResolvedEntry {
     resolved: ResolvedRevision,
+    /// Instant immediately before the Git RPC started. A fresh request only reuses an entry whose
+    /// RPC started at or after the fresh request began (strict linearizability).
+    fetched_at: Instant,
+    /// Instant the resolution completed and was published into the cache.
     stored_at: Instant,
 }
+
+/// Entry count above which [`RepoCache`] opportunistically sweeps expired revision resolutions.
+const MAX_RESOLVED_ENTRIES: usize = 1024;
 
 /// Hashes the credential material so it can key a cache without being retained.
 ///
@@ -424,6 +431,46 @@ impl RepoCache {
         &self.config
     }
 
+    fn resolve_key(src: &GitSource, creds: &RepoCredentials) -> ResolvedKey {
+        ResolvedKey {
+            repo: normalize_repo_url(&src.repo_url),
+            revision: src.target_revision.clone(),
+            credentials: fingerprint_credentials(creds),
+        }
+    }
+
+    fn resolve_lock_for(&self, key: &ResolvedKey) -> Arc<AsyncMutex<()>> {
+        match self.resolve_locks.get(key) {
+            Some(existing) => Arc::clone(existing.value()),
+            None => Arc::clone(
+                self.resolve_locks
+                    .entry(key.clone())
+                    .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+                    .value(),
+            ),
+        }
+    }
+
+    fn store_resolved(&self, key: ResolvedKey, resolved: ResolvedRevision, fetched_at: Instant) {
+        self.resolved.insert(
+            key,
+            ResolvedEntry {
+                resolved,
+                fetched_at,
+                stored_at: Instant::now(),
+            },
+        );
+        if self.resolved.len() > MAX_RESOLVED_ENTRIES {
+            let ttl = self.config.resolve_ttl;
+            self.resolved
+                .retain(|_, entry| entry.stored_at.elapsed() < ttl);
+        }
+        if self.resolve_locks.len() > MAX_RESOLVED_ENTRIES {
+            self.resolve_locks
+                .retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
+    }
+
     /// Resolves `src.target_revision` to a canonical commit SHA.
     ///
     /// Coalesced through a short TTL ([`RepoCacheConfig::resolve_ttl`]) because this is the Git
@@ -437,11 +484,7 @@ impl RepoCache {
         if self.config.resolve_ttl.is_zero() {
             return self.client.resolve_revision(src, creds).await;
         }
-        let key = ResolvedKey {
-            repo: normalize_repo_url(&src.repo_url),
-            revision: src.target_revision.clone(),
-            credentials: fingerprint_credentials(creds),
-        };
+        let key = Self::resolve_key(src, creds);
         if let Some(hit) = self.resolved.get(&key)
             && hit.stored_at.elapsed() < self.config.resolve_ttl
         {
@@ -450,55 +493,49 @@ impl RepoCache {
         // Single-flight: serialize the miss on a lock owned by this exact key, then re-check, so a
         // burst of reconciles for one commit performs exactly one Git round-trip without waiting
         // behind an unrelated (or much slower) checkout of the same repository.
-        let resolve_lock = match self.resolve_locks.get(&key) {
-            Some(existing) => Arc::clone(existing.value()),
-            None => Arc::clone(
-                self.resolve_locks
-                    .entry(key.clone())
-                    .or_insert_with(|| Arc::new(AsyncMutex::new(())))
-                    .value(),
-            ),
-        };
+        let resolve_lock = self.resolve_lock_for(&key);
         let _guard = resolve_lock.lock_owned().await;
         if let Some(hit) = self.resolved.get(&key)
             && hit.stored_at.elapsed() < self.config.resolve_ttl
         {
             return Ok(hit.resolved.clone());
         }
+        let fetched_at = Instant::now();
         let resolved = self.client.resolve_revision(src, creds).await?;
-        self.resolved.insert(
-            key,
-            ResolvedEntry {
-                resolved: resolved.clone(),
-                stored_at: Instant::now(),
-            },
-        );
+        self.store_resolved(key, resolved.clone(), fetched_at);
         Ok(resolved)
     }
 
     /// Resolves a revision, bypassing and refreshing the TTL cache.
     ///
-    /// A hard refresh (`ferriscd.io/refresh`, a webhook) must never be answered from a value the
-    /// cache stored up to a TTL earlier.
+    /// A hard refresh (`ferriscd.io/refresh`, a webhook, or a manual sync) must never be answered
+    /// from an RPC that began before this call started: two independent overlapping refreshes
+    /// therefore never share a pre-request SHA. Callers that queue on the per-key lock *before* a
+    /// waiting RPC starts still coalesce into that one RPC (at most one in-flight + one coalesced
+    /// RPC for an arbitrary burst), and holding the per-key lock prevents an older in-flight
+    /// [`Self::resolve_revision`] from overwriting a newer fresh answer.
     pub async fn resolve_revision_fresh(
         &self,
         src: &GitSource,
         creds: &RepoCredentials,
     ) -> Result<ResolvedRevision, RepoError> {
-        let resolved = self.client.resolve_revision(src, creds).await?;
-        if !self.config.resolve_ttl.is_zero() {
-            self.resolved.insert(
-                ResolvedKey {
-                    repo: normalize_repo_url(&src.repo_url),
-                    revision: src.target_revision.clone(),
-                    credentials: fingerprint_credentials(creds),
-                },
-                ResolvedEntry {
-                    resolved: resolved.clone(),
-                    stored_at: Instant::now(),
-                },
-            );
+        if self.config.resolve_ttl.is_zero() {
+            return self.client.resolve_revision(src, creds).await;
         }
+        let key = Self::resolve_key(src, creds);
+        let requested_at = Instant::now();
+        let resolve_lock = self.resolve_lock_for(&key);
+        let _guard = resolve_lock.lock_owned().await;
+        // Strict linearizability: only reuse a resolution whose Git RPC actually started at or
+        // after this fresh call began.
+        if let Some(hit) = self.resolved.get(&key)
+            && hit.fetched_at >= requested_at
+        {
+            return Ok(hit.resolved.clone());
+        }
+        let fetched_at = Instant::now();
+        let resolved = self.client.resolve_revision(src, creds).await?;
+        self.store_resolved(key, resolved.clone(), fetched_at);
         Ok(resolved)
     }
 
@@ -724,6 +761,9 @@ impl RepoCache {
             .retain(|_, lock| Arc::strong_count(lock) > 1);
         self.resolve_locks
             .retain(|_, lock| Arc::strong_count(lock) > 1);
+        let resolve_ttl = self.config.resolve_ttl;
+        self.resolved
+            .retain(|_, entry| entry.stored_at.elapsed() < resolve_ttl);
 
         if removals.is_empty() {
             return Ok(report);
@@ -1607,6 +1647,235 @@ mod tests {
                 .expect("resolve");
         }
         assert_eq!(client.resolves.load(Ordering::SeqCst), 3);
+    }
+
+    /// Deterministic `GitClient` whose `resolve_revision` can pause on a gate so concurrent
+    /// single-flight and stale-overwrite ordering can be verified without timing races.
+    struct GatedResolveClient {
+        resolves: AtomicUsize,
+        responses: Mutex<std::collections::VecDeque<String>>,
+        entered: tokio::sync::Notify,
+        release: tokio::sync::Notify,
+        gate_first: std::sync::atomic::AtomicBool,
+    }
+
+    impl GatedResolveClient {
+        fn new(responses: impl IntoIterator<Item = &'static str>) -> Self {
+            Self {
+                resolves: AtomicUsize::new(0),
+                responses: Mutex::new(responses.into_iter().map(str::to_owned).collect()),
+                entered: tokio::sync::Notify::new(),
+                release: tokio::sync::Notify::new(),
+                gate_first: std::sync::atomic::AtomicBool::new(true),
+            }
+        }
+    }
+
+    impl GitClient for GatedResolveClient {
+        fn resolve_revision<'a>(
+            &'a self,
+            src: &'a GitSource,
+            _creds: &'a RepoCredentials,
+        ) -> crate::repo::RepoFuture<'a, ResolvedRevision> {
+            Box::pin(async move {
+                self.resolves.fetch_add(1, Ordering::SeqCst);
+                if self.gate_first.swap(false, Ordering::SeqCst) {
+                    self.entered.notify_one();
+                    self.release.notified().await;
+                }
+                let sha = self
+                    .responses
+                    .lock()
+                    .expect("responses lock")
+                    .pop_front()
+                    .unwrap_or_else(|| "ffffffffffffffffffffffffffffffffffffffff".to_owned());
+                Ok(ResolvedRevision {
+                    commit_sha: sha,
+                    requested_ref: src.target_revision.clone(),
+                })
+            })
+        }
+
+        fn checkout<'a>(
+            &'a self,
+            _src: &'a GitSource,
+            _sha: &'a str,
+            _creds: &'a RepoCredentials,
+        ) -> crate::repo::RepoFuture<'a, RepoCheckout> {
+            Box::pin(async move {
+                Err(RepoError::RepositoryError {
+                    message: "checkout unused in resolve test".to_owned(),
+                })
+            })
+        }
+    }
+
+    /// Two independent hard refreshes whose execution overlaps must never share a pre-request SHA:
+    /// if refresh A already entered its Git RPC before refresh B started, refresh B must perform a
+    /// fresh Git RPC after A releases the lock so a push that landed between A and B is observed.
+    /// Meanwhile, waiters that queued behind A *before* B's RPC starts coalesce into B's single
+    /// RPC, and a later sequential fresh call still hits Git.
+    #[tokio::test]
+    async fn overlapping_independent_fresh_resolves_never_share_pre_request_sha() {
+        let work_root = tempfile::tempdir().expect("create cache work root");
+        let sha1 = "1111111111111111111111111111111111111111";
+        let sha2 = "2222222222222222222222222222222222222222";
+        let sha3 = "3333333333333333333333333333333333333333";
+        let client = Arc::new(GatedResolveClient::new([sha1, sha2, sha3]));
+        let cache = Arc::new(RepoCache::new(
+            Arc::clone(&client) as Arc<dyn GitClient>,
+            RepoCacheConfig::new(work_root.path()).with_resolve_ttl(Duration::from_secs(30)),
+        ));
+        let src = GitSource::new("https://example.com/mono.git", "main", ".");
+
+        // Refresh A enters its Git RPC (reading `sha1` before push #2 lands).
+        let refresh_a = {
+            let cache = Arc::clone(&cache);
+            let src = src.clone();
+            tokio::spawn(async move {
+                cache
+                    .resolve_revision_fresh(&src, &RepoCredentials::Anonymous)
+                    .await
+            })
+        };
+        client.entered.notified().await;
+
+        // While A is in flight, a burst of 16 fresh callers (representing push #2) arrives after
+        // A's `fetched_at` and queues on the per-key lock.
+        let mut burst = Vec::new();
+        for _ in 0..16 {
+            let cache = Arc::clone(&cache);
+            let src = src.clone();
+            burst.push(tokio::spawn(async move {
+                cache
+                    .resolve_revision_fresh(&src, &RepoCredentials::Anonymous)
+                    .await
+            }));
+        }
+        // Yield until all 16 tasks have recorded `requested_at` and parked on `resolve_lock`.
+        for _ in 0..32 {
+            tokio::task::yield_now().await;
+        }
+        client.release.notify_one();
+
+        assert_eq!(
+            refresh_a.await.expect("join A").expect("A").commit_sha,
+            sha1
+        );
+        for task in burst {
+            assert_eq!(
+                task.await.expect("join B").expect("B").commit_sha,
+                sha2,
+                "a fresh resolve that started after A's RPC began must observe sha2, never sha1"
+            );
+        }
+        assert_eq!(
+            client.resolves.load(Ordering::SeqCst),
+            2,
+            "A ran once (sha1) and all 16 waiters queued before B's RPC coalesced into 1 RPC (sha2)"
+        );
+
+        // A subsequent sequential fresh call starts after the burst completed and must hit Git.
+        let third = cache
+            .resolve_revision_fresh(&src, &RepoCredentials::Anonymous)
+            .await
+            .expect("second sequential fresh resolve");
+        assert_eq!(third.commit_sha, sha3);
+        assert_eq!(
+            client.resolves.load(Ordering::SeqCst),
+            3,
+            "a sequential fresh resolve after the previous one finished must reach Git"
+        );
+    }
+
+    /// A slower non-fresh `resolve_revision` that started before `resolve_revision_fresh` must
+    /// neither satisfy the fresh request nor overwrite its newer result in the cache.
+    #[tokio::test]
+    async fn fresh_resolve_does_not_trust_or_get_overwritten_by_older_in_flight_resolve() {
+        let work_root = tempfile::tempdir().expect("create cache work root");
+        let stale_sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let fresh_sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let client = Arc::new(GatedResolveClient::new([stale_sha, fresh_sha]));
+        let cache = Arc::new(RepoCache::new(
+            Arc::clone(&client) as Arc<dyn GitClient>,
+            RepoCacheConfig::new(work_root.path()).with_resolve_ttl(Duration::from_secs(30)),
+        ));
+        let src = GitSource::new("https://example.com/mono.git", "main", ".");
+
+        let slow_normal = {
+            let cache = Arc::clone(&cache);
+            let src = src.clone();
+            tokio::spawn(async move {
+                cache
+                    .resolve_revision(&src, &RepoCredentials::Anonymous)
+                    .await
+            })
+        };
+        // Wait until the normal resolve is inside its Git RPC (before the fresh call starts).
+        client.entered.notified().await;
+
+        let fresh = {
+            let cache = Arc::clone(&cache);
+            let src = src.clone();
+            tokio::spawn(async move {
+                cache
+                    .resolve_revision_fresh(&src, &RepoCredentials::Anonymous)
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+        client.release.notify_one();
+
+        assert_eq!(
+            slow_normal.await.expect("join").expect("normal").commit_sha,
+            stale_sha
+        );
+        assert_eq!(
+            fresh.await.expect("join").expect("fresh").commit_sha,
+            fresh_sha,
+            "fresh resolve must not accept a non-fresh resolve that started before it"
+        );
+        // Subsequent cached read must observe the newer fresh SHA, never the older one.
+        let cached = cache
+            .resolve_revision(&src, &RepoCredentials::Anonymous)
+            .await
+            .expect("cached resolve");
+        assert_eq!(cached.commit_sha, fresh_sha);
+        assert_eq!(client.resolves.load(Ordering::SeqCst), 2);
+    }
+
+    /// `evict()` prunes expired entries from the revision-resolution map so rotated tags/secrets
+    /// cannot accumulate indefinitely.
+    #[tokio::test]
+    async fn evict_prunes_expired_resolved_entries() {
+        let fx = build_fixture();
+        let work_root = tempfile::tempdir().expect("create cache work root");
+        let client = Arc::new(CountingClient {
+            inner: GixGitClient::new(
+                GixGitClientConfig::new()
+                    .with_url_policy(RepoUrlPolicy::AllowLocal)
+                    .with_work_root(work_root.path().to_path_buf()),
+            ),
+            checkouts: AtomicUsize::new(0),
+            resolves: AtomicUsize::new(0),
+        });
+        let cache = RepoCache::new(
+            Arc::clone(&client) as Arc<dyn GitClient>,
+            RepoCacheConfig::new(work_root.path()).with_resolve_ttl(Duration::from_millis(15)),
+        );
+        let src = source(&fx);
+        cache
+            .resolve_revision(&src, &RepoCredentials::Anonymous)
+            .await
+            .expect("resolve");
+        assert_eq!(cache.resolved.len(), 1);
+
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        cache.collect_garbage().await.expect("collect garbage");
+        assert!(
+            cache.resolved.is_empty(),
+            "collect_garbage must prune expired revision-cache entries"
+        );
     }
 
     #[tokio::test]

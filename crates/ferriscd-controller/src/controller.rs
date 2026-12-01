@@ -310,7 +310,9 @@ pub fn jitter_unit() -> f64 {
         return 0.5;
     }
     let value = u64::from_le_bytes(bytes);
-    value as f64 / (u64::MAX as f64 + 1.0)
+    // Use the top 53 bits (IEEE-754 f64 mantissa precision) so the draw is uniform and strictly
+    // inside `[0.0, 1.0)` without rounding `u64::MAX` up to `1.0`.
+    ((value >> 11) as f64) / ((1_u64 << 53) as f64)
 }
 
 /// Per-object failure counter backing the exponential backoff.
@@ -616,6 +618,30 @@ fn log_run_stream_error(error: &kube::runtime::controller::Error<ControllerError
     }
 }
 
+/// Handles one run-stream error: logs it at the appropriate level and drops any stale per-object
+/// state (`BackoffTracker` and pipeline refresh-token state) when Kubernetes confirms the queued
+/// `Application` has left the reflector store.
+///
+/// Normal deletions already reset the backoff on `Ok` in [`crate::reconcile::reconcile_instance`];
+/// this covers force-deleted / externally deleted / shard-migrated objects whose retry wakes up
+/// after the object is gone, preventing unbounded growth in [`BackoffTracker`] and pipeline state.
+fn handle_run_stream_error(
+    error: &kube::runtime::controller::Error<ControllerError, watcher::Error>,
+    backoff: &BackoffTracker,
+    pipeline: &dyn crate::reconcile::SyncPipeline,
+) {
+    if let kube::runtime::controller::Error::ObjectNotFound(object_ref) = error {
+        let key = format!(
+            "{}/{}",
+            object_ref.namespace.as_deref().unwrap_or_default(),
+            object_ref.name
+        );
+        backoff.reset(&key);
+        pipeline.forget_app_ref(object_ref.namespace.as_deref(), &object_ref.name);
+    }
+    log_run_stream_error(error);
+}
+
 /// The `Application` API for one scope: namespaced, or cluster-wide for `*`.
 fn scope_api(client: &Client, namespace: Option<&str>) -> Api<Application> {
     match namespace {
@@ -912,7 +938,8 @@ async fn run_until_with_readiness(
 
     // One merged result stream over N independent controllers. Each controller keeps its own
     // store, watch backoff and schedule; only the reporting is merged.
-    let mut results = futures::stream::select_all(controllers.into_run_streams(ctx, stop.clone()));
+    let mut results =
+        futures::stream::select_all(controllers.into_run_streams(ctx.clone(), stop.clone()));
 
     let drive = async move {
         while let Some(result) = results.next().await {
@@ -930,8 +957,8 @@ async fn run_until_with_readiness(
                     // Finding N-1: an `ObjectNotFound` is not an error at all — the run stream (or a
                     // `T18.2` drift trigger) named an `Application` that has since left the store.
                     // It is the normal shape of "the object was deleted while the reconcile was
-                    // queued", so it is logged at `debug` (see [`log_run_stream_error`]).
-                    log_run_stream_error(&err);
+                    // queued", so it is logged at `debug` and its backoff entry is dropped.
+                    handle_run_stream_error(&err, ctx.backoff(), ctx.pipeline());
                 }
             }
         }
@@ -1841,6 +1868,51 @@ mod tests {
         assert!(
             failed.contains("WARN") && !failed.contains("DEBUG"),
             "a queue error must be a warning and nothing else, got: {failed}"
+        );
+    }
+
+    /// An `ObjectNotFound` run-stream error drops any stale backoff entry for the deleted
+    /// `Application`, while unrelated stream errors leave active backoff entries untouched.
+    #[test]
+    fn object_not_found_drops_stale_backoff_entry() {
+        let tracker = BackoffTracker::new();
+        let gone = not_found_ref();
+        let gone_key = format!(
+            "{}/{}",
+            gone.namespace.as_deref().unwrap_or_default(),
+            gone.name
+        );
+        let live_key = "ferriscd-system/still-running";
+        tracker.record_failure_with(&gone_key, FailureClass::Retryable, 1.0);
+        tracker.record_failure_with(live_key, FailureClass::Retryable, 1.0);
+        assert_eq!(tracker.attempts(&gone_key), 1);
+        assert_eq!(tracker.attempts(live_key), 1);
+
+        let pipeline = crate::reconcile::UnwiredSyncPipeline;
+        // Non-ObjectNotFound stream errors must not reset backoff entries.
+        handle_run_stream_error(
+            &kube::runtime::controller::Error::QueueError(watcher::Error::NoResourceVersion),
+            &tracker,
+            &pipeline,
+        );
+        assert_eq!(tracker.attempts(&gone_key), 1);
+        assert_eq!(tracker.attempts(live_key), 1);
+
+        // ObjectNotFound drops only the missing object's entry.
+        handle_run_stream_error(
+            &kube::runtime::controller::Error::ObjectNotFound(gone),
+            &tracker,
+            &pipeline,
+        );
+        assert_eq!(
+            tracker.attempts(&gone_key),
+            0,
+            "a deleted Application leaving the store must drop its backoff entry"
+        );
+        assert_eq!(
+            tracker.attempts(live_key),
+            1,
+            "unrelated Applications must keep their backoff counts"
         );
     }
 

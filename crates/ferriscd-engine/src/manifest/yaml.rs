@@ -20,7 +20,7 @@
 //! quoted scalar whose continuation happens to begin with `---` at column 0, which
 //! is rejected (fail-closed) rather than silently mis-parsed.
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 use serde_json::{Map, Value};
 
 use super::error::ManifestError;

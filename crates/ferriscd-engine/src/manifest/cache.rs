@@ -721,7 +721,7 @@ mod tests {
     use crate::manifest::kustomize::KustomizeOptions;
     use crate::manifest::renderer::RendererConfig;
     use crate::manifest::types::{GroupVersionKind, ResourceKey};
-    use kube::api::DynamicObject;
+    use kube::core::DynamicObject;
 
     fn write(root: &Path, relative: &str, contents: &str) {
         let path = root.join(relative);

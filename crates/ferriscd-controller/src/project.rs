@@ -73,20 +73,151 @@ pub struct ApiProjectSource {
 }
 
 /// One cached project read, with the instant it was fetched.
-///
-/// Public only so [`ProjectCache`] can name it across modules; the fields stay private to this
-/// module, so nothing outside can fabricate or inspect an entry.
 #[derive(Clone)]
-pub struct CachedProject {
-    project: Option<AppProject>,
+struct CachedProject {
+    project: AppProject,
     fetched_at: std::time::Instant,
 }
 
 /// How long an `AppProject` read may be reused before the API server is asked again.
 pub const PROJECT_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 
-/// Shared project-read cache, so a status write from this process invalidates what the source read.
-pub type ProjectCache = Arc<std::sync::Mutex<std::collections::HashMap<String, CachedProject>>>;
+/// Cache size above which expired entries are opportunistically swept on insert.
+const PROJECT_CACHE_SWEEP_THRESHOLD: usize = 128;
+
+/// Hard upper bound on cached `AppProject` entries.
+const PROJECT_CACHE_MAX_ENTRIES: usize = 1024;
+
+/// Shared project-read cache, so a status write from this process invalidates what the source read
+/// and older in-flight `GET`s can never overwrite newer reads or repopulate after invalidation.
+#[derive(Clone, Default)]
+pub struct ProjectCache {
+    inner: Arc<std::sync::Mutex<ProjectCacheInner>>,
+}
+
+struct ProjectCacheInner {
+    entries: std::collections::HashMap<String, CachedProject>,
+    /// Highest ticket that has written or invalidated each project name. A `GET` started with
+    /// `ticket` may only publish into `entries` when `ticket > watermark`, preventing both
+    /// post-invalidation resurrection and out-of-order stale overwrites.
+    watermarks: std::collections::HashMap<String, u64>,
+    /// Conservative watermark floor used whenever `watermarks` is compacted to stay bounded.
+    floor_ticket: u64,
+    next_ticket: u64,
+}
+
+impl Default for ProjectCacheInner {
+    fn default() -> Self {
+        Self {
+            entries: std::collections::HashMap::new(),
+            watermarks: std::collections::HashMap::new(),
+            floor_ticket: 0,
+            next_ticket: 1,
+        }
+    }
+}
+
+impl ProjectCache {
+    /// Creates an empty shared project cache.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn get_live(&self, name: &str) -> Option<AppProject> {
+        let inner = crate::lock_recover(&self.inner);
+        inner
+            .entries
+            .get(name)
+            .filter(|entry| entry.fetched_at.elapsed() < PROJECT_CACHE_TTL)
+            .map(|entry| entry.project.clone())
+    }
+
+    fn begin_fetch(&self) -> u64 {
+        let mut inner = crate::lock_recover(&self.inner);
+        let ticket = inner.next_ticket;
+        inner.next_ticket = inner.next_ticket.saturating_add(1);
+        ticket
+    }
+
+    fn store_if_fresh(&self, name: &str, ticket: u64, project: AppProject) {
+        let mut inner = crate::lock_recover(&self.inner);
+        let watermark = inner
+            .watermarks
+            .get(name)
+            .copied()
+            .unwrap_or(inner.floor_ticket);
+        if ticket <= watermark {
+            return;
+        }
+        if inner.entries.len() >= PROJECT_CACHE_SWEEP_THRESHOLD {
+            inner
+                .entries
+                .retain(|_, entry| entry.fetched_at.elapsed() < PROJECT_CACHE_TTL);
+        }
+        if inner.entries.len() >= PROJECT_CACHE_MAX_ENTRIES
+            && !inner.entries.contains_key(name)
+            && let Some(oldest) = inner
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.fetched_at)
+                .map(|(k, _)| k.clone())
+        {
+            inner.entries.remove(&oldest);
+        }
+        inner.entries.insert(
+            name.to_owned(),
+            CachedProject {
+                project,
+                fetched_at: std::time::Instant::now(),
+            },
+        );
+        Self::record_watermark(&mut inner, name, ticket);
+    }
+
+    fn invalidate(&self, name: &str) {
+        let mut inner = crate::lock_recover(&self.inner);
+        let ticket = inner.next_ticket;
+        inner.next_ticket = inner.next_ticket.saturating_add(1);
+        inner.entries.remove(name);
+        Self::record_watermark(&mut inner, name, ticket);
+    }
+
+    /// Records a definitive `404` observation for `name` when `ticket` is still newer than the
+    /// key's watermark: drops any older cached snapshot and advances the watermark without caching
+    /// the negative result, so an older in-flight `200` `GET` cannot resurrect the deleted project.
+    fn record_missing_if_fresh(&self, name: &str, ticket: u64) {
+        let mut inner = crate::lock_recover(&self.inner);
+        let watermark = inner
+            .watermarks
+            .get(name)
+            .copied()
+            .unwrap_or(inner.floor_ticket);
+        if ticket <= watermark {
+            return;
+        }
+        inner.entries.remove(name);
+        Self::record_watermark(&mut inner, name, ticket);
+    }
+
+    fn record_watermark(inner: &mut ProjectCacheInner, name: &str, ticket: u64) {
+        if inner.watermarks.len() >= PROJECT_CACHE_MAX_ENTRIES.saturating_mul(2)
+            && !inner.watermarks.contains_key(name)
+        {
+            // Raise the conservative floor to the current ticket horizon and clear per-key
+            // watermarks: any older in-flight GET is safely rejected rather than allowed to
+            // overwrite fresher state.
+            inner.floor_ticket = inner.next_ticket;
+            inner.watermarks.clear();
+        }
+        inner.watermarks.insert(name.to_owned(), ticket);
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        crate::lock_recover(&self.inner).entries.is_empty()
+    }
+}
 
 impl ApiProjectSource {
     /// Builds a source reading projects from `namespace` (the control-plane namespace).
@@ -98,7 +229,7 @@ impl ApiProjectSource {
         Self {
             api: Api::namespaced(client, namespace),
             namespace: namespace.to_owned(),
-            cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            cache: ProjectCache::new(),
         }
     }
 
@@ -112,7 +243,7 @@ impl ApiProjectSource {
     /// The cache this source reads through (to hand to [`ApiProjectStatusSink::with_cache`]).
     #[must_use]
     pub fn cache(&self) -> ProjectCache {
-        Arc::clone(&self.cache)
+        self.cache.clone()
     }
 
     /// Builds a source reading projects from [`CONTROL_PLANE_NAMESPACE`].
@@ -142,11 +273,10 @@ impl ProjectSource for ApiProjectSource {
         name: &'a str,
     ) -> BoxFuture<'a, Result<Option<AppProject>, ReconcileError>> {
         Box::pin(async move {
-            if let Some(cached) = crate::lock_recover(&self.cache).get(name).cloned()
-                && cached.fetched_at.elapsed() < PROJECT_CACHE_TTL
-            {
-                return Ok(cached.project);
+            if let Some(project) = self.cache.get_live(name) {
+                return Ok(Some(project));
             }
+            let ticket = self.cache.begin_fetch();
             let fetched: Result<Option<AppProject>, ReconcileError> = match self.api.get(name).await
             {
                 Ok(project) => Ok(Some(project)),
@@ -163,15 +293,13 @@ impl ProjectSource for ApiProjectSource {
                 // reconcile retries instead of silently denying.
                 Err(err) => Err(ReconcileError::Api(err)),
             };
-            // Only a definitive answer is cached: an API error must not become a TTL-long denial.
-            if let Ok(project) = &fetched {
-                crate::lock_recover(&self.cache).insert(
-                    name.to_owned(),
-                    CachedProject {
-                        project: project.clone(),
-                        fetched_at: std::time::Instant::now(),
-                    },
-                );
+            // Positive reads populate the cache when their ticket is still current; `404` misses
+            // never occupy cache entries, but still advance the key's watermark (and evict any
+            // older snapshot) so an older in-flight `200` cannot resurrect a deleted project.
+            match &fetched {
+                Ok(Some(project)) => self.cache.store_if_fresh(name, ticket, project.clone()),
+                Ok(None) => self.cache.record_missing_if_fresh(name, ticket),
+                Err(_) => {}
             }
             fetched
         })
@@ -219,7 +347,7 @@ impl ApiProjectStatusSink {
         Self {
             api: Api::namespaced(client, namespace),
             namespace: namespace.to_owned(),
-            cache: Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+            cache: ProjectCache::new(),
         }
     }
 
@@ -283,8 +411,9 @@ impl ProjectStatusSink for ApiProjectStatusSink {
                 .await
                 .map(|_| ())
                 .map_err(ReconcileError::Api)?;
-            // The object just changed status; the source must not keep serving the pre-write copy.
-            crate::lock_recover(&self.cache).remove(name);
+            // The object just changed status; invalidate and advance the watermark so neither the
+            // cached entry nor any older in-flight GET can keep serving the pre-write copy.
+            self.cache.invalidate(name);
             Ok(())
         })
     }
@@ -703,20 +832,25 @@ spec:
         );
     }
 
-    /// A recording client: answers every GET with `body` and counts the requests it saw.
-    fn recording_client(body: serde_json::Value) -> (kube::Client, Arc<std::sync::Mutex<usize>>) {
-        let seen = Arc::new(std::sync::Mutex::new(0_usize));
-        let counter = Arc::clone(&seen);
+    type RecordedRequests = Arc<std::sync::Mutex<Vec<(String, String)>>>;
+
+    /// A recording client: answers every request with `status` + `body` and records `(method, uri)`.
+    fn recording_client(status: u16, body: serde_json::Value) -> (kube::Client, RecordedRequests) {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = Arc::clone(&seen);
         let body = serde_json::to_vec(&body).expect("serializable body");
         let client = kube::Client::new(
-            tower::service_fn(move |_request| {
-                let counter = Arc::clone(&counter);
+            tower::service_fn(move |request: http::Request<kube::client::Body>| {
+                let recorder = Arc::clone(&recorder);
                 let body = body.clone();
                 async move {
-                    *crate::lock_recover(&counter) += 1;
+                    crate::lock_recover(&recorder).push((
+                        request.method().to_string(),
+                        request.uri().path().to_owned(),
+                    ));
                     Ok::<_, std::convert::Infallible>(
                         http::Response::builder()
-                            .status(200)
+                            .status(status)
                             .header("content-type", "application/json")
                             .body(kube::client::Body::from(body))
                             .expect("valid response"),
@@ -730,43 +864,367 @@ spec:
 
     fn project_json(name: &str) -> serde_json::Value {
         serde_json::json!({
-            "apiVersion": "ferriscd.io/v1",
+            "apiVersion": "ferriscd.io/v1alpha1",
             "kind": "AppProject",
-            "metadata": { "name": name, "namespace": CONTROL_PLANE_NAMESPACE },
+            "metadata": { "name": name, "namespace": CONTROL_PLANE_NAMESPACE, "generation": 3 },
             "spec": {},
         })
     }
 
-    /// The project read is cached, and a status write through the shared cache invalidates it.
+    /// The project read is cached, and a real [`ApiProjectStatusSink::report`] status write
+    /// invalidates the shared cache so the next read queries the API server again.
     #[tokio::test]
     async fn a_project_read_is_cached_until_a_status_write_invalidates_it() {
-        let (client, seen) = recording_client(project_json("payments"));
+        let (client, seen) = recording_client(200, project_json("payments"));
         let source = ApiProjectSource::in_control_plane(client.clone());
         let cache = source.cache();
 
         let first = source.get("payments").await.expect("first read");
         assert!(first.is_some());
-        assert_eq!(*crate::lock_recover(&seen), 1);
+        assert_eq!(crate::lock_recover(&seen).len(), 1);
 
         // Second read is served from the cache: no second GET.
         source.get("payments").await.expect("cached read");
         assert_eq!(
-            *crate::lock_recover(&seen),
+            crate::lock_recover(&seen).len(),
             1,
             "a repeat read must hit the cache"
         );
 
-        // A status write through the shared cache drops the entry, so the next read asks again.
+        // A real `ApiProjectStatusSink::report` call reads the project, patches `/status`, and
+        // invalidates the shared cache entry so the next `source.get` re-reads from the API server.
         let sink = ApiProjectStatusSink::new(client, CONTROL_PLANE_NAMESPACE).with_cache(cache);
-        crate::lock_recover(&sink.cache).remove("payments");
+        let condition = Condition::ready(
+            ConditionStatus::False,
+            "SyncWindowInvalid",
+            "invalid schedule",
+            k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+                "2026-11-24T12:00:00Z".parse().expect("valid timestamp"),
+            ),
+        );
+        sink.report("payments", Some(condition))
+            .await
+            .expect("status report");
+        {
+            let calls = crate::lock_recover(&seen);
+            assert!(
+                calls
+                    .iter()
+                    .any(|(m, uri)| m == "PATCH" && uri.ends_with("/status")),
+                "sink.report must issue a PATCH /status request: {calls:?}"
+            );
+        }
+        let calls_after_report = crate::lock_recover(&seen).len();
+
         source
             .get("payments")
             .await
             .expect("read after invalidation");
         assert_eq!(
-            *crate::lock_recover(&seen),
-            2,
-            "an invalidated project must be re-read"
+            crate::lock_recover(&seen).len(),
+            calls_after_report + 1,
+            "an invalidated project must be re-read after sink.report()"
         );
+    }
+
+    /// A `404` missing-project response must not be cached so creating the missing `AppProject`
+    /// takes effect immediately and nonexistent names cannot fill the cache.
+    #[tokio::test]
+    async fn missing_project_404_is_not_cached() {
+        let not_found = serde_json::json!({
+            "kind": "Status",
+            "apiVersion": "v1",
+            "status": "Failure",
+            "message": "appprojects.ferriscd.io \"missing\" not found",
+            "reason": "NotFound",
+            "details": {
+                "name": "missing",
+                "group": "ferriscd.io",
+                "kind": "appprojects"
+            },
+            "code": 404
+        });
+        let (client, seen) = recording_client(404, not_found);
+        let source = ApiProjectSource::in_control_plane(client);
+
+        assert!(source.get("missing").await.expect("first 404").is_none());
+        assert!(source.get("missing").await.expect("second 404").is_none());
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            2,
+            "404 responses must not be cached"
+        );
+        assert!(
+            source.cache().is_empty(),
+            "missing project names must not occupy cache entries"
+        );
+    }
+
+    fn project_json_with_generation(name: &str, generation: i64) -> serde_json::Value {
+        serde_json::json!({
+            "apiVersion": "ferriscd.io/v1alpha1",
+            "kind": "AppProject",
+            "metadata": {
+                "name": name,
+                "namespace": CONTROL_PLANE_NAMESPACE,
+                "generation": generation
+            },
+            "spec": {},
+        })
+    }
+
+    /// An in-flight `GET` that started before `ApiProjectStatusSink::report()` invalidated the
+    /// cache must not repopulate the cache with its pre-invalidation snapshot when it finishes.
+    #[tokio::test]
+    async fn in_flight_get_cannot_repopulate_cache_after_status_invalidation() {
+        let entered_first_get = Arc::new(tokio::sync::Notify::new());
+        let release_first_get = Arc::new(tokio::sync::Notify::new());
+        let get_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let entered = Arc::clone(&entered_first_get);
+        let release = Arc::clone(&release_first_get);
+        let gets = Arc::clone(&get_count);
+        let client = kube::Client::new(
+            tower::service_fn(move |request: http::Request<kube::client::Body>| {
+                let entered = Arc::clone(&entered);
+                let release = Arc::clone(&release);
+                let gets = Arc::clone(&gets);
+                async move {
+                    let body = if request.method() == http::Method::GET {
+                        let call = gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if call == 0 {
+                            entered.notify_one();
+                            release.notified().await;
+                            project_json_with_generation("payments", 1)
+                        } else {
+                            project_json_with_generation("payments", 2)
+                        }
+                    } else {
+                        project_json_with_generation("payments", 2)
+                    };
+                    let bytes = serde_json::to_vec(&body).expect("serializable body");
+                    Ok::<_, std::convert::Infallible>(
+                        http::Response::builder()
+                            .status(200)
+                            .header("content-type", "application/json")
+                            .body(kube::client::Body::from(bytes))
+                            .expect("valid response"),
+                    )
+                }
+            }),
+            CONTROL_PLANE_NAMESPACE,
+        );
+
+        let source = ApiProjectSource::in_control_plane(client.clone());
+        let sink =
+            ApiProjectStatusSink::new(client, CONTROL_PLANE_NAMESPACE).with_cache(source.cache());
+
+        // Start GET #1 (will return stale generation 1) and pause it mid-flight.
+        let slow_source = source.clone();
+        let slow_get = tokio::spawn(async move { slow_source.get("payments").await });
+        entered_first_get.notified().await;
+
+        // While GET #1 is in flight, `sink.report()` patches `/status` and invalidates the cache.
+        let condition = Condition::ready(
+            ConditionStatus::False,
+            "SyncWindowInvalid",
+            "invalid schedule",
+            k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(
+                "2026-11-24T12:00:00Z".parse().expect("valid timestamp"),
+            ),
+        );
+        sink.report("payments", Some(condition))
+            .await
+            .expect("status report");
+
+        // Now let GET #1 finish; its stale snapshot must NOT be inserted into the cache.
+        release_first_get.notify_one();
+        let stale = slow_get
+            .await
+            .expect("join")
+            .expect("get")
+            .expect("some project");
+        assert_eq!(stale.metadata.generation, Some(1));
+        assert!(
+            source.cache().is_empty(),
+            "a GET started before invalidation must not repopulate the cache"
+        );
+
+        // Next read must query the API server and return generation 2.
+        let fresh = source
+            .get("payments")
+            .await
+            .expect("fresh read")
+            .expect("some project");
+        assert_eq!(fresh.metadata.generation, Some(2));
+    }
+
+    /// An older slow `GET` that completes after a newer `GET` already cached a fresher snapshot
+    /// must not overwrite the newer policy in the cache.
+    #[tokio::test]
+    async fn older_slow_get_cannot_overwrite_newer_get_in_cache() {
+        let entered_first_get = Arc::new(tokio::sync::Notify::new());
+        let release_first_get = Arc::new(tokio::sync::Notify::new());
+        let get_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let entered = Arc::clone(&entered_first_get);
+        let release = Arc::clone(&release_first_get);
+        let gets = Arc::clone(&get_count);
+        let client = kube::Client::new(
+            tower::service_fn(move |_request: http::Request<kube::client::Body>| {
+                let entered = Arc::clone(&entered);
+                let release = Arc::clone(&release);
+                let gets = Arc::clone(&gets);
+                async move {
+                    let call = gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let body = if call == 0 {
+                        entered.notify_one();
+                        release.notified().await;
+                        project_json_with_generation("payments", 1)
+                    } else {
+                        project_json_with_generation("payments", 2)
+                    };
+                    let bytes = serde_json::to_vec(&body).expect("serializable body");
+                    Ok::<_, std::convert::Infallible>(
+                        http::Response::builder()
+                            .status(200)
+                            .header("content-type", "application/json")
+                            .body(kube::client::Body::from(bytes))
+                            .expect("valid response"),
+                    )
+                }
+            }),
+            CONTROL_PLANE_NAMESPACE,
+        );
+
+        let source = ApiProjectSource::in_control_plane(client);
+
+        // Start GET #1 (ticket 1, generation 1) and hold it mid-flight.
+        let slow_source = source.clone();
+        let slow_get = tokio::spawn(async move { slow_source.get("payments").await });
+        entered_first_get.notified().await;
+
+        // GET #2 (ticket 2) runs while cache is still empty and completes with generation 2.
+        let newer = source
+            .get("payments")
+            .await
+            .expect("newer get")
+            .expect("some project");
+        assert_eq!(newer.metadata.generation, Some(2));
+
+        // Release GET #1 (generation 1); it must NOT overwrite generation 2 in the cache.
+        release_first_get.notify_one();
+        let older = slow_get
+            .await
+            .expect("join")
+            .expect("older get")
+            .expect("some project");
+        assert_eq!(older.metadata.generation, Some(1));
+
+        // Cached read must still serve generation 2 without issuing a third GET.
+        let cached = source
+            .get("payments")
+            .await
+            .expect("cached get")
+            .expect("some project");
+        assert_eq!(
+            cached.metadata.generation,
+            Some(2),
+            "late completion of an older GET must not overwrite a newer cached snapshot"
+        );
+        assert_eq!(
+            get_count.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "the third read must be served from cache"
+        );
+    }
+
+    /// An older slow `200` `GET` that completes after a newer `404` `GET` observed the project's
+    /// deletion must not resurrect the deleted `AppProject` in the cache.
+    #[tokio::test]
+    async fn older_200_get_cannot_repopulate_cache_after_newer_404_get() {
+        let entered_first_get = Arc::new(tokio::sync::Notify::new());
+        let release_first_get = Arc::new(tokio::sync::Notify::new());
+        let get_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let entered = Arc::clone(&entered_first_get);
+        let release = Arc::clone(&release_first_get);
+        let gets = Arc::clone(&get_count);
+        let client = kube::Client::new(
+            tower::service_fn(move |_request: http::Request<kube::client::Body>| {
+                let entered = Arc::clone(&entered);
+                let release = Arc::clone(&release);
+                let gets = Arc::clone(&gets);
+                async move {
+                    let call = gets.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let (status, body) = if call == 0 {
+                        entered.notify_one();
+                        release.notified().await;
+                        (200_u16, project_json_with_generation("payments", 1))
+                    } else {
+                        (
+                            404_u16,
+                            serde_json::json!({
+                                "kind": "Status",
+                                "apiVersion": "v1",
+                                "status": "Failure",
+                                "message": "appprojects.ferriscd.io \"payments\" not found",
+                                "reason": "NotFound",
+                                "details": {
+                                    "name": "payments",
+                                    "group": "ferriscd.io",
+                                    "kind": "appprojects"
+                                },
+                                "code": 404
+                            }),
+                        )
+                    };
+                    let bytes = serde_json::to_vec(&body).expect("serializable body");
+                    Ok::<_, std::convert::Infallible>(
+                        http::Response::builder()
+                            .status(status)
+                            .header("content-type", "application/json")
+                            .body(kube::client::Body::from(bytes))
+                            .expect("valid response"),
+                    )
+                }
+            }),
+            CONTROL_PLANE_NAMESPACE,
+        );
+
+        let source = ApiProjectSource::in_control_plane(client);
+
+        // Start GET #1 (ticket 1, will return 200 for the now-deleted project) and pause it.
+        let slow_source = source.clone();
+        let slow_get = tokio::spawn(async move { slow_source.get("payments").await });
+        entered_first_get.notified().await;
+
+        // Newer GET #2 (ticket 2) observes 404 (project deleted) and advances the watermark.
+        assert!(
+            source.get("payments").await.expect("404 read").is_none(),
+            "newer GET must observe the deletion"
+        );
+
+        // Release GET #1 (200); its stale snapshot must NOT be stored in the cache.
+        release_first_get.notify_one();
+        assert!(
+            slow_get.await.expect("join").expect("slow get").is_some(),
+            "the in-flight call itself still returns the body it read"
+        );
+        assert!(
+            source.cache().is_empty(),
+            "an older 200 GET must not resurrect a deleted project after a newer 404 GET"
+        );
+
+        // Subsequent read must hit the API server and continue observing 404.
+        assert!(
+            source
+                .get("payments")
+                .await
+                .expect("post-delete read")
+                .is_none(),
+            "deleted project must not be served from cache"
+        );
+        assert_eq!(get_count.load(std::sync::atomic::Ordering::SeqCst), 3);
     }
 }

@@ -8,7 +8,7 @@
 
 use std::fmt;
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 
 /// Version-agnostic Kubernetes resource identity over **Group + Kind + Namespace + Name**
 /// (GKNN). The API `version` is deliberately not part of the key.

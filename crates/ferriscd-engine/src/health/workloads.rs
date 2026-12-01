@@ -13,7 +13,7 @@
 //! Every message is derived from `status`/`spec` counters only, never from `data`, so nothing here
 //! can echo a secret.
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 
 use super::values;
 use super::{HealthConfig, HealthEvaluator, MSG_WAITING_FOR_OBSERVATION, ResourceHealth};
@@ -290,7 +290,7 @@ pub fn replica_set(object: &DynamicObject) -> ResourceHealth {
 #[cfg(test)]
 mod tests {
     use ferriscd_crd::status::HealthStatus;
-    use kube::api::DynamicObject;
+    use kube::core::DynamicObject;
     use serde_json::json;
 
     use super::*;

@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 use serde_json::{Map, Value};
 
 use super::error::ManifestError;

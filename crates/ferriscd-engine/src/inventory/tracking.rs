@@ -47,7 +47,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use ferriscd_crd::annotations;
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 
 use crate::manifest::types::{DesiredResource, ResourceKey};
 
@@ -368,7 +368,7 @@ impl StampOptions {
 /// ```
 /// # use ferriscd_engine::inventory::{StampOptions, stamp_tracking_id};
 /// # use ferriscd_engine::manifest::{DesiredResource, GroupVersionKind, ResourceKey};
-/// let object: kube::api::DynamicObject = serde_json::from_value(serde_json::json!({
+/// let object: kube::core::DynamicObject = serde_json::from_value(serde_json::json!({
 ///     "apiVersion": "apps/v1",
 ///     "kind": "Deployment",
 ///     "metadata": { "name": "api", "namespace": "payments" },

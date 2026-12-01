@@ -21,7 +21,7 @@
 //! an `Ingress` has no trustworthy condition surface at all (its `status.loadBalancer` is about a
 //! controller-specific address, and an `Ingress` with a broken backend is still `Accepted`).
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 
 use super::values;
 use super::{HealthConfig, HealthEvaluator, ResourceHealth};
@@ -294,7 +294,7 @@ pub fn persistent_volume_claim(object: &DynamicObject) -> ResourceHealth {
 #[cfg(test)]
 mod tests {
     use ferriscd_crd::status::HealthStatus;
-    use kube::api::DynamicObject;
+    use kube::core::DynamicObject;
     use serde_json::json;
 
     use super::*;

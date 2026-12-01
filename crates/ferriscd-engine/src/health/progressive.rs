@@ -38,7 +38,7 @@
 //! the controller and runs through the persisted `status.operationState`; nothing here issues a
 //! query, so evaluating health can never block a reconcile worker on a metrics backend.
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 use serde_json::Value;
 
 use super::values;
@@ -336,7 +336,7 @@ fn detail(text: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use ferriscd_crd::status::HealthStatus;
-    use kube::api::DynamicObject;
+    use kube::core::DynamicObject;
     use serde_json::json;
 
     use super::*;

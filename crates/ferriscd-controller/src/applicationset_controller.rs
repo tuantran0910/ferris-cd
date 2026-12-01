@@ -335,11 +335,12 @@ impl ApplicationSetReconciler {
         // Always-update-status: patch on both outcomes. A status write failure is logged, never
         // allowed to mask the pass result (and never retried from here: the next pass does it).
         let status = self.status_for(appset, &report);
-        // An idle pass regenerates the status the object already carries (the counts and the Ready
-        // condition are unchanged when nothing was created, updated, pruned, or kept), so skip the
-        // write instead of paying an etcd round-trip and a watch fan-out on every requeue. Any real
-        // change — including a condition transition — makes the values differ and is written.
-        let unchanged = appset.status.as_ref() == Some(&status);
+        // An idle successful pass regenerates the status the object already carries (the counts and
+        // the `Ready=True` condition are unchanged when nothing was created, updated, pruned, or
+        // kept), so skip the write instead of paying an etcd round-trip and a watch fan-out on
+        // every requeue. Failure passes (`report.failure.is_some()`) are never elided even when the
+        // same error repeats on the same generation (`T05.3` always-update-status on `Err`).
+        let unchanged = report.failure.is_none() && appset.status.as_ref() == Some(&status);
         if unchanged {
             tracing::debug!(
                 appset = %appset.name_any(),
@@ -4278,6 +4279,39 @@ template:
             store.statuses().len(),
             1,
             "a pass that recomputes an identical status must not write it again"
+        );
+    }
+
+    /// Two consecutive identical failures on the same `ApplicationSet` generation must still patch
+    /// `/status` on both passes (`T05.3` always-update-status on `Err`): elision applies only to
+    /// successful steady-state passes.
+    #[tokio::test]
+    async fn repeated_failures_always_patch_applicationset_status() {
+        let mut invalid = list_fleet();
+        // Force a deterministic validation error on every pass.
+        invalid.spec.generators.clear();
+        let store = FakeStore::with(Vec::new());
+        let reconciler = reconciler(
+            store.clone(),
+            FakeClusters::default(),
+            FakeGit::default(),
+            Arc::new(FakeAuthorizer::default()),
+        );
+
+        let first = reconciler.reconcile(&invalid).await;
+        assert!(!first.is_ready(), "invalid spec must fail");
+        let first_status = reconciler.status_for(&invalid, &first);
+        assert_eq!(store.statuses().len(), 1, "first failure must patch status");
+
+        // Carry the exact failure status onto the second pass on the same generation.
+        let mut repeated = invalid.clone();
+        repeated.status = Some(first_status);
+        let second = reconciler.reconcile(&repeated).await;
+        assert!(!second.is_ready(), "second pass repeats the same failure");
+        assert_eq!(
+            store.statuses().len(),
+            2,
+            "a repeated failure on the same generation must still patch /status"
         );
     }
 
