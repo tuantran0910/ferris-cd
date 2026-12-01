@@ -19,7 +19,7 @@ axum = { version = "0.8", default-features = false, features = [
     "query",
     "tokio",
 ] }
-base64 = "0.22"
+base64 = "0.23"
 # `env` lets the webhook secrets come from `FERRISCD_*_WEBHOOK_*` instead of argv (a flag is
 # visible in `ps`); no new crate, clap already ships the feature.
 clap = { version = "4", features = ["derive", "env"] }
