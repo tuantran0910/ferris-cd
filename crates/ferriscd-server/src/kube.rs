@@ -139,7 +139,7 @@ pub fn app_state(plane: &ControlPlane, webhooks: WebhookConfig) -> AppState {
 
 /// Reads `Application`s the control plane is allowed to own.
 ///
-/// The namespace selection is the controller's own [`ApplicationScope`](ferriscd_engine::policy::ApplicationScope):
+/// The namespace selection is the controller's own [`ferriscd_engine::policy::ApplicationScope`]:
 /// with the default (control-plane namespace only) a tenant `Application` written into another
 /// namespace is **invisible** here, which is what keeps the API from reporting objects the
 /// controller would refuse to reconcile (`T12.2`).
@@ -1195,7 +1195,7 @@ impl RefreshSink for ApiRefreshSink {
 /// # Cost
 ///
 /// A `TokenReview` is a create against the API server (an etcd write). This type is therefore always
-/// behind [`IdentityCache`](crate::auth::IdentityCache), which turns a polling dashboard's requests
+/// behind [`crate::auth::IdentityCache`], which turns a polling dashboard's requests
 /// into one review per identity per 30 s.
 ///
 /// # RBAC

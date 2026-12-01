@@ -365,7 +365,7 @@ fn redact_url_token(token: &str) -> String {
     }
 }
 
-/// Builds an [`SdkTracerProvider`] wired to an HTTP/protobuf OTLP [`SpanExporter`].
+/// Builds an [`SdkTracerProvider`] wired to an HTTP/protobuf OTLP `SpanExporter`.
 ///
 /// Split out from [`init_telemetry`] so unit tests can verify exporter + provider construction and
 /// clean shutdown hermetically without installing a global `tracing` subscriber.

@@ -12,7 +12,7 @@
 //! So the label sets here are *not* `HashMap<String, String>`. They are three private structs whose
 //! fields are `&'static str` (or, for the two labels the roadmap requires, the `Application`'s
 //! identity), built only from [`ReconcileResult`], [`crate::controller::FailureClass`],
-//! [`SyncStatus`], [`HealthStatus`] and [`CacheOutcome`]. There is no constructor that accepts a
+//! [`SyncStatus`], [`HealthStatus`] and `CacheOutcome`. There is no constructor that accepts a
 //! runtime string, so `commit_sha=…`, `error_message=…` or `resource=…` cannot be expressed at all —
 //! and the `T15.1` tests assert the exposed label *names* against an allow-list per family, so a
 //! future field cannot sneak in unnoticed either.

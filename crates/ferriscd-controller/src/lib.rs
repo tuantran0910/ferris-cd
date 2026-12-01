@@ -627,7 +627,7 @@ pub async fn run_with(options: RunOptions) -> anyhow::Result<()> {
 /// in-process API server (`T14.1`, ADR-002).
 ///
 /// This is the answer to finding C9: `GET .../diff` renders, diffs and reads live state through
-/// the *same* [`InventorySyncPipeline`](crate::sync::InventorySyncPipeline) — and therefore the
+/// the *same* [`crate::sync::InventorySyncPipeline`] — and therefore the
 /// same `RepoCache`, renderer cache, `ClusterManager`, `DiscoveryCache` and `DryRunEvaluator` — that
 /// the next reconcile will use. Nothing is duplicated and nothing is persisted: a preview is
 /// computed on demand and thrown away, which is why `Application.status` never has to hold rendered
@@ -1327,6 +1327,8 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         .then(|| Arc::new(config.drift_watcher.echo_cache()));
     // `T14.1`: the pipeline is held as `Arc<dyn SyncPipeline>` so the API server can compute a live
     // diff through the *same* object the controller reconciles with (`SyncPipeline::diff`).
+    // Shared by the project source and the project status sink (see the wiring below).
+    let project_cache;
     let mut pipeline = sync::InventorySyncPipeline::new(
         repos,
         discovery,
@@ -1338,16 +1340,18 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     .with_url_policy(url_policy)
     // `T12.1`: every `Application` is validated against its `AppProject`, which is read from
     // the control-plane namespace (never from the `Application`'s own namespace).
-    .with_project_source(Arc::new(ApiProjectSource::new(
-        client.clone(),
-        &config.namespace,
-    )))
+    .with_project_source({
+        let source = ApiProjectSource::new(client.clone(), &config.namespace);
+        // One shared cache: the source reads through it, the status sink invalidates it after a
+        // write, so a pass reads its project once and never reads back a stale copy.
+        project_cache = source.cache();
+        Arc::new(source)
+    })
     // `T17.4`: an unusable `spec.syncWindows` entry is deny-all at runtime; this is the one
     // `AppProject` `/status` write that explains it (skipped unless the condition changed).
-    .with_project_status(Arc::new(ApiProjectStatusSink::new(
-        client.clone(),
-        &config.namespace,
-    )))
+    .with_project_status(Arc::new(
+        ApiProjectStatusSink::new(client.clone(), &config.namespace).with_cache(project_cache),
+    ))
     // `T20.2`: cluster-wide pre-sync policy rules, read per reconcile from
     // `ConfigMap/ferriscd-policies-cm` in the control-plane namespace (a scoped `GET`, never a
     // cluster-wide informer). `AppProject.spec.policyRules[]` is enforced either way, and a

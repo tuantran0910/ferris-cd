@@ -52,11 +52,13 @@ hyper-util.workspace = true
 # Process-level `rustls` `CryptoProvider` pinning (see `impersonation::ensure_crypto_provider`).
 rustls.workspace = true
 tower.workspace = true
-k8s-openapi = { workspace = true, features = ["v1_35"] }
+# NOTE: never enable a `k8s-openapi` version feature in `[dependencies]` of a library crate
+# (ADR-002 §3) — only `[dev-dependencies]` and binary crates (`ferriscd-cli`) pin `v1_35`.
+k8s-openapi.workspace = true
 # `unstable-runtime` is required for `Controller::for_stream`, the only kube 5.1 API
 # that accepts a pre-filtered watch stream. Without it the composite watch predicate
 # (T05.2) could only be applied *after* a reconcile had already been enqueued.
-kube = { workspace = true, features = ["unstable-runtime"] }
+kube = { workspace = true, features = ["runtime", "client", "rustls-tls", "unstable-runtime"] }
 # Merge-patch bodies for the always-update-status wrapper.
 serde_json.workspace = true
 # `T15.1`: the metric families, their typed label sets, and the text (0.0.4) exposition.
@@ -73,12 +75,10 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+k8s-openapi = { workspace = true, features = ["v1_35"] }
 # `test-utils` exposes the deterministic `FakeGitClient`, so the wired `v0.2` pipeline is
 # exercised end to end (Git -> manifests -> scope -> live state -> apply) without a cluster
 # and without ever invoking `git`.
 ferriscd-engine = { workspace = true, features = ["test-utils"] }
-# YAML parsing for the `AppProject` fixtures (the shipped `default` project manifest is parsed
-# verbatim, so the policy tests cannot drift from what operators apply).
-serde-saphyr.workspace = true
 # Scratch directories for the fake Git work root and the repo cache.
 tempfile.workspace = true

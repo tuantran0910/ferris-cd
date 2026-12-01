@@ -9,7 +9,7 @@
 //!
 //! * [`MirrorLimits`] — the reclamation bounds (`max_entries`, `max_age`).
 //! * [`MirrorGcReport`] — the outcome of a reclamation pass.
-//! * [`MirrorStore`] — the per-`GixGitClient` in-memory bookkeeping: one **blocking** per-mirror
+//! * `MirrorStore` — the per-`GixGitClient` in-memory bookkeeping: one **blocking** per-mirror
 //!   mutex (so concurrent clients never corrupt a mirror), initialization/fetch counters, and the
 //!   reclamation implementation.
 //! * Filesystem helpers for the mirror layout and the `.ferriscd-last-used` marker used to age
@@ -85,7 +85,7 @@ pub const DEFAULT_MIRROR_MAX_ENTRIES: usize = 32;
 /// Default maximum idle age of a mirror before it becomes eligible for reclamation.
 pub const DEFAULT_MIRROR_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Bounds controlling [`MirrorStore`] reclamation.
+/// Bounds controlling `MirrorStore` reclamation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MirrorLimits {
     /// Maximum number of mirrors retained after a reclamation pass.
@@ -108,7 +108,7 @@ impl Default for MirrorLimits {
 }
 
 impl MirrorLimits {
-    /// Creates the default bounds ([`DEFAULT_MIRROR_MAX_ENTRIES`], [`DEFAULT_MIRROR_MAX_AGE`]).
+    /// Creates the default bounds (`DEFAULT_MIRROR_MAX_ENTRIES`, `DEFAULT_MIRROR_MAX_AGE`).
     #[must_use]
     pub fn new() -> Self {
         Self::default()

@@ -122,7 +122,7 @@ pub struct ControllerConfig {
     /// Disabled by default. When enabled, every scope's `Controller` additionally reconciles on a
     /// bounded drift-trigger channel ([`crate::drift_watcher`]); the triggers themselves come from
     /// label-scoped `PartialObjectMetadata` watches started by the supervisor in
-    /// [`run_until_with_readiness`].
+    /// `run_until_with_readiness`.
     pub drift_watcher: DriftWatcherConfig,
 }
 
@@ -263,14 +263,56 @@ pub fn namespace_from_env_value(value: Option<&str>) -> Result<String, ConfigErr
 /// than the retryable cap so an unfixable `Application` stops churning the queue.
 #[must_use]
 pub fn backoff_delay(class: FailureClass, attempt: u32) -> Duration {
+    backoff_delay_with(class, attempt, jitter_unit())
+}
+
+/// [`backoff_delay`] with an explicit jitter draw in `[0, 1)`.
+///
+/// A deterministic seam: the production wrapper above draws a fresh value, while tests pass a
+/// fixed draw and assert exact bounds. See [`BACKOFF_JITTER`] for why the delay is jittered at all.
+#[must_use]
+pub fn backoff_delay_with(class: FailureClass, attempt: u32, jitter: f64) -> Duration {
     match class {
         FailureClass::Terminal => TERMINAL_DELAY,
         FailureClass::Retryable => {
             // `1 << attempt` saturates at 2^16 attempts; durations are capped anyway.
             let factor = 1_u32.checked_shl(attempt.min(16)).unwrap_or(u32::MAX);
-            RETRY_BASE_DELAY.saturating_mul(factor).min(RETRY_MAX_DELAY)
+            let base = RETRY_BASE_DELAY.saturating_mul(factor).min(RETRY_MAX_DELAY);
+            // Equal jitter in `[0.5d, 1.0d]`: the delay never drops below half the schedule (so a
+            // failing pass still backs off instead of hammering) but no two applications that
+            // failed together retry in the same instant. Backoff bypasses the requeue jitter — a
+            // retry is already spaced by the doubling, and every jittered retry widens the spread.
+            let scale = 1.0 - BACKOFF_JITTER * (1.0 - jitter.clamp(0.0, 1.0));
+            base.mul_f64(scale)
         }
     }
+}
+
+/// Bounds on the random spread applied to a computed delay.
+///
+/// Two independent places need it, for the same reason: `kube` reconciles every `Application` a
+/// watch reports, and a fleet that started together (or failed together during an API-server blip)
+/// would otherwise retry in lock-step. Steady-state requeues spread ±[`REQUEUE_JITTER`] around the
+/// configured interval; a retryable failure spreads by [`BACKOFF_JITTER`] (equal jitter, towards
+/// shorter delays). Both are bounded so a delay never collapses to zero or doubles.
+pub const REQUEUE_JITTER: f64 = 0.1;
+/// Fraction by which a retryable backoff may shorten (equal jitter, `[0.5d, 1.0d]`).
+pub const BACKOFF_JITTER: f64 = 0.5;
+
+/// A uniform draw in `[0, 1)` from the OS CSPRNG.
+///
+/// Jitter is not a security boundary: a `u64` from `getrandom` is far more resolution than a
+/// millisecond-scale delay needs, and falling back to the midpoint on failure keeps the delay
+/// inside its documented bounds instead of panicking in a hot reconcile path.
+pub fn jitter_unit() -> f64 {
+    let mut bytes = [0_u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        return 0.5;
+    }
+    let value = u64::from_le_bytes(bytes);
+    // Use the top 53 bits (IEEE-754 f64 mantissa precision) so the draw is uniform and strictly
+    // inside `[0.0, 1.0)` without rounding `u64::MAX` up to `1.0`.
+    ((value >> 11) as f64) / ((1_u64 << 53) as f64)
 }
 
 /// Per-object failure counter backing the exponential backoff.
@@ -291,9 +333,14 @@ impl BackoffTracker {
 
     /// Records a failure for `key` and returns the delay before the next attempt.
     pub fn record_failure(&self, key: &str, class: FailureClass) -> Duration {
+        self.record_failure_with(key, class, jitter_unit())
+    }
+
+    /// [`Self::record_failure`] with an explicit jitter draw (deterministic test seam).
+    pub fn record_failure_with(&self, key: &str, class: FailureClass, jitter: f64) -> Duration {
         let mut attempts = lock_recover(&self.attempts);
         let attempt = attempts.entry(key.to_owned()).or_insert(0);
-        let delay = backoff_delay(class, *attempt);
+        let delay = backoff_delay_with(class, *attempt, jitter);
         *attempt = attempt.saturating_add(1);
         delay
     }
@@ -569,6 +616,30 @@ fn log_run_stream_error(error: &kube::runtime::controller::Error<ControllerError
     } else {
         tracing::warn!(error = %error, "controller stream error");
     }
+}
+
+/// Handles one run-stream error: logs it at the appropriate level and drops any stale per-object
+/// state (`BackoffTracker` and pipeline refresh-token state) when Kubernetes confirms the queued
+/// `Application` has left the reflector store.
+///
+/// Normal deletions already reset the backoff on `Ok` in [`crate::reconcile::reconcile_instance`];
+/// this covers force-deleted / externally deleted / shard-migrated objects whose retry wakes up
+/// after the object is gone, preventing unbounded growth in [`BackoffTracker`] and pipeline state.
+fn handle_run_stream_error(
+    error: &kube::runtime::controller::Error<ControllerError, watcher::Error>,
+    backoff: &BackoffTracker,
+    pipeline: &dyn crate::reconcile::SyncPipeline,
+) {
+    if let kube::runtime::controller::Error::ObjectNotFound(object_ref) = error {
+        let key = format!(
+            "{}/{}",
+            object_ref.namespace.as_deref().unwrap_or_default(),
+            object_ref.name
+        );
+        backoff.reset(&key);
+        pipeline.forget_app_ref(object_ref.namespace.as_deref(), &object_ref.name);
+    }
+    log_run_stream_error(error);
 }
 
 /// The `Application` API for one scope: namespaced, or cluster-wide for `*`.
@@ -867,7 +938,8 @@ async fn run_until_with_readiness(
 
     // One merged result stream over N independent controllers. Each controller keeps its own
     // store, watch backoff and schedule; only the reporting is merged.
-    let mut results = futures::stream::select_all(controllers.into_run_streams(ctx, stop.clone()));
+    let mut results =
+        futures::stream::select_all(controllers.into_run_streams(ctx.clone(), stop.clone()));
 
     let drive = async move {
         while let Some(result) = results.next().await {
@@ -885,8 +957,8 @@ async fn run_until_with_readiness(
                     // Finding N-1: an `ObjectNotFound` is not an error at all — the run stream (or a
                     // `T18.2` drift trigger) named an `Application` that has since left the store.
                     // It is the normal shape of "the object was deleted while the reconcile was
-                    // queued", so it is logged at `debug` (see [`log_run_stream_error`]).
-                    log_run_stream_error(&err);
+                    // queued", so it is logged at `debug` and its backoff entry is dropped.
+                    handle_run_stream_error(&err, ctx.backoff(), ctx.pipeline());
                 }
             }
         }
@@ -983,27 +1055,61 @@ mod tests {
 
     #[test]
     fn retryable_backoff_grows_exponentially_and_saturates() {
-        assert_eq!(backoff_delay(FailureClass::Retryable, 0), RETRY_BASE_DELAY);
+        // Jitter draw 1.0 means "no shortening", so the schedule itself is asserted exactly.
+        let no_jitter = 1.0;
         assert_eq!(
-            backoff_delay(FailureClass::Retryable, 1),
+            backoff_delay_with(FailureClass::Retryable, 0, no_jitter),
+            RETRY_BASE_DELAY
+        );
+        assert_eq!(
+            backoff_delay_with(FailureClass::Retryable, 1, no_jitter),
             Duration::from_secs(10)
         );
         assert_eq!(
-            backoff_delay(FailureClass::Retryable, 2),
+            backoff_delay_with(FailureClass::Retryable, 2, no_jitter),
             Duration::from_secs(20)
         );
         assert_eq!(
-            backoff_delay(FailureClass::Retryable, 5),
+            backoff_delay_with(FailureClass::Retryable, 5, no_jitter),
             Duration::from_secs(160)
         );
         assert_eq!(
-            backoff_delay(FailureClass::Retryable, 6),
+            backoff_delay_with(FailureClass::Retryable, 6, no_jitter),
             RETRY_MAX_DELAY,
             "the exponential backoff must saturate"
         );
         assert_eq!(
-            backoff_delay(FailureClass::Retryable, 10_000),
+            backoff_delay_with(FailureClass::Retryable, 10_000, no_jitter),
             RETRY_MAX_DELAY
+        );
+    }
+
+    #[test]
+    fn retryable_backoff_stays_inside_its_equal_jitter_bounds() {
+        // Equal jitter in `[0.5d, 1.0d]` for every draw, and never below half the schedule.
+        for attempt in [0, 1, 3, 6, 10] {
+            let full = backoff_delay_with(FailureClass::Retryable, attempt, 1.0);
+            for draw in [0.0, 0.25, 0.5, 0.75, 0.999_999] {
+                let jittered = backoff_delay_with(FailureClass::Retryable, attempt, draw);
+                assert!(
+                    jittered <= full,
+                    "jitter must only shorten: {attempt}/{draw}"
+                );
+                assert!(
+                    jittered >= full.mul_f64(BACKOFF_JITTER),
+                    "jitter must never drop below half the schedule: {attempt}/{draw}"
+                );
+            }
+            // The two extremes are the bounds, not an accident of rounding.
+            assert_eq!(
+                backoff_delay_with(FailureClass::Retryable, attempt, 0.0),
+                full.mul_f64(BACKOFF_JITTER)
+            );
+        }
+        // Terminal delays are deterministic: a fixed penalty is the point of the class.
+        assert_eq!(
+            backoff_delay_with(FailureClass::Terminal, 3, 0.0),
+            TERMINAL_DELAY
         );
     }
 
@@ -1026,16 +1132,17 @@ mod tests {
         let tracker = BackoffTracker::new();
         assert_eq!(tracker.attempts("ferriscd-system/demo"), 0);
 
+        // Draw 1.0 keeps the schedule unjittered, so the counter's progression is exact.
         assert_eq!(
-            tracker.record_failure("ferriscd-system/demo", FailureClass::Retryable),
+            tracker.record_failure_with("ferriscd-system/demo", FailureClass::Retryable, 1.0),
             RETRY_BASE_DELAY
         );
         assert_eq!(
-            tracker.record_failure("ferriscd-system/demo", FailureClass::Retryable),
+            tracker.record_failure_with("ferriscd-system/demo", FailureClass::Retryable, 1.0),
             Duration::from_secs(10)
         );
         assert_eq!(
-            tracker.record_failure("ferriscd-system/other", FailureClass::Retryable),
+            tracker.record_failure_with("ferriscd-system/other", FailureClass::Retryable, 1.0),
             RETRY_BASE_DELAY,
             "objects must be tracked independently"
         );
@@ -1044,7 +1151,7 @@ mod tests {
         tracker.reset("ferriscd-system/demo");
         assert_eq!(tracker.attempts("ferriscd-system/demo"), 0);
         assert_eq!(
-            tracker.record_failure("ferriscd-system/demo", FailureClass::Retryable),
+            tracker.record_failure_with("ferriscd-system/demo", FailureClass::Retryable, 1.0),
             RETRY_BASE_DELAY,
             "a successful reconcile must reset the backoff"
         );
@@ -1761,6 +1868,51 @@ mod tests {
         assert!(
             failed.contains("WARN") && !failed.contains("DEBUG"),
             "a queue error must be a warning and nothing else, got: {failed}"
+        );
+    }
+
+    /// An `ObjectNotFound` run-stream error drops any stale backoff entry for the deleted
+    /// `Application`, while unrelated stream errors leave active backoff entries untouched.
+    #[test]
+    fn object_not_found_drops_stale_backoff_entry() {
+        let tracker = BackoffTracker::new();
+        let gone = not_found_ref();
+        let gone_key = format!(
+            "{}/{}",
+            gone.namespace.as_deref().unwrap_or_default(),
+            gone.name
+        );
+        let live_key = "ferriscd-system/still-running";
+        tracker.record_failure_with(&gone_key, FailureClass::Retryable, 1.0);
+        tracker.record_failure_with(live_key, FailureClass::Retryable, 1.0);
+        assert_eq!(tracker.attempts(&gone_key), 1);
+        assert_eq!(tracker.attempts(live_key), 1);
+
+        let pipeline = crate::reconcile::UnwiredSyncPipeline;
+        // Non-ObjectNotFound stream errors must not reset backoff entries.
+        handle_run_stream_error(
+            &kube::runtime::controller::Error::QueueError(watcher::Error::NoResourceVersion),
+            &tracker,
+            &pipeline,
+        );
+        assert_eq!(tracker.attempts(&gone_key), 1);
+        assert_eq!(tracker.attempts(live_key), 1);
+
+        // ObjectNotFound drops only the missing object's entry.
+        handle_run_stream_error(
+            &kube::runtime::controller::Error::ObjectNotFound(gone),
+            &tracker,
+            &pipeline,
+        );
+        assert_eq!(
+            tracker.attempts(&gone_key),
+            0,
+            "a deleted Application leaving the store must drop its backoff entry"
+        );
+        assert_eq!(
+            tracker.attempts(live_key),
+            1,
+            "unrelated Applications must keep their backoff counts"
         );
     }
 

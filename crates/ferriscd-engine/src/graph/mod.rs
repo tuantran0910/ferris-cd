@@ -1,7 +1,7 @@
 //! Dependency-aware ordering of desired resources.
 //!
 //! Phase 03 shipped a minimal four-tier sorter; **T08.1** grew it into the full twelve-tier
-//! Kubernetes priority order ([`order`]) with a deterministic [`ResourceKey`] tie-break, plus the
+//! Kubernetes priority order ([`order`]) with a deterministic `ResourceKey` tie-break, plus the
 //! prune order as the exact reverse of the apply order.
 //!
 //! ```text

@@ -82,7 +82,7 @@ pub type AuthorizeUrlHook = Box<dyn Fn(&str) + Send + Sync>;
 /// time anybody logged the parsed arguments.
 #[derive(Args)]
 pub struct LoginArgs {
-    /// Base URL of `ferriscd-server` (for example https://ferriscd.example.com).
+    /// Base URL of `ferriscd-server` (for example <https://ferriscd.example.com>).
     #[arg(value_name = "SERVER_URL")]
     pub server_url: String,
 

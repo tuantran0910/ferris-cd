@@ -196,9 +196,9 @@ struct BlockingContext<'a> {
 ///
 /// Credentials never appear in the clone URL, on-disk `.git/config`, `Debug` output, or error
 /// messages: HTTPS identities flow exclusively through the [`gix`] credential callback, and SSH
-/// key material is confined to an ephemeral `0600` file inside a [`super::auth::TempKeyGuard`]
+/// key material is confined to an ephemeral `0600` file inside a `super::auth::TempKeyGuard`
 /// scratch directory that is zeroized and deleted when the blocking operation ends. See
-/// [`super::auth`] for the full transport-hardening design.
+/// `super::auth` for the full transport-hardening design.
 #[derive(Debug, Clone)]
 pub struct GixGitClient {
     config: GixGitClientConfig,

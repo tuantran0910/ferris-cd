@@ -23,7 +23,7 @@ futures.workspace = true
 # NOTE: never enable a `k8s-openapi` version feature here; the binary crate (`ferriscd-cli`)
 # decides, exactly as for `ferriscd-crd`/`ferriscd-engine`.
 k8s-openapi.workspace = true
-kube.workspace = true
+kube = { workspace = true, features = ["runtime", "client", "rustls-tls"] }
 # `T19.1`: the OIDC discovery + JWKS fetches (async rustls, bounded timeouts, no redirects). The
 # same `reqwest` the CLI already uses; no second HTTP stack.
 reqwest.workspace = true

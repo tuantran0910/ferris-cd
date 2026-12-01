@@ -7,7 +7,7 @@
 //! returns `Option`/a default instead of indexing: a malformed status must degrade the *verdict*
 //! to `Progressing`/`Unknown`, never panic a reconcile worker.
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 use serde_json::Value;
 
 /// Returns the value at `path` (a sequence of object keys), or `None` when any segment is absent.

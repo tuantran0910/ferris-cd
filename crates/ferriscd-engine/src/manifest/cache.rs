@@ -397,10 +397,10 @@ impl RenderCache {
 /// Render entry point that consults a [`RenderCache`].
 ///
 /// This is the seam the controller calls instead of
-/// [`render_desired`](super::renderer::render_desired): a periodic requeue at an unchanged commit
+/// `render_desired`: a periodic requeue at an unchanged commit
 /// then costs one hash lookup instead of a `helm`/`kustomize` subprocess.
 ///
-/// **Output is tier-sorted** ([`sort_by_tier`](crate::graph::sort_by_tier)): the pipeline returns
+/// **Output is tier-sorted** (`crate::graph::sort_by_tier`): the pipeline returns
 /// apply-ordered resources, so a caller must not sort them again and the cached and uncached paths
 /// can never disagree about order (finding M8).
 ///
@@ -721,7 +721,7 @@ mod tests {
     use crate::manifest::kustomize::KustomizeOptions;
     use crate::manifest::renderer::RendererConfig;
     use crate::manifest::types::{GroupVersionKind, ResourceKey};
-    use kube::api::DynamicObject;
+    use kube::core::DynamicObject;
 
     fn write(root: &Path, relative: &str, contents: &str) {
         let path = root.join(relative);

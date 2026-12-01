@@ -28,7 +28,7 @@
 //! # Glob filters
 //!
 //! `applications`, `namespaces`, and `clusters` are glob lists reusing
-//! [`wildcard_matches`](super::wildcard_matches) — the same matcher the `AppProject` allow-lists
+//! `super::wildcard_matches` — the same matcher the `AppProject` allow-lists
 //! use, so an operator learns one syntax. An empty list matches everything; a window only applies
 //! when **all three** dimensions match.
 

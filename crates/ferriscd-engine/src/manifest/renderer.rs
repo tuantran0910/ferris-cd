@@ -181,7 +181,7 @@ impl RendererConfig {
 ///
 /// A renderer's [`RendererConfig`] is derived from the CRD and can never name a binary, so this is
 /// the only way to point a deployment (or a hermetic test) at a specific `kustomize`/`helm`
-/// installation. The override is deliberately **excluded** from [`RendererConfig::canonical`] and
+/// installation. The override is deliberately **excluded** from `RendererConfig::canonical` and
 /// therefore from the render cache key: which binary runs cannot change *what* a commit renders to.
 ///
 /// Every configured binary must be an absolute path or a bare `PATH` name; the sandbox rejects

@@ -38,7 +38,7 @@
 //!
 //! Everything here is blocking (`flate2`, `sha2`, and `std::fs`). Callers must run
 //! [`extract_artifact`]/[`extract_layer`]/[`extract_spooled_layer`] inside
-//! [`tokio::task::spawn_blocking`]; the bundled [`FakeOciClient`] and the live
+//! [`tokio::task::spawn_blocking`]; the bundled `FakeOciClient` and the live
 //! [`RegistryOciClient`](super::RegistryOciClient) do exactly that so the pattern is demonstrated
 //! rather than documented.
 //!
@@ -540,7 +540,7 @@ pub fn extract_artifact(
 /// cause (a full disk, a busy device, a cancelled worker) — and deleting a caller-owned directory
 /// would take storage this module never owned.
 ///
-/// This is the variant for an **in-memory** or still-streaming layer (the [`FakeOciClient`], a unit
+/// This is the variant for an **in-memory** or still-streaming layer (the `FakeOciClient`, a unit
 /// test). A caller that already wrote the blob to disk must use [`extract_spooled_layer`] instead,
 /// so the bytes are written once.
 ///
@@ -1548,7 +1548,7 @@ mod fake {
         format!("{}:{reference}", redact_oci_url_credentials(url))
     }
 
-    /// Configuration of a [`FakeOciClient`].
+    /// Configuration of a `FakeOciClient`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
     pub struct FakeOciClientConfig {
         /// Budgets enforced while extracting a registered artifact.
@@ -1771,7 +1771,7 @@ mod fake {
 
     /// Builds a gzip-compressed tar layer holding `files` (regular files, `ustar` headers).
     ///
-    /// The builder lives behind the same `test-utils` gate as [`FakeOciClient`] because a
+    /// The builder lives behind the same `test-utils` gate as `FakeOciClient` because a
     /// downstream test would otherwise have to hand-roll a tar+gzip archive — and the only code
     /// that should know how to build one is the code next to the only code that unpacks one.
     ///

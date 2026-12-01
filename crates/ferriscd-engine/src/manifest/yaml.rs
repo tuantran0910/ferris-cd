@@ -20,7 +20,7 @@
 //! quoted scalar whose continuation happens to begin with `---` at column 0, which
 //! is rejected (fail-closed) rather than silently mis-parsed.
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 use serde_json::{Map, Value};
 
 use super::error::ManifestError;
@@ -85,7 +85,7 @@ pub enum YamlGuardError {
 /// still written by whoever can create an object in the cluster — today the kubeconfig carried by
 /// a `ferriscd.io/secret-type=cluster` `Secret` (`T13.1`). It applies exactly the defenses the
 /// render pipeline applies: the whole-stream [`serde_saphyr::budget::check_yaml_budget`] pass plus
-/// [`parse_options`] (duplicate-key rejection, YAML 1.2 scalars, and the alias-replay limits). A
+/// `parse_options` (duplicate-key rejection, YAML 1.2 scalars, and the alias-replay limits). A
 /// billion-laughs bomb in a `Secret` would otherwise expand on the controller's watch task and
 /// exhaust its memory — the same trap `T03.2` guards a rendered manifest against.
 ///

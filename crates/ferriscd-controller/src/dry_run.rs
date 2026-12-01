@@ -1,7 +1,7 @@
 //! Server-Side Apply `dryRun=All` evaluator: the impure half of Phase 07 drift detection.
 //!
 //! For every **desired** resource the evaluator produces exactly one
-//! [`ResourceDiff`](ferriscd_engine::diff::ResourceDiff). The interesting part is what it
+//! [`ferriscd_engine::diff::ResourceDiff`]. The interesting part is what it
 //! deliberately does *not* do:
 //!
 //! | `LiveState` | Classification | Dry-run? |
@@ -185,7 +185,7 @@ pub enum DryRunError {
         /// HTTP status code (`0` for transport/decode failures).
         code: u16,
         /// Server-provided message. For a `v1/Secret` this is replaced by a fixed placeholder
-        /// (see [`DryRunError::api`]): a `400`/`422` message can quote the offending value, so
+        /// (see `DryRunError::api`): a `400`/`422` message can quote the offending value, so
         /// the text is not safe to log verbatim for secret-bearing kinds. For every other kind it
         /// is the API server's text unchanged.
         message: String,

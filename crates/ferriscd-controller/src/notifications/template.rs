@@ -7,7 +7,7 @@
 //! template renderer therefore never sees an `Application` or an `ApplicationStatus`: it sees a
 //! [`NotificationContext`], whose fields are exactly what the roadmap allows — the redacted
 //! `ApplicationStatus` (`sync`, `health`, `conditions`, `history`) plus
-//! [`redact_repo_url`](ferriscd_engine::manifest::redact_repo_url). There is no field an
+//! `ferriscd_engine::manifest::redact_repo_url`. There is no field an
 //! operator-supplied template could use to reach anything else.
 //!
 //! # What the context deliberately does *not* carry (`conditions`, `history`)

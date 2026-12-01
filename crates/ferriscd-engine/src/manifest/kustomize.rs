@@ -9,7 +9,7 @@
 //! SSRF proxy (cloud metadata, in-cluster services, or a private Git host that `AppProject`
 //! credentials never authorized). See Finding C7.
 //!
-//! [`guard_kustomization_tree`] therefore reads the kustomization graph **before** any subprocess
+//! `guard_kustomization_tree` therefore reads the kustomization graph **before** any subprocess
 //! runs and rejects:
 //!
 //! * any remote URL or VCS shorthand in `resources`, `bases`, `components`, `patches`,

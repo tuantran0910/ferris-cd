@@ -34,7 +34,7 @@ ferriscd-engine.workspace = true
 ferriscd-server.workspace = true
 tokio-util.workspace = true
 k8s-openapi = { workspace = true, features = ["v1_35"] }
-kube.workspace = true
+kube = { workspace = true, features = ["runtime", "client", "rustls-tls"] }
 # `T14.5`: the API client. The CLI is a binary crate, so the `k8s-openapi` version feature above is
 # allowed here (ADR-002 §3) — `ferriscd-server` stays version-agnostic.
 reqwest.workspace = true
@@ -54,8 +54,6 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# Asserts the exported OpenAPI document is the JSON the server serves.
-serde_json.workspace = true
 # `T20.4`: `commands::backup` proves *which API requests* an export makes — that the credential
 # inventory is a namespaced, label-filtered `list` in the control-plane namespace and never a
 # cluster-wide (or per-tenant) `Secret` read — over a `kube::Client` built from `tower::service_fn`,
@@ -69,8 +67,6 @@ http.workspace = true
 # external network, no sleeps), so the HTTP paths, status mapping and exit codes are exercised end to
 # end. `axum` is already a workspace dependency (`ferriscd-server` serves with it).
 axum.workspace = true
-# Unix permission assertions on the stored token file (`0600`).
-tempfile.workspace = true
 # `T18.4`: the live OCI suite (`tests/v1_2_oci_and_drift.rs`) addresses the artifacts it pushes to a
 # `registry:2` by digest, so the test computes the SHA-256 of each layer it uploads. `sha2` is
 # already in the lock file (the engine verifies OCI layer digests with it), so this adds no package.

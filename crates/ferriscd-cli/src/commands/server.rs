@@ -411,7 +411,7 @@ fn ensure_metrics_addr_differs(api: SocketAddr, metrics_addr: &str) -> Result<()
 ///   would serve a policy that can never authenticate anybody (every request `401`);
 /// * `--oidc-issuer`/`--oidc-client-id` without such a policy is a configuration mistake, not an
 ///   invitation to silently ignore the flags;
-/// * the configuration itself must validate ([`OidcConfig::validate`]): `https`-only issuer (unless
+/// * the configuration itself must validate (`OidcConfig::validate`): `https`-only issuer (unless
 ///   the development flag), non-empty identity prefixes, a bounded clock skew.
 ///
 /// # Errors

@@ -335,7 +335,19 @@ impl ApplicationSetReconciler {
         // Always-update-status: patch on both outcomes. A status write failure is logged, never
         // allowed to mask the pass result (and never retried from here: the next pass does it).
         let status = self.status_for(appset, &report);
-        if let Err(error) = self.store.patch_status(appset, &status).await {
+        // An idle successful pass regenerates the status the object already carries (the counts and
+        // the `Ready=True` condition are unchanged when nothing was created, updated, pruned, or
+        // kept), so skip the write instead of paying an etcd round-trip and a watch fan-out on
+        // every requeue. Failure passes (`report.failure.is_some()`) are never elided even when the
+        // same error repeats on the same generation (`T05.3` always-update-status on `Err`).
+        let unchanged = report.failure.is_none() && appset.status.as_ref() == Some(&status);
+        if unchanged {
+            tracing::debug!(
+                appset = %appset.name_any(),
+                namespace = %self.namespace,
+                "skipped the ApplicationSet /status patch: the pass recomputed an identical status"
+            );
+        } else if let Err(error) = self.store.patch_status(appset, &status).await {
             tracing::warn!(
                 appset = %appset.name_any(),
                 error = %error,
@@ -432,13 +444,16 @@ impl ApplicationSetReconciler {
         report: &mut ReconcileReport,
     ) -> Result<(), ApplicationSetControllerError> {
         let plan = plan_deletion(appset, existing);
+        // Index the children once: the plan can name up to 200 of them, and a linear scan per action
+        // made deletion O(N^2) on the largest fleets.
+        let by_name: std::collections::HashMap<String, &Application> = existing
+            .iter()
+            .map(|application| (application.name_any(), application))
+            .collect();
         for target in &plan.actions {
             match target.action {
                 DeletionAction::Orphan => {
-                    let Some(application) = existing
-                        .iter()
-                        .find(|application| application.name_any() == target.name)
-                    else {
+                    let Some(application) = by_name.get(&target.name).copied() else {
                         continue;
                     };
                     self.store.orphan(application).await?;
@@ -4205,6 +4220,99 @@ template:
         assert_eq!(report.orphaned, 1);
         assert_eq!(api.orphan_patches("api-dev").len(), 1);
         assert_eq!(api.finalizer_patches("payments-fleet").len(), 1);
+    }
+
+    /// An idle pass recomputes the status the object already carries and must not rewrite it: the
+    /// steady-state write amplification this elision removes. A pass that changes anything still
+    /// patches, which the `Generated`-count cases above already cover.
+    #[tokio::test]
+    async fn an_idle_pass_does_not_rewrite_an_identical_status() {
+        let appset = list_fleet();
+        let store = FakeStore::with(vec![
+            owned_application("api-dev", &appset),
+            owned_application("api-prod", &appset),
+        ]);
+        {
+            // Converge the stored specs once so the next pass is a no-op for every child.
+            let mut applications = store.applications.lock().expect("test lock");
+            for (name, element) in [("api-dev", "dev"), ("api-prod", "prod")] {
+                let rendered = ferriscd_engine::applicationset::render_template(
+                    &appset,
+                    &BTreeMap::from([
+                        ("env".to_owned(), element.to_owned()),
+                        ("path".to_owned(), "apps/api".to_owned()),
+                    ]),
+                )
+                .expect("template")
+                .application;
+                applications.retain(|application| application.name_any() != name);
+                applications.push(rendered);
+            }
+        }
+        let reconciler = reconciler(
+            store.clone(),
+            FakeClusters::default(),
+            FakeGit::default(),
+            Arc::new(FakeAuthorizer::default()),
+        );
+
+        // First pass records the status and writes it; the object now carries it.
+        let first = reconciler.reconcile(&appset).await;
+        assert!(first.is_ready(), "{first:?}");
+        let first_status = reconciler.status_for(&appset, &first);
+        assert_eq!(
+            store.statuses().len(),
+            1,
+            "the first pass persists its status"
+        );
+
+        // The object now reflects that exact status, so a second, identical pass must not write.
+        let mut converged = appset.clone();
+        converged.status = Some(first_status);
+        let second = reconciler.reconcile(&converged).await;
+        assert!(second.is_ready(), "{second:?}");
+        assert!(
+            !store.statuses().is_empty(),
+            "the status write counter is observable"
+        );
+        assert_eq!(
+            store.statuses().len(),
+            1,
+            "a pass that recomputes an identical status must not write it again"
+        );
+    }
+
+    /// Two consecutive identical failures on the same `ApplicationSet` generation must still patch
+    /// `/status` on both passes (`T05.3` always-update-status on `Err`): elision applies only to
+    /// successful steady-state passes.
+    #[tokio::test]
+    async fn repeated_failures_always_patch_applicationset_status() {
+        let mut invalid = list_fleet();
+        // Force a deterministic validation error on every pass.
+        invalid.spec.generators.clear();
+        let store = FakeStore::with(Vec::new());
+        let reconciler = reconciler(
+            store.clone(),
+            FakeClusters::default(),
+            FakeGit::default(),
+            Arc::new(FakeAuthorizer::default()),
+        );
+
+        let first = reconciler.reconcile(&invalid).await;
+        assert!(!first.is_ready(), "invalid spec must fail");
+        let first_status = reconciler.status_for(&invalid, &first);
+        assert_eq!(store.statuses().len(), 1, "first failure must patch status");
+
+        // Carry the exact failure status onto the second pass on the same generation.
+        let mut repeated = invalid.clone();
+        repeated.status = Some(first_status);
+        let second = reconciler.reconcile(&repeated).await;
+        assert!(!second.is_ready(), "second pass repeats the same failure");
+        assert_eq!(
+            store.statuses().len(),
+            2,
+            "a repeated failure on the same generation must still patch /status"
+        );
     }
 
     /// **Finding N-d:** the deletion pass releases the finalizer and then patches `/status` one last

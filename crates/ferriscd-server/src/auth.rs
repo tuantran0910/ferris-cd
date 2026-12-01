@@ -398,7 +398,30 @@ pub fn fingerprint_label(fingerprint: &[u8; 32]) -> String {
 pub struct IdentityCache {
     ttl: Duration,
     capacity: usize,
-    entries: Mutex<HashMap<[u8; 32], CachedIdentity>>,
+    /// Map + FIFO insertion queue under a single lock so inserts, evictions, and `clear()` can
+    /// never desynchronize the two structures.
+    inner: Mutex<IdentityCacheInner>,
+}
+
+/// Synchronized state of [`IdentityCache`].
+#[derive(Default)]
+struct IdentityCacheInner {
+    entries: HashMap<[u8; 32], CachedIdentity>,
+    /// `(fingerprint, seq)` pairs in insertion/refresh order, oldest first.
+    ///
+    /// Eviction pops from the front until it finds a still-live entry whose `seq` matches the
+    /// current entry in `entries`. Stale links (expired, removed, or refreshed keys) are skipped
+    /// lazily, and the queue is compacted whenever it exceeds `2 * capacity`, keeping memory
+    /// strictly bounded even when expiry churn keeps `entries.len() < capacity`.
+    order: std::collections::VecDeque<([u8; 32], u64)>,
+    /// Min-heap ordered by expiry instant (`Reverse<(expires_at, seq, fingerprint)>`), so expired
+    /// entries are reclaimed before evicting any live entry without an O(capacity) `HashMap::retain`
+    /// scan on every insert at capacity.
+    expiry_heap:
+        std::collections::BinaryHeap<std::cmp::Reverse<(tokio::time::Instant, u64, [u8; 32])>>,
+    /// Monotonic sequence number distinguishing a fresh/re-inserted entry from an older queue/heap
+    /// link for the same fingerprint.
+    next_seq: u64,
 }
 
 /// One cached identity and the lifetime it is trusted for.
@@ -412,6 +435,7 @@ pub struct IdentityCache {
 /// (no sleeping test) and cannot skew if the system clock is stepped.
 #[derive(Debug, Clone)]
 struct CachedIdentity {
+    seq: u64,
     stored_at: tokio::time::Instant,
     ttl: Duration,
     deadline: tokio::time::Instant,
@@ -451,7 +475,7 @@ impl IdentityCache {
         Self {
             ttl,
             capacity: capacity.max(1),
-            entries: Mutex::new(HashMap::new()),
+            inner: Mutex::new(IdentityCacheInner::default()),
         }
     }
 
@@ -464,13 +488,13 @@ impl IdentityCache {
     /// How many identities are currently cached (expired ones included until they are pruned).
     #[must_use]
     pub fn len(&self) -> usize {
-        self.lock().len()
+        self.lock().entries.len()
     }
 
     /// Whether the cache holds nothing.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.lock().is_empty()
+        self.lock().entries.is_empty()
     }
 
     /// The cached identity for `fingerprint`, if it is still inside its lifetime.
@@ -491,11 +515,11 @@ impl IdentityCache {
             return None;
         }
         let now = tokio::time::Instant::now();
-        let mut entries = self.lock();
-        match entries.get(fingerprint) {
+        let mut inner = self.lock();
+        match inner.entries.get(fingerprint) {
             Some(cached) if cached.is_live(now) => Some((cached.identity.clone(), cached.deadline)),
             Some(_) => {
-                entries.remove(fingerprint);
+                inner.entries.remove(fingerprint);
                 None
             }
             None => None,
@@ -536,41 +560,89 @@ impl IdentityCache {
             return;
         }
         let now = tokio::time::Instant::now();
-        let mut entries = self.lock();
-        if entries.len() >= self.capacity && !entries.contains_key(&fingerprint) {
-            // Expired entries are free space; only then evict the least valuable live one (the
-            // oldest), so a burst of new identities can never grow the map past `capacity`.
-            entries.retain(|_, cached| cached.is_live(now));
-            while entries.len() >= self.capacity {
-                let Some(oldest) = entries
-                    .iter()
-                    .min_by_key(|(_, cached)| cached.stored_at)
-                    .map(|(key, _)| *key)
-                else {
+        let mut inner = self.lock();
+        if inner.entries.len() >= self.capacity && !inner.entries.contains_key(&fingerprint) {
+            // Reclaim expired entries from the min-heap first (O(log N) per expired entry, O(1)
+            // peek when all entries are live — no O(capacity) full-map scan under the mutex).
+            while let Some(std::cmp::Reverse((expires_at, seq, fp))) =
+                inner.expiry_heap.peek().copied()
+            {
+                if expires_at > now {
+                    break;
+                }
+                inner.expiry_heap.pop();
+                if inner
+                    .entries
+                    .get(&fp)
+                    .is_some_and(|cached| cached.seq == seq && !cached.is_live(now))
+                {
+                    inner.entries.remove(&fp);
+                }
+            }
+            while inner.entries.len() >= self.capacity {
+                // Walk the insertion queue, discarding stale links (removed, expired, or
+                // superseded by a newer `seq`); the first matching live key is the oldest.
+                let Some((oldest, seq)) = inner.order.pop_front() else {
                     break;
                 };
-                entries.remove(&oldest);
+                if inner
+                    .entries
+                    .get(&oldest)
+                    .is_some_and(|cached| cached.seq == seq && cached.is_live(now))
+                {
+                    inner.entries.remove(&oldest);
+                }
             }
         }
-        entries.insert(
+        let seq = inner.next_seq;
+        inner.next_seq = inner.next_seq.wrapping_add(1);
+        inner.entries.insert(
             fingerprint,
             CachedIdentity {
+                seq,
                 stored_at: now,
                 ttl,
                 deadline,
                 identity,
             },
         );
+        inner.order.push_back((fingerprint, seq));
+        if let Some(expires_at) = now.checked_add(ttl) {
+            inner
+                .expiry_heap
+                .push(std::cmp::Reverse((expires_at, seq, fingerprint)));
+        }
+        // Compact stale links when expiry or refresh churn outpaces capacity eviction, so neither
+        // auxiliary index grows unboundedly when `entries.len() < capacity`. Drop expired entries
+        // from `entries` in the same step so no expired entry is ever orphaned without an index
+        // link (which would otherwise consume a capacity slot and force evicting a live entry).
+        let limit = self.capacity.saturating_mul(2);
+        if inner.order.len() > limit || inner.expiry_heap.len() > limit {
+            let IdentityCacheInner {
+                entries,
+                order,
+                expiry_heap,
+                ..
+            } = &mut *inner;
+            entries.retain(|_, cached| cached.is_live(now));
+            order.retain(|(fp, seq)| entries.get(fp).is_some_and(|cached| cached.seq == *seq));
+            expiry_heap.retain(|std::cmp::Reverse((_, seq, fp))| {
+                entries.get(fp).is_some_and(|cached| cached.seq == *seq)
+            });
+        }
     }
 
     /// Drops every cached identity (a test and an operator-reachable reset point).
     pub fn clear(&self) {
-        self.lock().clear();
+        let mut inner = self.lock();
+        inner.entries.clear();
+        inner.order.clear();
+        inner.expiry_heap.clear();
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<[u8; 32], CachedIdentity>> {
+    fn lock(&self) -> MutexGuard<'_, IdentityCacheInner> {
         // A poisoned cache is still usable: the worst case is one extra `TokenReview`.
-        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -612,7 +684,7 @@ impl BearerError {
 /// A parsed `Authorization: Bearer <token>` credential.
 ///
 /// A newtype with a redacting `Debug` and no `Display`: the token is readable only through
-/// [`Self::expose`] (crate-internal) and is never cloned into a log, a response, or a cache.
+/// `Self::expose` (crate-internal) and is never cloned into a log, a response, or a cache.
 #[derive(Clone)]
 pub struct BearerToken(String);
 
@@ -1266,7 +1338,7 @@ mod tests {
 
     #[test]
     fn clearing_the_cache_forgets_every_identity() {
-        let cache = IdentityCache::default();
+        let cache = IdentityCache::new(Duration::from_secs(30), 2);
         cache.insert(
             token_fingerprint("token"),
             AuthenticatedIdentity::new("system:serviceaccount:ns:a", Vec::new()),
@@ -1274,6 +1346,140 @@ mod tests {
         assert_eq!(cache.len(), 1);
         cache.clear();
         assert!(cache.is_empty());
+        assert!(cache.lock().order.is_empty());
+
+        // Capacity enforcement stays intact after `clear()`.
+        for idx in 0..3 {
+            cache.insert(
+                token_fingerprint(&format!("post-clear-{idx}")),
+                AuthenticatedIdentity::new(format!("system:serviceaccount:ns:u-{idx}"), Vec::new()),
+            );
+        }
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get(&token_fingerprint("post-clear-0")).is_none());
+        assert!(cache.get(&token_fingerprint("post-clear-1")).is_some());
+        assert!(cache.get(&token_fingerprint("post-clear-2")).is_some());
+    }
+
+    /// Refreshing an existing live key moves it behind older entries so eviction still drops the
+    /// oldest entry, and re-inserting an expired key is never prematurely evicted by its stale
+    /// queue link.
+    #[tokio::test(start_paused = true)]
+    async fn refreshed_and_reinserted_identities_are_not_prematurely_evicted() {
+        let cache = IdentityCache::new(Duration::from_secs(10), 2);
+        let a = token_fingerprint("token-a");
+        let b = token_fingerprint("token-b");
+        let c = token_fingerprint("token-c");
+        let id = |name: &str| AuthenticatedIdentity::new(name, Vec::new());
+
+        // 1. Refreshing a live entry (`a`) makes `b` the oldest; inserting `c` must evict `b`.
+        cache.insert(a, id("user-a"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        cache.insert(b, id("user-b"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        cache.insert(a, id("user-a-refreshed"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        cache.insert(c, id("user-c"));
+        assert!(cache.get(&a).is_some(), "refreshed entry must survive");
+        assert!(cache.get(&b).is_none(), "oldest live entry must be evicted");
+        assert!(cache.get(&c).is_some());
+
+        // 2. Re-inserting `a` after it expires leaves a stale link in `order`, which must not
+        //    evict the newly inserted `a` when capacity is reached again.
+        cache.clear();
+        cache.insert(a, id("user-a-old"));
+        tokio::time::advance(Duration::from_secs(11)).await;
+        assert!(cache.get(&a).is_none(), "expired entry is dropped on read");
+        cache.insert(b, id("user-b"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        cache.insert(a, id("user-a-new"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        cache.insert(c, id("user-c"));
+        assert!(
+            cache.get(&a).is_some(),
+            "stale queue link must not evict the newly re-inserted entry"
+        );
+        assert!(cache.get(&b).is_none(), "b is the oldest live entry");
+        assert!(cache.get(&c).is_some());
+    }
+
+    /// Expiry churn below capacity must compact the order queue so memory stays bounded.
+    #[tokio::test(start_paused = true)]
+    async fn expiry_churn_below_capacity_keeps_order_queue_bounded() {
+        let capacity = 8;
+        let cache = IdentityCache::new(Duration::from_secs(5), capacity);
+        for round in 0..50 {
+            let fp = token_fingerprint(&format!("churn-{round}"));
+            cache.insert(fp, AuthenticatedIdentity::new("user", Vec::new()));
+            tokio::time::advance(Duration::from_secs(6)).await;
+            let _ = cache.get(&fp);
+            assert!(
+                cache.lock().order.len() <= capacity * 2,
+                "order queue grew past 2 * capacity at round {round}"
+            );
+            assert!(
+                cache.lock().expiry_heap.len() <= capacity * 2,
+                "expiry heap grew past 2 * capacity at round {round}"
+            );
+        }
+    }
+
+    /// A newer entry with a shorter per-entry TTL (e.g., an OIDC JWT expiring in 2 s) is
+    /// reclaimed via the expiry heap before an older still-live entry is evicted.
+    #[tokio::test(start_paused = true)]
+    async fn short_ttl_expired_entry_is_reclaimed_before_older_live_entry() {
+        let cache = IdentityCache::new(Duration::from_secs(30), 2);
+        let long = token_fingerprint("long-lived");
+        let short = token_fingerprint("short-jwt");
+        let incoming = token_fingerprint("incoming");
+        let id = |name: &str| AuthenticatedIdentity::new(name, Vec::new());
+
+        cache.insert(long, id("long"));
+        tokio::time::advance(Duration::from_secs(1)).await;
+        cache.insert_with_ttl(short, id("short"), Duration::from_secs(2));
+        tokio::time::advance(Duration::from_secs(3)).await;
+
+        cache.insert(incoming, id("incoming"));
+        assert!(
+            cache.get(&long).is_some(),
+            "older still-live entry must survive when a newer short-TTL entry expired"
+        );
+        assert!(cache.get(&short).is_none());
+        assert!(cache.get(&incoming).is_some());
+    }
+
+    /// Compaction triggered while an unread expired entry is still in `entries` must also remove
+    /// that expired entry from `entries` (never leave it orphaned without an index link), so a
+    /// subsequent insert at capacity does not evict a live identity.
+    #[tokio::test(start_paused = true)]
+    async fn compaction_reclaims_expired_entries_so_live_entries_are_not_evicted() {
+        let capacity = 2;
+        let cache = IdentityCache::new(Duration::from_secs(30), capacity);
+        let expired = token_fingerprint("short-expired");
+        let live = token_fingerprint("live-refreshed");
+        let incoming = token_fingerprint("incoming");
+        let id = |name: &str| AuthenticatedIdentity::new(name, Vec::new());
+
+        // Fill capacity with one short-TTL entry (unread after expiry) and one live entry.
+        cache.insert_with_ttl(expired, id("expired"), Duration::from_secs(2));
+        cache.insert(live, id("live"));
+        tokio::time::advance(Duration::from_secs(3)).await;
+
+        // Refresh `live` enough times (`> 2 * capacity`) to force compaction while `expired` is
+        // still sitting in `entries` (never read via `get`).
+        for round in 0..(capacity * 2 + 2) {
+            cache.insert(live, id(&format!("live-{round}")));
+        }
+
+        // Compaction must have reclaimed `expired` from `entries` too, leaving room for `incoming`
+        // without evicting `live`.
+        cache.insert(incoming, id("incoming"));
+        assert!(
+            cache.get(&live).is_some(),
+            "live identity must not be evicted when compaction already had an expired slot to reclaim"
+        );
+        assert!(cache.get(&incoming).is_some());
+        assert!(cache.get(&expired).is_none());
     }
 
     /// **`T19.1` verification bullet 4:** an entry is evicted at the credential's own expiry, even when

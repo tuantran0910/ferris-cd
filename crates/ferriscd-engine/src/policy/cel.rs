@@ -36,7 +36,7 @@
 //! comparison, or a substring search still has to walk. Charging nodes alone would let a policy pay
 //! one unit for a megabyte-sized leaf and then make the machine walk it — the same fail-open the
 //! node charge was added to close, just at a different granularity. Every byte-proportional
-//! operation is therefore priced by [`Env::charge_bytes`] before the work happens.
+//! operation is therefore priced by `Env::charge_bytes` before the work happens.
 //!
 //! # Supported subset
 //!

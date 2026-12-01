@@ -97,7 +97,7 @@ impl InventoryKeyError {
 /// (`v1`, `v1beta1`, ...). An empty-string namespace is normalized to the cluster-scoped
 /// `None`, so a key can never round-trip through `status.inventory` into a *different*
 /// identity (which would fabricate an orphan). A duplicate GKNN key overwrites the
-/// previous entry (last wins); upstream [`normalize`](crate::manifest::normalize) already
+/// previous entry (last wins); upstream `crate::manifest::normalize` already
 /// rejects duplicates, so this only affects defensive callers.
 ///
 /// The mapping is faithful to whatever it is given: partitioning lifecycle hooks out of the

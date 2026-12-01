@@ -249,7 +249,7 @@ pub trait CredentialSource: Send + Sync + 'static {
 
 /// One credential template: a normalized repository URL prefix plus the credentials it supplies.
 ///
-/// Built by [`Self::from_secret`]; [`Match`]-ing is pure, so the whole matching contract is
+/// Built by [`Self::from_secret`]; `Match`-ing is pure, so the whole matching contract is
 /// testable without a cluster.
 #[derive(Clone)]
 pub struct CredentialTemplate {

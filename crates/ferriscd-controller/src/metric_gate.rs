@@ -2,7 +2,7 @@
 //!
 //! A canary that is *healthy* is not a canary that is *good*. This module is the second half of
 //! progressive delivery: after a sync wave has converged, an opt-in
-//! [`MetricGate`](ferriscd_crd::MetricGate) in `spec.syncPolicy.metricGates` can hold promotion to
+//! [`ferriscd_crd::MetricGate`] in `spec.syncPolicy.metricGates` can hold promotion to
 //! the next wave until a Prometheus query has satisfied its `successCondition` `count` times in a
 //! row — or abort the rollout when it does not.
 //!
@@ -18,7 +18,7 @@
 //! ```
 //!
 //! [`plan`] and [`record`] read no clock, perform no I/O, and never sleep; the caller passes `now`.
-//! The progress they produce ([`MetricGateState`](ferriscd_crd::status::MetricGateState)) is
+//! The progress they produce ([`ferriscd_crd::status::MetricGateState`]) is
 //! persisted into `status.operationState.metricGate` **before** the pass requeues, which is what
 //! makes a controller restart mid-bake resume from `consecutiveSuccesses` instead of starting over —
 //! and what keeps the reconcile worker free while the bake runs.

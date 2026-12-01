@@ -36,7 +36,7 @@
 //! conditions from every CR can switch the whole registry to [`NoConditionPolicy::Unknown`] and make
 //! the silence visible.
 
-use kube::api::DynamicObject;
+use kube::core::DynamicObject;
 
 use super::values;
 use super::{HealthConfig, MSG_WAITING_FOR_OBSERVATION, NoConditionPolicy, ResourceHealth};
@@ -151,7 +151,7 @@ pub fn generic_crd_health(object: &DynamicObject, config: &HealthConfig) -> Reso
 #[cfg(test)]
 mod tests {
     use ferriscd_crd::status::HealthStatus;
-    use kube::api::DynamicObject;
+    use kube::core::DynamicObject;
     use serde_json::json;
 
     use super::*;

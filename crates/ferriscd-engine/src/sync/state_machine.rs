@@ -307,7 +307,7 @@ impl StepHealth {
     /// # Panics
     ///
     /// Debug-asserts that `expected` is non-empty. An empty expected set makes the step trivially
-    /// satisfied ([`StepHealth::verdict`]), so a mis-wired wave would be "applied" and reported
+    /// satisfied (`StepHealth::verdict`), so a mis-wired wave would be "applied" and reported
     /// `Healthy` without a single write (finding M-1). A legitimately empty desired set is a
     /// decision for the caller — it must not start an operation at all — not a wave step.
     #[must_use]
@@ -656,7 +656,7 @@ impl SyncMachine {
     ///
     /// The controller needs it **before** it steps the machine: the hooks and the live health it
     /// must feed into [`SyncMachine::step`] belong to the persisted step, not to the step the
-    /// machine is about to dispatch. Reading it through the same private [`phase_of`] mapping means
+    /// machine is about to dispatch. Reading it through the same private `phase_of` mapping means
     /// the wiring can never disagree with the machine about where an operation resumed.
     #[must_use]
     pub fn current_step(&self, persisted: &OperationState) -> SyncStep {
@@ -983,7 +983,7 @@ fn elapsed_seconds(now: &Time, then: &Time) -> u64 {
 
 /// Rewrites a terminal state so `phase` and `syncPhase` agree (finding M-3).
 ///
-/// [`phase_of`] can report a terminal sync phase while the stored `phase` is `Running` (a
+/// `phase_of` can report a terminal sync phase while the stored `phase` is `Running` (a
 /// hand-patched or half-written status) or `Error` (an aborted operation). A `Finished` outcome must
 /// never leave `/status` saying `Running`, so the terminal branch of [`SyncMachine::step`] normalizes
 /// the pair before returning it. `finishedAt` is deliberately left untouched: inventing a timestamp

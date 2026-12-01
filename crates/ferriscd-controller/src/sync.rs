@@ -803,6 +803,17 @@ pub struct InventorySyncPipeline {
     /// `kind`-hosted `registry:2` needs. It is enforced here *as well as* inside the client, so a
     /// pipeline with a different client cannot widen it by accident.
     oci_url_policy: OciUrlPolicy,
+    /// Last `(uid, token)` of `ferriscd.io/refresh` honoured per `<namespace>/<name>`.
+    ///
+    /// `ferriscd.io/refresh` is never cleared from `metadata.annotations`, so remembering the
+    /// `(uid, token)` pair each `Application` last refreshed with ensures a manual refresh or
+    /// webhook bypasses the revision TTL cache **once** instead of disabling the cache permanently
+    /// on every subsequent periodic reconcile, while a re-created `Application` with a new UID
+    /// never inherits the old object's honoured token. Guarded by a single mutex so capacity
+    /// checks, eviction, and insert are atomic under concurrent reconciles, and also pruned on
+    /// `cleanup` and `ObjectNotFound`.
+    honoured_refresh_tokens:
+        std::sync::Mutex<std::collections::HashMap<String, (Option<String>, String)>>,
     mutating_applies: Arc<AtomicUsize>,
 }
 
@@ -927,6 +938,7 @@ impl InventorySyncPipeline {
             self_echo: None,
             oci: None,
             oci_url_policy: OciUrlPolicy::Production,
+            honoured_refresh_tokens: std::sync::Mutex::new(std::collections::HashMap::new()),
             mutating_applies: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -934,7 +946,7 @@ impl InventorySyncPipeline {
     /// Wires the Prometheus recorder (`T15.1`).
     ///
     /// Without one the pipeline behaves exactly as before: no allocation, no lock, no metric. The
-    /// recorder observes the Git fetch duration ([`Self::fetch_desired`]) and bridges the render
+    /// recorder observes the Git fetch duration (`Self::fetch_desired`) and bridges the render
     /// cache's existing counters — the pipeline does not keep its own copy of any of them.
     #[must_use]
     pub fn with_metrics(mut self, metrics: crate::metrics::Metrics) -> Self {
@@ -951,8 +963,8 @@ impl InventorySyncPipeline {
 
     /// Selects what the ownership stamp writes (`T18.1`).
     ///
-    /// [`StampOptions::tracking_id_only`] (the default) stamps the `ferriscd.io/tracking-id`
-    /// annotation only. [`StampOptions::with_drift_labels`] additionally stamps the
+    /// `StampOptions::tracking_id_only` (the default) stamps the `ferriscd.io/tracking-id`
+    /// annotation only. `StampOptions::with_drift_labels` additionally stamps the
     /// `ferriscd.io/managed-by` and `ferriscd.io/app-hash` labels, which is what lets a
     /// label-scoped `DriftWatcher` filter server-side (`T18.2`, `--enable-drift-watcher`).
     #[must_use]
@@ -1783,9 +1795,28 @@ impl InventorySyncPipeline {
         // `T20.1`: `fetch_desired` resolves **every** declared source before anything is rendered,
         // so a partial fetch failure (source 2 of 2) fails the whole pass atomically: nothing has
         // been applied, and the inventory the caller patches back is the one it read.
+        let pending_refresh = self.pending_refresh_token(app);
+        // A manual sync (`POST /sync` writes `ferriscd.io/operation`, not `ferriscd.io/refresh`)
+        // must also resolve fresh when unpinned so a newly pushed commit is never missed inside
+        // the 30s revision TTL before the operation is consumed.
+        let manual_sync_fresh =
+            mode == PassMode::Apply && manual_operation(app) && pinned_revision.is_none();
         let (revisions, mut resources) = self
-            .fetch_desired(app, pinned_revision.as_deref(), target.discovery())
+            .fetch_desired(
+                app,
+                pinned_revision.as_deref(),
+                target.discovery(),
+                pending_refresh.is_some() || manual_sync_fresh,
+            )
             .await?;
+        // Record the refresh token only after resolution succeeded, and never from a read-only
+        // `diff` preview, so a transient Git failure retries fresh and a preview never swallows a
+        // pending refresh.
+        if mode == PassMode::Apply
+            && let Some(token) = pending_refresh
+        {
+            self.record_refresh_token(app, token);
+        }
         let revision = revisions.composite();
         let (in_bundle_crds, in_bundle_namespaces) = self
             .prepare(
@@ -3128,22 +3159,81 @@ impl InventorySyncPipeline {
     /// The `AppProject` policy has already authorized this source before this point
     /// ([`Self::prepare_pass`]), which is what keeps an unauthorized `oci://` URL from becoming an
     /// SSRF probe against an internal registry (trap guard `T18.4`).
+    /// Returns the `ferriscd.io/refresh` token if it is non-empty and has not yet been honoured
+    /// for this `Application` (matching both object key and UID).
+    ///
+    /// `ferriscd.io/refresh` is written by manual refreshes and webhooks and stays on
+    /// `metadata.annotations` afterwards. Tracking `(uid, token)` per `Application` ensures a new
+    /// token (or a re-created `Application` with a new UID) bypasses the revision TTL cache once
+    /// while subsequent periodic passes with the same token reuse the cache.
+    fn pending_refresh_token(&self, app: &Application) -> Option<String> {
+        let token = app
+            .metadata
+            .annotations
+            .as_ref()
+            .and_then(|annotations| annotations.get(annotations::REFRESH))
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|token| !token.is_empty())?;
+        let key = crate::controller::object_key(app);
+        let uid = app.metadata.uid.as_deref();
+        let tokens = crate::lock_recover(&self.honoured_refresh_tokens);
+        if tokens
+            .get(&key)
+            .is_some_and(|(seen_uid, seen_token)| seen_uid.as_deref() == uid && seen_token == token)
+        {
+            return None;
+        }
+        Some(token.to_owned())
+    }
+
+    fn record_refresh_token(&self, app: &Application, token: String) {
+        const MAX_HONOURED_REFRESH_TOKENS: usize = 4096;
+        let key = crate::controller::object_key(app);
+        let mut tokens = crate::lock_recover(&self.honoured_refresh_tokens);
+        if !tokens.contains_key(&key) {
+            // Check, evict, and insert under the same lock so concurrent reconciles can never
+            // push the map past `MAX_HONOURED_REFRESH_TOKENS`.
+            while tokens.len() >= MAX_HONOURED_REFRESH_TOKENS {
+                let Some(victim) = tokens.keys().next().cloned() else {
+                    break;
+                };
+                tokens.remove(&victim);
+            }
+        }
+        tokens.insert(key, (app.metadata.uid.clone(), token));
+    }
+
+    fn forget_refresh_token(&self, app: &Application) {
+        crate::lock_recover(&self.honoured_refresh_tokens)
+            .remove(&crate::controller::object_key(app));
+    }
+
+    fn forget_refresh_token_ref(&self, namespace: Option<&str>, name: &str) {
+        let key = format!("{}/{}", namespace.unwrap_or_default(), name);
+        crate::lock_recover(&self.honoured_refresh_tokens).remove(&key);
+    }
+
     async fn fetch_desired(
         &self,
         app: &Application,
         pinned: Option<&str>,
         discovery: &DiscoveryCache,
+        hard_refresh: bool,
     ) -> Result<(SourceRevisions, Vec<DesiredResource>), ReconcileError> {
         // `T20.1`: `spec.sources` renders through the composition path; a `v1.0` `spec.source`
         // keeps its exact pre-`T20.1` code path (including the OCI digest fast path), so nothing
         // about a single-source `Application` changes.
         if app.spec.is_multi_source() {
             return self
-                .fetch_multi_source_desired(app, pinned, discovery)
+                .fetch_multi_source_desired(app, pinned, discovery, hard_refresh)
                 .await;
         }
         match (app.spec.primary_git_source(), app.spec.primary_oci_source()) {
-            (Some(_), _) => self.fetch_git_desired(app, pinned, discovery).await,
+            (Some(_), _) => {
+                self.fetch_git_desired(app, pinned, discovery, hard_refresh)
+                    .await
+            }
             (None, Some(oci)) => {
                 let oci = oci.clone();
                 let pinned = pinned.map(str::to_owned);
@@ -3182,6 +3272,7 @@ impl InventorySyncPipeline {
         app: &Application,
         pinned: Option<&str>,
         discovery: &DiscoveryCache,
+        hard_refresh: bool,
     ) -> Result<(SourceRevisions, Vec<DesiredResource>), ReconcileError> {
         let sources = declared_sources(&app.spec);
         if sources.is_empty() {
@@ -3203,7 +3294,9 @@ impl InventorySyncPipeline {
         let mut revisions: Vec<String> = Vec::with_capacity(sources.len());
         for (index, source) in sources.iter().enumerate() {
             let pin = pins.get(index).and_then(|pin| pin.as_deref());
-            let revision = self.resolve_source_revision(source, pin).await?;
+            let revision = self
+                .resolve_source_revision(source, pin, hard_refresh)
+                .await?;
             revisions.push(revision);
         }
         let revisions = SourceRevisions::new(revisions);
@@ -3326,6 +3419,7 @@ impl InventorySyncPipeline {
         &self,
         source: &DeclaredSource,
         pin: Option<&str>,
+        hard_refresh: bool,
     ) -> Result<String, ReconcileError> {
         if let Some(git) = source.spec.git_source() {
             let git_source = GitSource::new(
@@ -3337,7 +3431,13 @@ impl InventorySyncPipeline {
             git_source.validate(self.url_policy)?;
             let credentials = self.credentials_for(&git_source.repo_url).await?;
             let fetch_started = std::time::Instant::now();
-            let resolved = self.repos.resolve_revision(&git_source, &credentials).await;
+            let resolved = if hard_refresh {
+                self.repos
+                    .resolve_revision_fresh(&git_source, &credentials)
+                    .await
+            } else {
+                self.repos.resolve_revision(&git_source, &credentials).await
+            };
             if let Some(metrics) = &self.metrics {
                 metrics.record_git_fetch(fetch_started.elapsed());
             }
@@ -3428,6 +3528,7 @@ impl InventorySyncPipeline {
         app: &Application,
         pinned: Option<&str>,
         discovery: &DiscoveryCache,
+        hard_refresh: bool,
     ) -> Result<(SourceRevisions, Vec<DesiredResource>), ReconcileError> {
         let git = app
             .spec
@@ -3462,7 +3563,13 @@ impl InventorySyncPipeline {
             target_revision = %source.target_revision,
         );
         let fetched: Result<_, ReconcileError> = async {
-            let resolved = self.repos.resolve_revision(&source, &credentials).await?;
+            let resolved = if hard_refresh {
+                self.repos
+                    .resolve_revision_fresh(&source, &credentials)
+                    .await?
+            } else {
+                self.repos.resolve_revision(&source, &credentials).await?
+            };
             let checkout = self
                 .repos
                 .checkout(&source, &resolved.commit_sha, &credentials)
@@ -3749,6 +3856,7 @@ impl InventorySyncPipeline {
         app: &Application,
         mode: CleanupMode,
     ) -> Result<CleanupOutcome, ReconcileError> {
+        self.forget_refresh_token(app);
         if mode == CleanupMode::Orphan {
             // Non-cascading is the default: deleting an Application never deletes workloads.
             return Ok(CleanupOutcome::Completed);
@@ -3935,6 +4043,10 @@ impl SyncPipeline for InventorySyncPipeline {
         app: &'a Application,
     ) -> BoxFuture<'a, Result<DiffPreview, ReconcileError>> {
         Box::pin(self.diff_preview(app))
+    }
+
+    fn forget_app_ref(&self, namespace: Option<&str>, name: &str) {
+        self.forget_refresh_token_ref(namespace, name);
     }
 }
 
@@ -4281,9 +4393,9 @@ fn status_inventory(app: &Application) -> Result<Inventory, ReconcileError> {
 ///
 /// A present operation used to mean "manual, forever": nothing consumed it, so one request kept
 /// every later reconcile executing (and, through the API, made every later sync/rollback a
-/// conflict). [`Pipeline::consume_operation`] now clears the annotation once a pass has settled, so
+/// conflict). `Pipeline::consume_operation` now clears the annotation once a pass has settled, so
 /// "present" really means "pending": the request is honoured **once**, by the pass
-/// [`honoured_operation`] identifies.
+/// `honoured_operation` identifies.
 #[must_use]
 pub fn manual_operation(app: &Application) -> bool {
     honoured_operation(app).is_some()
@@ -4706,6 +4818,11 @@ fn resource_statuses(health: &HealthSummary, desired: &Inventory) -> Vec<Resourc
 /// Only `Progressing` shortens the interval on purpose: `Degraded` and `Missing` are terminal-ish
 /// observations that a faster poll cannot change, and hammering the API server while a workload is
 /// broken helps nobody.
+///
+/// The settled interval is the one that repeats forever on an idle fleet, so it is spread by
+/// ±[`crate::controller::REQUEUE_JITTER`] to keep applications that started together from polling in
+/// lock-step. The pending, converging and window-boundary delays stay exact: those passes wait on an
+/// event, not a timer, and a spread delay would move the instant they must fire.
 #[must_use]
 fn plan_requeue(
     execute: bool,
@@ -4714,6 +4831,43 @@ fn plan_requeue(
     app: &Application,
     hint: Option<Duration>,
     window: Option<Duration>,
+) -> Duration {
+    plan_requeue_with(
+        execute,
+        pending,
+        health,
+        app,
+        hint,
+        window,
+        crate::controller::jitter_unit(),
+    )
+}
+
+/// `plan_requeue` at the neutral jitter draw (`0.5` ⇒ multiplier `1.0`), for tests that assert
+/// the schedule itself rather than its spread.
+#[cfg(test)]
+fn plan_requeue_neutral(
+    execute: bool,
+    pending: usize,
+    health: HealthStatus,
+    app: &Application,
+    hint: Option<Duration>,
+    window: Option<Duration>,
+) -> Duration {
+    plan_requeue_with(execute, pending, health, app, hint, window, 0.5)
+}
+
+/// [`plan_requeue`] with an explicit jitter draw in `[0, 1)` (deterministic test seam).
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+fn plan_requeue_with(
+    execute: bool,
+    pending: usize,
+    health: HealthStatus,
+    app: &Application,
+    hint: Option<Duration>,
+    window: Option<Duration>,
+    jitter: f64,
 ) -> Duration {
     let configured = Duration::from_secs(u64::from(app.spec.requeue_after_seconds));
     // A blocked window is the tightest bound there is: a pass blocked now must be re-evaluated at
@@ -4734,7 +4888,21 @@ fn plan_requeue(
     if health == HealthStatus::Progressing {
         return bound(PROGRESSING_REQUEUE.min(configured));
     }
-    bound(configured)
+    // Only the steady-state interval is jittered: it is the one that repeats forever on an idle
+    // fleet, so 250 applications that started together would otherwise poll in the same instant.
+    // The pending, converging and window-boundary paths stay exact — a pass waiting on a CRD, a
+    // rollout, or an about-to-close window must wake at the instant it computed, not a spread one.
+    bound(jittered(configured, jitter))
+}
+
+/// Spreads `delay` by ±[`REQUEUE_JITTER`] around itself, clamped to never reach zero.
+///
+/// Deterministic in `jitter`, so a test can assert the exact bounds; production passes an OS draw.
+fn jittered(delay: Duration, jitter: f64) -> Duration {
+    let span = crate::controller::REQUEUE_JITTER;
+    // Map the draw from `[0, 1)` onto the symmetric multiplier `[1 - span, 1 + span)`.
+    let scale = 1.0 - span + 2.0 * span * jitter.clamp(0.0, 1.0);
+    delay.mul_f64(scale)
 }
 
 /// The per-source pins a pass must honour for a multi-source `Application` (`T20.1`).
@@ -4993,6 +5161,21 @@ mod tests {
     // ---------------------------------------------------------------------
     // Fixtures
     // ---------------------------------------------------------------------
+
+    /// Asserts a settled requeue is `seconds` spread by the documented ±[`REQUEUE_JITTER`].
+    ///
+    /// The steady-state interval is intentionally jittered, so an end-to-end pass cannot predict
+    /// the exact duration; it must still land inside the symmetric bound around the configured one.
+    fn assert_settled_requeue(actual: Option<Duration>, seconds: u64) {
+        let expected = Duration::from_secs(seconds);
+        let low = expected.mul_f64(1.0 - crate::controller::REQUEUE_JITTER);
+        let high = expected.mul_f64(1.0 + crate::controller::REQUEUE_JITTER);
+        let actual = actual.expect("a settled pass requeues");
+        assert!(
+            actual >= low && actual <= high,
+            "settled requeue {actual:?} must be within [{low:?}, {high:?}] for {seconds}s"
+        );
+    }
 
     /// Scripted API server: live objects keyed by canonical GKNN.
     #[derive(Default)]
@@ -6355,7 +6538,10 @@ spec:
         let projects = Arc::new(projects);
         let repos = Arc::new(RepoCache::new(
             git.clone(),
-            RepoCacheConfig::new(temp.path().join("cache")),
+            // Hermetic tests script commit resolutions per call; a TTL cache would mask a
+            // scripted change, so disable it here (production keeps the default).
+            RepoCacheConfig::new(temp.path().join("cache"))
+                .with_resolve_ttl(std::time::Duration::ZERO),
         ));
         let applier: Arc<dyn Applier> = Arc::new(FakeApplier {
             cluster: cluster.clone(),
@@ -7792,7 +7978,7 @@ spec:
         );
         // There is no next transition (the schedule can never fire), so the pass falls back to its
         // configured interval instead of inventing a boundary.
-        assert_eq!(outcome.requeue, Some(Duration::from_secs(180)));
+        assert_settled_requeue(outcome.requeue, 180);
 
         // The same pass with a project that has no windows applies normally: the gate is the only
         // difference.
@@ -8839,7 +9025,10 @@ spec:
         let pipeline = InventorySyncPipeline::new(
             Arc::new(RepoCache::new(
                 Arc::new(FakeGitClient::default()),
-                RepoCacheConfig::new(temp.path().join("cache")),
+                // Hermetic tests script commit resolutions per call; a TTL cache would mask a
+                // scripted change, so disable it here (production keeps the default).
+                RepoCacheConfig::new(temp.path().join("cache"))
+                    .with_resolve_ttl(std::time::Duration::ZERO),
             )),
             discovery(),
             cluster.clone(),
@@ -10674,13 +10863,8 @@ spec:
         let state = fourth.operation_state.clone().expect("state");
         assert_eq!(state.phase, OperationPhase::Succeeded);
         assert_eq!(state.sync_phase, Some(SyncPhase::Succeeded));
-        assert_eq!(
-            fourth.requeue,
-            Some(Duration::from_secs(u64::from(
-                DEFAULT_REQUEUE_AFTER_SECONDS
-            ))),
-            "a finished operation falls back to the drift-detection interval, not the 5 s wave one"
-        );
+        // A finished operation falls back to the drift-detection interval, not the 5 s wave one.
+        assert_settled_requeue(fourth.requeue, u64::from(DEFAULT_REQUEUE_AFTER_SECONDS));
         assert_eq!(
             fourth.reason, REASON_SYNC_SUCCEEDED,
             "the last wave completes the sync: {}",
@@ -13677,11 +13861,7 @@ spec:
             Inventory::new(),
         );
         assert_eq!(complete.reason, REASON_SYNC_SUCCEEDED);
-        assert_eq!(
-            complete.requeue,
-            Some(Duration::from_secs(600)),
-            "a settled sync honors spec.requeueAfterSeconds"
-        );
+        assert_settled_requeue(complete.requeue, 600);
         let sync = complete.sync.as_ref().unwrap();
         assert_eq!(sync.status, SyncStatus::Synced);
         assert_eq!(
@@ -13778,13 +13958,7 @@ spec:
             "the skip reason must be explained: {}",
             outcome.message
         );
-        assert_eq!(
-            outcome.requeue,
-            Some(Duration::from_secs(u64::from(
-                DEFAULT_REQUEUE_AFTER_SECONDS
-            ))),
-            "a skipped pass requeues on the spec interval, not the pending one"
-        );
+        assert_settled_requeue(outcome.requeue, u64::from(DEFAULT_REQUEUE_AFTER_SECONDS));
         let sync = outcome.sync.expect("sync state");
         assert_eq!(
             sync.status,
@@ -14182,12 +14356,7 @@ spec:
             health.message
         );
         // Degraded is settled: a faster poll cannot change it, so the full interval is used.
-        assert_eq!(
-            outcome.requeue,
-            Some(Duration::from_secs(u64::from(
-                DEFAULT_REQUEUE_AFTER_SECONDS
-            )))
-        );
+        assert_settled_requeue(outcome.requeue, u64::from(DEFAULT_REQUEUE_AFTER_SECONDS));
     }
 
     #[tokio::test]
@@ -14227,10 +14396,10 @@ spec:
                 .and_then(|health| health.message.clone()),
             Some("all 1 resource(s) are healthy".to_owned())
         );
-        assert_eq!(
-            outcome.requeue,
-            Some(Duration::from_secs(300)),
-            "a settled Application uses spec.requeueAfterSeconds"
+        let requeue = outcome.requeue.expect("a settled pass requeues");
+        assert!(
+            requeue >= Duration::from_secs(270) && requeue <= Duration::from_secs(330),
+            "a settled Application uses spec.requeueAfterSeconds spread by bounded jitter, got {requeue:?}"
         );
     }
 
@@ -14240,16 +14409,16 @@ spec:
         let mut app = application("https://example.com/repo.git", ".", "payments");
         app.spec.requeue_after_seconds = 180;
         assert_eq!(
-            plan_requeue(true, 2, HealthStatus::Healthy, &app, None, None),
+            plan_requeue_neutral(true, 2, HealthStatus::Healthy, &app, None, None),
             PENDING_REQUEUE,
             "a deferred CRD/namespace is retried quickly regardless of health"
         );
         assert_eq!(
-            plan_requeue(true, 0, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(true, 0, HealthStatus::Progressing, &app, None, None),
             PROGRESSING_REQUEUE
         );
         assert_eq!(
-            plan_requeue(false, 0, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(false, 0, HealthStatus::Progressing, &app, None, None),
             PROGRESSING_REQUEUE,
             "a skipped pass still polls fast while a rollout converges"
         );
@@ -14261,7 +14430,7 @@ spec:
             HealthStatus::Unknown,
         ] {
             assert_eq!(
-                plan_requeue(true, 0, settled, &app, None, None),
+                plan_requeue_neutral(true, 0, settled, &app, None, None),
                 Duration::from_secs(180),
                 "{settled:?} is settled"
             );
@@ -14270,11 +14439,11 @@ spec:
         // The progressing interval never *lengthens* an operator's explicit faster interval.
         app.spec.requeue_after_seconds = 3;
         assert_eq!(
-            plan_requeue(true, 0, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(true, 0, HealthStatus::Progressing, &app, None, None),
             Duration::from_secs(3)
         );
         assert_eq!(
-            plan_requeue(true, 1, HealthStatus::Progressing, &app, None, None),
+            plan_requeue_neutral(true, 1, HealthStatus::Progressing, &app, None, None),
             PENDING_REQUEUE,
             "a pending dependency outranks the health interval"
         );
@@ -14283,19 +14452,19 @@ spec:
         app.spec.requeue_after_seconds = 180;
         let boundary = Some(Duration::from_secs(45));
         assert_eq!(
-            plan_requeue(false, 0, HealthStatus::Healthy, &app, None, boundary),
+            plan_requeue_neutral(false, 0, HealthStatus::Healthy, &app, None, boundary),
             Duration::from_secs(45),
             "a blocked pass wakes at the window boundary, not on its periodic interval"
         );
         // While converging, the shorter of the two wins: a 10 s health poll is still a 10 s poll
         // when the window closes in 45 s, and a 10 s window boundary shortens the health poll.
         assert_eq!(
-            plan_requeue(false, 0, HealthStatus::Progressing, &app, None, boundary),
+            plan_requeue_neutral(false, 0, HealthStatus::Progressing, &app, None, boundary),
             PROGRESSING_REQUEUE,
             "the boundary never lengthens the converging interval"
         );
         assert_eq!(
-            plan_requeue(
+            plan_requeue_neutral(
                 false,
                 0,
                 HealthStatus::Progressing,
@@ -14307,13 +14476,13 @@ spec:
             "a boundary inside the converging interval shortens it"
         );
         assert_eq!(
-            plan_requeue(true, 0, HealthStatus::Healthy, &app, None, boundary),
+            plan_requeue_neutral(true, 0, HealthStatus::Healthy, &app, None, boundary),
             Duration::from_secs(45),
             "the next window transition is also a wake-up point: automation must re-evaluate a \
              settled pass exactly when a deny window is about to open"
         );
         assert_eq!(
-            plan_requeue(
+            plan_requeue_neutral(
                 false,
                 0,
                 HealthStatus::Healthy,
@@ -14325,7 +14494,7 @@ spec:
             "an operation hint never sleeps past the boundary either"
         );
         assert_eq!(
-            plan_requeue(
+            plan_requeue_neutral(
                 false,
                 0,
                 HealthStatus::Healthy,
@@ -14337,6 +14506,64 @@ spec:
             "a shorter hint still wins (min, not override)"
         );
         app.spec.requeue_after_seconds = 3;
+    }
+
+    /// The steady-state interval is the only path that spreads its delay (`AUD-020`).
+    #[test]
+    fn plan_requeue_jitters_only_the_steady_state_interval() {
+        use crate::controller::REQUEUE_JITTER;
+        let mut app = application("https://example.com/repo.git", ".", "payments");
+        app.spec.requeue_after_seconds = 180;
+        let configured = Duration::from_secs(180);
+        let low = configured.mul_f64(1.0 - REQUEUE_JITTER);
+        let high = configured.mul_f64(1.0 + REQUEUE_JITTER);
+
+        // Every draw lands inside the symmetric bound, and the extremes are the bound itself.
+        for draw in [0.0, 0.13, 0.5, 0.87, 0.999_999] {
+            let delay = plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, draw);
+            assert!(
+                delay >= low && delay <= high,
+                "{draw} -> {delay:?} out of bounds"
+            );
+        }
+        assert_eq!(
+            plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 0.0),
+            low
+        );
+        assert_eq!(
+            plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 1.0),
+            high
+        );
+
+        // Two applications drawn independently no longer agree to the millisecond.
+        let a = plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 0.1);
+        let b = plan_requeue_with(false, 0, HealthStatus::Healthy, &app, None, None, 0.9);
+        assert_ne!(a, b, "the point of the jitter is that they differ");
+
+        // A pending dependency, a converging rollout, and a window boundary stay exact: those passes
+        // are waiting on an event, not on a timer, so a spread delay would hide the instant it fires.
+        for draw in [0.0, 0.5, 1.0] {
+            assert_eq!(
+                plan_requeue_with(true, 2, HealthStatus::Healthy, &app, None, None, draw),
+                PENDING_REQUEUE
+            );
+            assert_eq!(
+                plan_requeue_with(false, 0, HealthStatus::Progressing, &app, None, None, draw),
+                PROGRESSING_REQUEUE
+            );
+            assert_eq!(
+                plan_requeue_with(
+                    false,
+                    0,
+                    HealthStatus::Healthy,
+                    &app,
+                    None,
+                    Some(Duration::from_secs(45)),
+                    draw
+                ),
+                Duration::from_secs(45)
+            );
+        }
     }
 
     #[test]
@@ -15324,7 +15551,10 @@ spec:
         let pipeline = InventorySyncPipeline::new(
             Arc::new(RepoCache::new(
                 Arc::new(FakeGitClient::default()),
-                RepoCacheConfig::new(temp.path().join("cache")),
+                // Hermetic tests script commit resolutions per call; a TTL cache would mask a
+                // scripted change, so disable it here (production keeps the default).
+                RepoCacheConfig::new(temp.path().join("cache"))
+                    .with_resolve_ttl(std::time::Duration::ZERO),
             )),
             discovery(),
             cluster.clone(),
@@ -17106,5 +17336,187 @@ spec:
         assert_eq!(fixture.git.checkout_calls(), 0);
         assert!(fixture.cluster.applies().is_empty());
         assert!(fixture.cluster.deletes().is_empty());
+    }
+
+    /// `ferriscd.io/refresh` stays on `metadata.annotations` after a manual refresh or webhook, so
+    /// the pipeline must bypass the revision TTL cache **once** per distinct token — never
+    /// permanently disable caching on subsequent periodic reconciles, and never consume a pending
+    /// token from a read-only `diff` preview.
+    #[tokio::test]
+    async fn refresh_annotation_bypasses_resolve_cache_once_per_token() {
+        let mut fixture = fixture(FakeCluster::default());
+        // Enable the real 30s resolve TTL on a fresh RepoCache over the same FakeGitClient.
+        fixture.pipeline.repos = Arc::new(RepoCache::new(
+            fixture.git.clone(),
+            RepoCacheConfig::new(fixture._temp.path().join("ttl-cache"))
+                .with_resolve_ttl(Duration::from_secs(30)),
+        ));
+        fixture.commit(&[(
+            "cm.yaml",
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cfg\n  namespace: payments\ndata:\n  v: \"1\"\n",
+        )]);
+        let mut app = fixture.app(".");
+
+        // 1. Initial pass populates the TTL cache (1 Git resolve).
+        fixture.pipeline.apply(&app).await.expect("initial apply");
+        assert_eq!(fixture.git.resolve_calls(), 1);
+
+        // 2. Periodic pass inside TTL hits the cache (still 1 Git resolve).
+        fixture.pipeline.apply(&app).await.expect("cached apply");
+        assert_eq!(fixture.git.resolve_calls(), 1);
+
+        // 3. New `ferriscd.io/refresh` token bypasses the cache once (2 Git resolves).
+        app.metadata
+            .annotations
+            .get_or_insert_with(BTreeMap::new)
+            .insert(annotations::REFRESH.to_owned(), "tok-1".to_owned());
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("first refresh apply");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            2,
+            "a new refresh token must bypass the TTL cache"
+        );
+
+        // 4. Subsequent periodic pass still carrying `tok-1` must reuse the TTL cache (still 2).
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("repeat apply with same token");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            2,
+            "a previously honoured refresh token must not keep bypassing the TTL cache"
+        );
+
+        // 5. A read-only `diff` preview with a new token `tok-2` bypasses for the preview but must
+        //    not consume `tok-2` for the subsequent `apply`.
+        app.metadata
+            .annotations
+            .get_or_insert_with(BTreeMap::new)
+            .insert(annotations::REFRESH.to_owned(), "tok-2".to_owned());
+        fixture.pipeline.diff(&app).await.expect("diff preview");
+        assert_eq!(fixture.git.resolve_calls(), 3);
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("apply after preview");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            4,
+            "diff preview must not consume the refresh token before apply runs"
+        );
+
+        // 6. Another pass with `tok-2` now hits the cache (still 4).
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("cached apply after tok-2");
+        assert_eq!(fixture.git.resolve_calls(), 4);
+
+        // 7. Cleanup forgets the token, so a re-created Application with `tok-2` refreshes again.
+        fixture
+            .pipeline
+            .cleanup(&app, CleanupMode::Orphan)
+            .await
+            .expect("cleanup");
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("recreated apply with tok-2");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            5,
+            "cleanup must drop the remembered refresh token"
+        );
+
+        // 8. A re-created Application with a new UID (even without cleanup) must also refresh.
+        app.metadata.uid = Some("uid-recreated".to_owned());
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("new UID apply with tok-2");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            6,
+            "a new UID must not inherit the old object's honoured refresh token"
+        );
+
+        // 9. `forget_app_ref` (called on ObjectNotFound) also clears the remembered entry.
+        fixture
+            .pipeline
+            .forget_app_ref(app.namespace().as_deref(), &app.name_any());
+        fixture
+            .pipeline
+            .apply(&app)
+            .await
+            .expect("apply after forget_app_ref");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            7,
+            "forget_app_ref must drop the remembered refresh token"
+        );
+    }
+
+    /// A manual sync (`POST /sync` writes `ferriscd.io/operation`, not `ferriscd.io/refresh`) must
+    /// bypass the 30s revision TTL cache when unpinned so a newly pushed commit is deployed
+    /// immediately rather than silently syncing the cached SHA and consuming the operation.
+    #[tokio::test]
+    async fn manual_sync_bypasses_resolve_cache_when_unpinned() {
+        let mut fixture = fixture(FakeCluster::default());
+        fixture.pipeline.repos = Arc::new(RepoCache::new(
+            fixture.git.clone(),
+            RepoCacheConfig::new(fixture._temp.path().join("manual-sync-ttl"))
+                .with_resolve_ttl(Duration::from_secs(30)),
+        ));
+        let sha1 = fixture.commit(&[(
+            "cm.yaml",
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cfg\n  namespace: payments\ndata:\n  v: \"1\"\n",
+        )]);
+        let mut app = fixture.app(".");
+
+        // Initial reconcile populates the 30s TTL cache with `sha1`.
+        let first = fixture.pipeline.apply(&app).await.expect("initial apply");
+        assert_eq!(
+            first.sync.as_ref().and_then(|s| s.revision.as_deref()),
+            Some(sha1.as_str())
+        );
+        assert_eq!(fixture.git.resolve_calls(), 1);
+
+        // Branch advances to `sha2` within the 30s TTL.
+        let sha2 = fixture.commit(&[(
+            "cm.yaml",
+            "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: cfg\n  namespace: payments\ndata:\n  v: \"2\"\n",
+        )]);
+        assert_ne!(sha1, sha2);
+
+        // Manual sync (`ferriscd.io/operation` only, no `ferriscd.io/refresh`) must resolve fresh
+        // and deploy `sha2`.
+        app.metadata
+            .annotations
+            .get_or_insert_with(BTreeMap::new)
+            .insert(
+                annotations::OPERATION.to_owned(),
+                r#"{"sync":{}}"#.to_owned(),
+            );
+        let manual = fixture.pipeline.apply(&app).await.expect("manual sync");
+        assert_eq!(
+            fixture.git.resolve_calls(),
+            2,
+            "an unpinned manual sync must bypass the revision TTL cache"
+        );
+        assert_eq!(
+            manual.sync.as_ref().and_then(|s| s.revision.as_deref()),
+            Some(sha2.as_str()),
+            "manual sync must deploy the newly pushed SHA, not the cached SHA"
+        );
     }
 }

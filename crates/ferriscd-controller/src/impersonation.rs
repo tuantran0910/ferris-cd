@@ -342,7 +342,7 @@ impl Impersonation {
     /// # Errors
     ///
     /// [`ImpersonationError::InvalidPrincipal`] when a value cannot be represented as an HTTP
-    /// header value. [`Self::new`] already rejected those, so this is a defensive branch rather
+    /// header value. `Self::new` already rejected those, so this is a defensive branch rather
     /// than an expected one — and it is an error, never a silently dropped header.
     pub fn headers(&self) -> Result<HeaderMap, ImpersonationError> {
         let mut headers = HeaderMap::new();
@@ -700,7 +700,7 @@ impl ImpersonationPool {
 
     /// How many HTTP/TLS connectors this pool owns.
     ///
-    /// Always exactly one: it is built in [`Self::new`] and every impersonated client clones the
+    /// Always exactly one: it is built in `Self::new` and every impersonated client clones the
     /// shared handle instead of opening its own (trap T12 / finding H5).
     #[must_use]
     pub fn connectors(&self) -> usize {
@@ -729,7 +729,7 @@ impl fmt::Display for ClusterIdentity {
 /// Everything one reconcile pass uses to talk to the cluster.
 ///
 /// The sync pipeline builds one of these per pass: either over its own seams
-/// ([`Self::controller`], the controller identity) or over an impersonated [`Client`]
+/// (`Self::controller`, the controller identity) or over an impersonated [`Client`]
 /// ([`Self::impersonated`]). Both hold `Arc`s, so building one is two atomic increments — the
 /// non-impersonated path is byte-for-byte the behaviour it had before `T12.3`.
 #[derive(Clone)]

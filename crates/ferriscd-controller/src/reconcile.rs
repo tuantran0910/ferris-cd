@@ -784,6 +784,12 @@ pub trait SyncPipeline: Send + Sync + 'static {
             })
         })
     }
+
+    /// Drops any per-`Application` in-memory state (such as remembered refresh tokens) when the
+    /// object leaves the reflector store without running [`Self::cleanup`].
+    fn forget_app_ref(&self, namespace: Option<&str>, name: &str) {
+        let _ = (namespace, name);
+    }
 }
 
 /// `/status` patching seam so the always-update-status contract is testable.
@@ -863,6 +869,25 @@ impl StatusWriter for ApiStatusWriter {
                 .ok_or_else(|| ReconcileError::Invalid {
                     message: "application has no metadata.name".to_owned(),
                 })?;
+            // An idle successful reconcile recomputes the very `Ready=True` status the object
+            // already carries; patching it again is a no-op write that still costs an etcd
+            // round-trip and a watch broadcast to every shard (the steady-state write amplification
+            // `AUD-006` removes). The comparison is the whole status, not a subset: any field a
+            // pass changed — including one this branch cannot name — makes the values differ and
+            // the patch is sent.
+            //
+            // Elision is strictly gated on `status.is_ready()` (`Ready=True`): on the failure path
+            // (`Ready=False`), `set_condition` preserves `lastTransitionTime`, so a repeated error
+            // on the same generation produces an equal struct and must still patch `/status`
+            // (`T05.3` always-update-status on `Err`).
+            if status.is_ready() && app.status.as_ref() == Some(&status) {
+                tracing::debug!(
+                    app.namespace = %app.namespace().unwrap_or_default(),
+                    app.name = %app.name_any(),
+                    "skipped the /status patch: the pass recomputed an identical Ready=True status"
+                );
+                return Ok(());
+            }
             let body = status_patch_body(&status)?;
             // Merge patch on the `/status` subresource: only the fields we send are
             // updated, so Phase 06+ fields written by another pass are preserved.
@@ -3990,6 +4015,131 @@ mod tests {
             events.tracked_apps(),
             0,
             "deleting an Application must drop its warning dedup entry"
+        );
+    }
+
+    // ---------------------------------------------------------------------
+    // `/status` write elision
+    // ---------------------------------------------------------------------
+
+    /// A `kube::Client` that records every request URI and answers with `body`.
+    fn recording_client(body: serde_json::Value) -> (Client, Arc<StdMutex<Vec<String>>>) {
+        let seen: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+        let recorder = seen.clone();
+        let body = serde_json::to_vec(&body).expect("a serializable body");
+        let client = Client::new(
+            tower::service_fn(move |request: http::Request<kube::client::Body>| {
+                let recorder = recorder.clone();
+                let body = body.clone();
+                async move {
+                    crate::lock_recover(&recorder).push(request.uri().to_string());
+                    let response = http::Response::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(kube::client::Body::from(body))
+                        .expect("a valid response");
+                    Ok::<_, std::convert::Infallible>(response)
+                }
+            }),
+            "ferriscd-system",
+        );
+        (client, seen)
+    }
+
+    /// The steady-state elision (`AUD-006`): a successful (`Ready=True`) pass that recomputes the
+    /// status the object already carries must not write it, while an absent status, any changed
+    /// field, or a repeated failure (`Ready=False`, `T05.3`) always patches.
+    #[tokio::test]
+    async fn an_identical_status_is_not_patched_and_a_changed_one_is() {
+        let (client, seen) = recording_client(
+            serde_json::to_value(application(&[])).expect("the fixture Application serializes"),
+        );
+        let writer = ApiStatusWriter::new(Api::namespaced(client.clone(), "ferriscd-system"));
+
+        let mut ready_status = ApplicationStatus {
+            observed_generation: Some(7),
+            ..ApplicationStatus::default()
+        };
+        ready_status.mark_ready(REASON_SYNC_SKIPPED, "already synced", now());
+
+        // The object already carries the exact `Ready=True` status this pass would write: no write.
+        let mut app = application(&[]);
+        app.status = Some(ready_status.clone());
+        writer
+            .patch(&app, ready_status.clone())
+            .await
+            .expect("eliding a no-op patch is not an error");
+        assert!(
+            crate::lock_recover(&seen).is_empty(),
+            "an identical Ready=True status must not reach the API server: {:?}",
+            crate::lock_recover(&seen)
+        );
+
+        // A fresh object (no status yet) always patches: `None != Some(...)`.
+        let fresh = application(&[]);
+        writer
+            .patch(&fresh, ready_status.clone())
+            .await
+            .expect("the first status write always happens");
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            1,
+            "an absent status is never elided"
+        );
+
+        // A status that differs in any field patches.
+        crate::lock_recover(&seen).clear();
+        let mut changed = ready_status;
+        changed.observed_generation = Some(8);
+        writer
+            .patch(&app, changed)
+            .await
+            .expect("a changed status is written");
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            1,
+            "a status whose observedGeneration moved must be persisted"
+        );
+    }
+
+    /// **Trap Guard `T05.3`:** two consecutive identical failures on the same generation still
+    /// produce an equal `ApplicationStatus` (because `set_condition` preserves
+    /// `lastTransitionTime` while `status` stays `False`), and the production [`ApiStatusWriter`]
+    /// must patch `/status` on **both** failures — never elide the error path.
+    #[tokio::test]
+    async fn repeated_failures_always_patch_status_through_api_status_writer() {
+        let (client, seen) = recording_client(
+            serde_json::to_value(application(&[])).expect("the fixture Application serializes"),
+        );
+        let writer = ApiStatusWriter::new(Api::namespaced(client, "ferriscd-system"));
+        let pipeline = FakePipeline::failing(|| ReconcileError::Invalid {
+            message: "invalid spec".to_owned(),
+        });
+
+        let mut app = application(&[]);
+        // First failure: writes `Ready=False` to `/status`.
+        let first_err = apply_once(&app, &pipeline, &writer)
+            .await
+            .expect_err("first pass fails");
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            1,
+            "first failure must patch /status"
+        );
+
+        // Feed the exact failure status back onto `app` so the second identical failure on the
+        // same generation computes a byte-identical `ApplicationStatus`.
+        let mut persisted = ApplicationStatus::default();
+        record_failure(&mut persisted, app.metadata.generation, &first_err, now());
+        app.status = Some(persisted);
+
+        let _ = apply_once(&app, &pipeline, &writer)
+            .await
+            .expect_err("second pass fails with the exact same error");
+        assert_eq!(
+            crate::lock_recover(&seen).len(),
+            2,
+            "a repeated failure on the same generation must still patch /status (T05.3)"
         );
     }
 }

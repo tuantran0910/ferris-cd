@@ -38,6 +38,7 @@ gix.workspace = true
 jiff.workspace = true
 jsonptr.workspace = true
 k8s-openapi.workspace = true
+# `kube::core::DynamicObject` only: no `client`, `runtime`, or TLS stack linked into the engine.
 kube.workspace = true
 # Only linkable behind `opa-policy`; a default build carries no Rego interpreter at all.
 regorus = { workspace = true, optional = true }

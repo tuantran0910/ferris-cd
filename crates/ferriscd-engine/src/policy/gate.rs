@@ -59,7 +59,7 @@
 //! payload. As a second line of defense every violation message is scrubbed against the plaintext
 //! (and base64) forms gathered from the bundle before it is emitted ([`redact_secret_values`]), so
 //! even a message assembled from a buggy policy or a CEL diagnostic cannot exfiltrate a value.
-//! That scrub is best-effort by design: see [`collect_secret`] for the documented caveat about
+//! That scrub is best-effort by design: see `collect_secret` for the documented caveat about
 //! payloads shorter than four bytes (which the redacted view never exposes in the first place).
 
 use std::borrow::Cow;
@@ -515,7 +515,7 @@ pub struct PolicyGateOutcome {
     /// [`MAX_POLICY_VIOLATIONS`]).
     ///
     /// **Blocking findings are never dropped while an advisory can be evicted instead**: see
-    /// [`PolicyGate::push_violation`]. A blocking violation can only be lost once every retained
+    /// `PolicyGate::push_violation`. A blocking violation can only be lost once every retained
     /// entry is itself blocking, and then [`Self::blocking_truncated`] records it.
     pub violations: Vec<PolicyViolation>,
     /// Every rule that failed to compile (each also produces a blocking violation).

@@ -1,6 +1,6 @@
 //! The live OCI registry client (`T18.4`): the transport behind [`OciClient`].
 //!
-//! [`FakeOciClient`](super::FakeOciClient) proves the *seam*; this is the implementation that
+//! `super::FakeOciClient` proves the *seam*; this is the implementation that
 //! actually talks to `ghcr.io`, ECR, GAR, Harbor, or a `registry:2` running on `kind`. Everything a
 //! registry client can get wrong is decided here, and none of it is delegated to a third-party OCI
 //! crate — `reqwest` is a plain HTTP client, and the distribution protocol (manifest fetch, blob
@@ -18,7 +18,7 @@
 //!   [`RegistryOciClientConfig::with_timeouts`]), so one unresponsive registry cannot pin a
 //!   reconcile worker for ever.
 //! * Manifests, token documents, and layer blobs are read through a **streaming byte counter**
-//!   ([`RegistryOciClient::read_bounded`] and the layer download). A registry cannot make the
+//!   (`RegistryOciClient::read_bounded` and the layer download). A registry cannot make the
 //!   controller buffer an arbitrarily large body, and `Content-Length` is never the authority: the
 //!   declared `size` is checked against the budget up front, and the counter stops the stream.
 //! * Redirects are **not** followed at all. A `301`/`302`/`303`/`307`/`308` is a terminal
@@ -43,7 +43,7 @@
 //!   registry can send us to a *different* host with the credential in hand, so a split token
 //!   service has to be named explicitly in
 //!   [`RegistryOciClientConfig::token_service_hosts`]. Docker Hub is the single documented
-//!   exception ([`WELL_KNOWN_TOKEN_HOSTS`]);
+//!   exception (`WELL_KNOWN_TOKEN_HOSTS`);
 //! * tokens are cached per `(realm, service, scope)` — not per request URL — so the manifest `HEAD`,
 //!   the manifest `GET` and the blob `GET` of one pass share one minted token (finding M4). Both
 //!   caches are bounded ([`MAX_CACHED_TOKENS`], [`MAX_CACHED_REALMS`]) and a refused token is
@@ -146,7 +146,7 @@ pub struct RegistryOciClientConfig {
     /// Empty by default, which means "the registry's own authority only": the `WWW-Authenticate`
     /// realm is registry-controlled, and the token request is exactly where the `Secret`'s
     /// credential would be handed to a host of the registry's choosing (finding M5). Docker Hub is
-    /// allowed out of the box ([`WELL_KNOWN_TOKEN_HOSTS`]); a split token service anywhere else —
+    /// allowed out of the box (`WELL_KNOWN_TOKEN_HOSTS`); a split token service anywhere else —
     /// a corporate proxy, an ECR/GAR endpoint fronted by a different authority — has to be named
     /// here by the operator who owns both ends.
     pub token_service_hosts: Vec<String>,
@@ -717,7 +717,7 @@ impl RegistryOciClient {
     ///
     /// 1. the registry's own authority (the common case: GHCR, Harbor, `registry:2`);
     /// 2. a host the operator named in [`RegistryOciClientConfig::token_service_hosts`];
-    /// 3. the built-in pairs in [`WELL_KNOWN_TOKEN_HOSTS`] (Docker Hub).
+    /// 3. the built-in pairs in `WELL_KNOWN_TOKEN_HOSTS` (Docker Hub).
     fn token_host_allowed(&self, origin: &str, realm: &str) -> bool {
         if !realm_transport_allowed(realm, self.config.url_policy) {
             return false;
