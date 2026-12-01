@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v1.0` control-plane test: Kubernetes `TokenReview` AuthN + project RBAC + the `ferriscd` CLI
-//! (`T14.3`, `T14.4`, `T14.5` verification bullets "live `kind` test" / "end-to-end CLI tests").
+//! (verification bullets "live `kind` test" / "end-to-end CLI tests").
 //!
 //! # Safety gate
 //!
@@ -22,7 +36,7 @@
 //! 2. the identity's Kubernetes groups are what the `ferriscd-rbac-cm` policy matches, so a
 //!    read-only group can list and read a `payments` application but is refused (`403`) on `sync`;
 //! 3. `ferriscd login` stores the token in a `0600` file and `ferriscd app list` reads through the
-//!    API — i.e. the whole `T14.5` command surface works against a real server;
+//!    API — i.e. the whole command surface works against a real server;
 //! 4. a bogus token is `401` and an invisible application is `404`, end to end.
 //!
 //! Every wait is a bounded poll, never a fixed sleep, and the child process is killed on every exit
@@ -56,7 +70,7 @@ const STARTUP_BUDGET: Duration = Duration::from_secs(120);
 /// How long one `ferriscd` invocation may take.
 const COMMAND_BUDGET: Duration = Duration::from_secs(120);
 
-/// `T14.3`+`T14.4`+`T14.5`: `TokenReview` AuthN, project RBAC and the CLI, end to end on `kind`.
+/// `TokenReview` AuthN, project RBAC and the CLI, end to end on `kind`.
 #[test]
 #[ignore = "requires a live kind cluster (make kind-up)"]
 fn token_review_rbac_and_the_cli_work_end_to_end() {
@@ -240,7 +254,7 @@ fn free_address() -> SocketAddr {
 /// Polls `GET /healthz` until the server answers `200`, or panics after [`STARTUP_BUDGET`].
 ///
 /// A raw TCP request keeps this test free of an HTTP client dependency; `/healthz` is public, which
-/// is also what proves the probe split (`T14.3`) on a real socket.
+/// is also what proves the probe split on a real socket.
 fn wait_for_healthy(address: SocketAddr) {
     let deadline = Instant::now() + STARTUP_BUDGET;
     while Instant::now() < deadline {

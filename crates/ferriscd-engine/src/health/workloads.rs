@@ -1,4 +1,18 @@
-//! Core workload health (`T09.2`): `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Core workload health: `Deployment`, `StatefulSet`, `DaemonSet`, `ReplicaSet`.
 //!
 //! These four kinds are the hardest health state machines in Kubernetes because their `status`
 //! counters are *rollout* bookkeeping, not a verdict. Four traps are handled here:
@@ -52,7 +66,7 @@ fn scaled_to_zero(object: &DynamicObject, desired: u32) -> Option<ResourceHealth
     })
 }
 
-/// `Deployment` health (`T09.2`).
+/// `Deployment` health.
 #[derive(Debug, Clone, Copy)]
 pub struct DeploymentHealth;
 
@@ -128,7 +142,7 @@ fn progress_deadline(object: &DynamicObject) -> Option<ResourceHealth> {
     )))
 }
 
-/// `StatefulSet` health (`T09.2`).
+/// `StatefulSet` health.
 #[derive(Debug, Clone, Copy)]
 pub struct StatefulSetHealth;
 
@@ -204,7 +218,7 @@ pub fn stateful_set(object: &DynamicObject) -> ResourceHealth {
     ))
 }
 
-/// `DaemonSet` health (`T09.2`).
+/// `DaemonSet` health.
 #[derive(Debug, Clone, Copy)]
 pub struct DaemonSetHealth;
 
@@ -248,7 +262,7 @@ pub fn daemon_set(object: &DynamicObject) -> ResourceHealth {
     }
 }
 
-/// `ReplicaSet` health (`T09.2`).
+/// `ReplicaSet` health.
 ///
 /// A `ReplicaSet` is usually owned by a `Deployment`, but it can also be managed directly from Git
 /// (and it is listed in `status.inventory` even when it is a `Deployment`'s child, because the

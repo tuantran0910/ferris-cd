@@ -44,7 +44,6 @@ FerrisCD adopts a **Hybrid GitOps Engine** combining Argo CD's operator UX with 
 
 ## References
 
-- [MASTER_PLAN.md](../MASTER_PLAN.md) — Sections 1.2, 3 (ADR-001), 4.3, and 5
-- [REVIEW_LOG.md](../REVIEW_LOG.md) — Findings P1-02, C3, and H6
+- [ARCHITECTURE.md](../ARCHITECTURE.md) — Design Philosophy, Reconciliation Pipeline, and Declarative CRDs
 - [ADR-0002: Modular Monolith Workspace](./0002-modular-monolith-workspace.md)
 - [ADR-0003: Version-Agnostic GKNN Inventory & `tracking-id`](./0003-gknn-inventory-and-tracking-id.md)

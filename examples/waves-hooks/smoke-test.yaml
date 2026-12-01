@@ -1,7 +1,7 @@
-# A `PostSync` hook: it runs only after every `Sync` wave is `Healthy` (T10.3).
+# A `PostSync` hook: it runs only after every `Sync` wave is `Healthy`.
 #
 # `HookSucceeded` reaps the Job as soon as it completes, so repeated syncs do not pile up finished
-# Jobs (T10.4). With a `generateName` hook there is no previous run to delete first.
+# Jobs. With a `generateName` hook there is no previous run to delete first.
 apiVersion: batch/v1
 kind: Job
 metadata:

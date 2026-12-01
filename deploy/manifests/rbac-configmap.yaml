@@ -1,4 +1,4 @@
-# Project-scoped REST API RBAC ConfigMap (`T14.4`).
+# Project-scoped REST API RBAC ConfigMap.
 # Default-deny: an empty `rules: []` refuses every authenticated caller until explicit
 # subject/project/action grants are added.
 apiVersion: v1

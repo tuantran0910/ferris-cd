@@ -1,4 +1,18 @@
-//! Live `v1.3` end-to-end test for `T19.3`: the opt-in `ApplicationSet` controller generates a
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live end-to-end test: the opt-in `ApplicationSet` controller generates a
 //! fleet with a `matrix` generator on a real `kind` cluster, and deleting the `ApplicationSet`
 //! preserves the generated `Application`s by default.
 //!
@@ -17,7 +31,7 @@
 //!
 //! 1. `Matrix(clusters × git.directories)` — the roadmap's hands-on experiment — produces exactly
 //!    six `Application`s from **two** label-selected cluster registrations and **three** Git
-//!    directories, all in the `ApplicationSet`'s own namespace (`T19.3` Trap Guard).
+//!    directories, all in the `ApplicationSet`'s own namespace.
 //! 2. Every generated `Application` carries the same-namespace `ownerReference` and the
 //!    `ferriscd.io/applicationset` label, and the `ApplicationSet` reports `Ready=True` with
 //!    `status.generatedCount: 6`.
@@ -56,7 +70,7 @@ const CLUSTERS: [&str; 2] = ["eu-prod", "us-prod"];
 const BASENAMES: [&str; 3] = ["api", "web", "worker"];
 /// How many `Application`s the matrix must produce: `2 clusters × 3 directories`.
 const EXPECTED: usize = 6;
-/// `ferriscd.io/applicationset` label selector (`T19.3`).
+/// `ferriscd.io/applicationset` label selector.
 const SELECTOR: &str = "ferriscd.io/applicationset=payments-fleet";
 /// How long the controller may take to materialize the fleet.
 const GENERATION_BUDGET: Duration = Duration::from_secs(240);
@@ -139,7 +153,7 @@ fn matrix_generates_six_applications_and_deleting_the_applicationset_preserves_t
     assert_eq!(names, expected, "Matrix(clusters x git.directories)");
 
     // Every generated Application lives in the ApplicationSet's own namespace: a cross-namespace
-    // ownerReference is invalid in Kubernetes and a privilege-escalation path (Trap Guard).
+    // ownerReference is invalid in Kubernetes and a privilege-escalation path.
     let namespaces = jsonpath(&[
         "-n",
         CONTROL_NAMESPACE,
@@ -381,7 +395,7 @@ metadata:
 }
 
 /// The project the fleet belongs to: it must permit the fixture repository and both clusters, so a
-/// policy refusal cannot masquerade as a generation bug (`T12.1`).
+/// policy refusal cannot masquerade as a generation bug.
 fn apply_project() {
     let manifest = format!(
         r#"apiVersion: ferriscd.io/v1alpha1
@@ -390,7 +404,7 @@ metadata:
   name: {PROJECT}
   namespace: {CONTROL_NAMESPACE}
 spec:
-  description: "T19.3 live ApplicationSet fleet"
+  description: "live ApplicationSet fleet"
   sourceRepos: ["*"]
   sourceNamespaces: ["{CONTROL_NAMESPACE}"]
   destinations:

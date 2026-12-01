@@ -1,10 +1,24 @@
-//! Event-driven notifications (`T19.4`): annotation-driven subscriptions, redacted payloads, and an
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Event-driven notifications: annotation-driven subscriptions, redacted payloads, and an
 //! SSRF-guarded, bounded delivery worker.
 //!
 //! # The event flow
 //!
 //! ```text
-//! reconcile pass ──► StatusWriter::patch(status)          (always-update-status, trap T3)
+//! reconcile pass ──► StatusWriter::patch(status) (always-update-status)
 //!                       │
 //!                       ├─► ApiStatusWriter            (the real /status patch)
 //!                       └─► NotificationObserver       (this module, after the patch landed)
@@ -25,11 +39,11 @@
 //! The status a pass persisted is exactly the input of every trigger: `Synced` for
 //! `on-sync-succeeded`, `Ready=False` for `on-sync-failed`, `Degraded` for `on-health-degraded`,
 //! `OutOfSync` for `on-out-of-sync`. Attaching to the writer means **zero extra API server reads**
-//! (no second list/watch, no re-fetch per trigger) and it composes with the `T15.1` metrics
+//! (no second list/watch, no re-fetch per trigger) and it composes with the metrics
 //! decorator, which reads the same value.
 //!
 //! Nothing in the observer awaits a network call: it enqueues with `try_send` on a bounded channel,
-//! so a Slack outage can never delay a reconcile (`T19.4` non-functional requirement). Delivery,
+//! so a Slack outage can never delay a reconcile (non-functional requirement). Delivery,
 //! retries and backoff all happen on the worker's own task.
 //!
 //! # Configuration surfaces
@@ -38,16 +52,16 @@
 //! |---|---|---|
 //! | Which triggers, which service, which recipient | `Application` annotation `notifications.ferriscd.io/subscribe.<trigger>.<service>: <recipient>` | never in `ApplicationSpec` (no spec change for an alert) |
 //! | Message text and the out-of-sync debounce | `ConfigMap/ferriscd-notifications-cm` in the control-plane namespace | never secret material |
-//! | Destination URL, HMAC key, PagerDuty routing key, bearer token, Slack channel | `Secret`s labelled `ferriscd.io/secret-type: notifications` (`url`, `service`, `signingKey`, `routingKey`, `token`, `channel`) | never in an annotation or a `ConfigMap` (`T19.4` trap guard) |
+//! | Destination URL, HMAC key, PagerDuty routing key, bearer token, Slack channel | `Secret`s labelled `ferriscd.io/secret-type: notifications` (`url`, `service`, `signingKey`, `routingKey`, `token`, `channel`) | never in an annotation or a `ConfigMap` |
 //! | Which **tenants** may opt in at all | `--notifications-allowed-namespaces` (an explicit, bounded allowlist; unset means every namespace, as before) | never inferred from a cluster-wide `Application` list |
 //!
 //! The channel `Secrets` are read through a **namespaced** `Api<Secret>` for the control-plane
 //! namespace only, so a tenant cannot point an annotation at a `Secret` outside it. Because a
 //! tenant that can write an annotation can still name *another team's* channel in that namespace,
-//! `--notifications-allowed-namespaces` is the explicit tenancy boundary (finding **R1-M6**): an
+//! `--notifications-allowed-namespaces` is the explicit tenancy boundary: an
 //! `Application` whose namespace is not on the list is ignored before any gate, token or delivery.
 //!
-//! # Trap guards implemented here
+//! # Security & delivery invariants
 //!
 //! * Subscription annotations are **not** in
 //!   [`CONTROL_ANNOTATIONS`](ferriscd_crd::annotations::CONTROL_ANNOTATIONS), so subscribing emits
@@ -128,7 +142,7 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Maximum delivery attempts, **including the first one** — i.e. one try plus two retries.
 ///
-/// Finding **R1-N1**: the roadmap says "max 3 exponential-backoff retries", which read literally would
+/// Note: "max 3 exponential-backoff retries" read literally would
 /// be four attempts. It is implemented as three *attempts* (`1 + 2 retries`, two backoff sleeps),
 /// because what that budget is protecting is the worst case for a hung receiver: `3 × 5 s` timeout +
 /// `0.5 s + 1 s` backoff ≈ `16.5 s` before an alert is given up on, and a fourth attempt would push
@@ -160,14 +174,14 @@ pub const MAX_DEBOUNCE: Duration = Duration::from_secs(3_600);
 /// Upper bound on tracked `Application`s in the observer's edge/rate tables.
 pub const DEFAULT_MAX_TRACKED_APPS: usize = 4_096;
 
-/// Upper bound on the `--notifications-allowed-namespaces` allowlist (finding **R1-M6**).
+/// Upper bound on the `--notifications-allowed-namespaces` allowlist.
 ///
 /// The allowlist bounds which tenants may page through this controller, so it is a small, explicit
 /// operator list — never a cluster-wide enumeration.
 pub const MAX_ALLOWED_NAMESPACES: usize = 256;
 
 /// Upper bound on the `(application, annotation)` pairs whose refusal is remembered so it is logged
-/// once rather than on every reconcile (finding **R1-M7**).
+/// once rather than on every reconcile.
 pub const MAX_REPORTED_MALFORMED: usize = 1_024;
 
 /// A notification service FerrisCD can deliver to.
@@ -246,7 +260,7 @@ impl Subscription {
 ///
 /// Carried out of [`subscription_parse`] instead of being logged there, because the parser runs on
 /// every reconcile pass: logging at the parse site would emit the same warning every 180 s forever
-/// for a typo nobody fixes (finding **R1-M7**). [`observer::Notifier`] is what decides how
+/// for a typo nobody fixes. [`observer::Notifier`] is what decides how
 /// often to say it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MalformedSubscription {
@@ -278,7 +292,7 @@ pub struct SubscriptionParse {
 ///
 /// Malformed keys (unknown trigger, unknown service, no recipient) are **skipped**, never guessed
 /// at: a typo must not silently deliver a production alert to a channel nobody intended. They are
-/// reported through [`SubscriptionParse::malformed`] rather than logged here (finding **R1-M7**). Both
+/// reported through [`SubscriptionParse::malformed`] rather than logged here. Both
 /// lists are sorted, so the delivery order (and the tests) are deterministic.
 #[must_use]
 pub fn subscription_parse(app: &Application) -> SubscriptionParse {
@@ -744,7 +758,7 @@ pub fn channel_label_selector() -> String {
     format!("{SECRET_TYPE_LABEL}={SECRET_TYPE_NOTIFICATIONS}")
 }
 
-/// Errors raised while parsing `--notifications-allowed-namespaces` (finding **R1-M6**).
+/// Errors raised while parsing `--notifications-allowed-namespaces`.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum TenantScopeError {
     /// The list has no entries, or one of them is blank.
@@ -803,7 +817,7 @@ pub fn parse_allowed_namespaces(
     Ok(Some(namespaces))
 }
 
-/// The startup warning for a **default-open** tenant allowlist (finding **P19-M2**).
+/// The startup warning for a **default-open** tenant allowlist.
 ///
 /// `--notifications-allowed-namespaces` unset means "any namespace may opt in", which is only a
 /// tenancy boundary on paper: a tenant whose `Application` sits outside the control-plane namespace
@@ -1084,7 +1098,7 @@ mod tests {
         assert!(subscriptions(&app()).is_empty());
     }
 
-    /// **Finding R1-M6:** `--notifications-allowed-namespaces` is the tenancy boundary, so its parser
+    /// `--notifications-allowed-namespaces` is the tenancy boundary, so its parser
     /// normalises (trim, order-preserving dedup), fails closed on a blank entry, and refuses a list
     /// too long to be a boundary rather than quietly truncating it. Unset means "no restriction",
     /// which is the pre-existing behaviour and must stay distinguishable from an empty allowlist.
@@ -1150,7 +1164,7 @@ mod tests {
         assert!(!printed.contains("team-a"), "{printed}");
     }
 
-    /// **Finding P19-M2:** a default-open tenant allowlist is only announced when it actually widens who
+    /// A default-open tenant allowlist is only announced when it actually widens who
     /// may page — notifications on, no allowlist, and an `Application` scope beyond the control plane.
     #[test]
     fn the_open_tenant_allowlist_is_warned_about_only_when_it_widens_the_scope() {
@@ -1289,7 +1303,7 @@ triggers:
         assert!(matches!(err, ConfigError::Malformed { .. }), "{err:?}");
     }
 
-    /// **Trap guard:** a credential cannot live in the `ConfigMap` — the document has no field for a
+    /// A credential cannot live in the `ConfigMap` — the document has no field for a
     /// destination URL, a signing key or a routing key, and an unknown key makes the whole document
     /// unusable (so it falls back to the built-in templates instead of quietly reading a secret).
     #[test]
@@ -1377,7 +1391,7 @@ triggers:
         assert_eq!(NotificationService::Webhook.to_string(), "webhook");
     }
 
-    /// Live `kind` verification for `T19.4` (requires a `kind-*` cluster; nothing is delivered).
+    /// Live `kind` verification for (requires a `kind-*` cluster; nothing is delivered).
     ///
     /// It proves the two Kubernetes-facing halves a hermetic test cannot: the `ConfigMap` document is
     /// read through the real API and parsed under the YAML budgets, and the channel `Secret` (labelled

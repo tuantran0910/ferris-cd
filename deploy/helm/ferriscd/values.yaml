@@ -104,7 +104,7 @@ leaderElection:
   # Lease renewal interval in seconds (must be strictly less than leaseDurationSeconds / 3).
   renewIntervalSeconds: 4
 
-# Optional deterministic Application sharding (`T13.3`).
+# Optional deterministic Application sharding.
 # When enabled, `--leader-election` is automatically added and `leaderElection.leaseName`
 # must remain empty. Both `shardId` and `totalShards` must be set (`0 <= shardId < totalShards`).
 sharding:
@@ -112,7 +112,7 @@ sharding:
   shardId: null
   totalShards: null
 
-# Hardened GitHub/GitLab webhook listener configuration (`T14.2`).
+# Hardened GitHub/GitLab webhook listener configuration.
 webhooks:
   debounceSeconds: 2
   maxJitterMillis: 500
@@ -123,13 +123,13 @@ webhooks:
   githubSecretKey: github-webhook-secret
   gitlabTokenKey: gitlab-webhook-token
 
-# Optional OpenTelemetry OTLP trace exporter (`T15.2`).
+# Optional OpenTelemetry OTLP trace exporter.
 # When `otlpEndpoint` is empty, zero OTLP exporter or background thread is created.
 telemetry:
   otlpEndpoint: ""
   serviceName: ferriscd-controller
 
-# Compliance audit trail configuration (`T17.2`).
+# Compliance audit trail configuration.
 # Structured JSON audit events (`schemaVersion: ferriscd.io/audit/v1`) are always emitted to
 # stdout on the `ferriscd::audit` tracing target for FluentBit/Vector collection.
 audit:
@@ -147,7 +147,7 @@ audit:
     name: ""
     key: "audit-webhook-url"
 
-# Opt-in `PartialObjectMetadata` drift watcher (`T18.2`).
+# Opt-in `PartialObjectMetadata` drift watcher.
 #
 # Under Model 1 (`v1.0`) an out-of-band `kubectl edit` / `kubectl delete` waits up to
 # `spec.requeueAfterSeconds` before FerrisCD notices it. Turning this on adds a label-scoped,
@@ -165,18 +165,18 @@ driftWatcher:
   kinds: ""
   # Value for `--drift-watcher-kinds` is rendered only when `kinds` is non-empty.
 
-# Multi-tenancy (`T12.2`): namespaces allowed to host `Application` CRs.
+# Multi-tenancy: namespaces allowed to host `Application` CRs.
 # Empty list (default) restricts watching to the release control-plane namespace only.
 # Provide explicit namespace names (e.g. `["team-a", "team-b"]`) to create least-privilege
 # per-namespace Roles, or `["*"]` for cluster-wide Apps-in-any-namespace.
 multiTenant:
   applicationNamespaces: []
 
-# Least-privilege RBAC configuration (Trap Guard T16.6).
+# Least-privilege RBAC configuration.
 rbac:
   create: true
 
-  # Opt-in ServiceAccount impersonation (`T12.3`) for multi-tenant deployments.
+  # Opt-in ServiceAccount impersonation for multi-tenant deployments.
   # Grants only `impersonate` on `serviceaccounts`; Kubernetes derives group membership.
   impersonation:
     enabled: false
@@ -191,7 +191,7 @@ rbac:
   # prefer impersonated tenant ServiceAccounts for managing RBAC objects.
   manageRbacResources: false
 
-  # Opt-in `ApplicationSet` controller grants (`T19.3`).
+  # Opt-in `ApplicationSet` controller grants.
   # Adds, in the control-plane namespace only: `applicationsets` (`get`, `list`, `watch`,
   # `patch` — the finalizer is a merge patch, so the `finalizers` subresource is never needed),
   # `applicationsets/status` (`get`, `patch`, `update`), and `create` on `applications`
@@ -202,7 +202,7 @@ rbac:
   applicationsets: false
 
   # Opt-in `delete` on `applications` for the `ApplicationSet` controller's *destructive* mode
-  # (`T19.3`): pruning a stale generated Application (`spec.syncPolicy.prune: true`) and honouring
+  # : pruning a stale generated Application (`spec.syncPolicy.prune: true`) and honouring
   # `preserveResourcesOnDeletion: false` are the only two code paths that delete anything, and
   # Helm cannot grant `delete` without also granting it to every ApplicationSet in the namespace.
   # Leave it off unless an ApplicationSet actually opts in to either. Requires
@@ -262,7 +262,7 @@ rbac:
   # Explicitly opt-in and empty by default. Do NOT grant cluster-wide `secrets` here.
   extraClusterRules: []
 
-# Project-scoped REST API RBAC ConfigMap (`ferriscd-rbac-cm`, key `policy.yaml`, `T14.4`).
+# Project-scoped REST API RBAC ConfigMap (`ferriscd-rbac-cm`, key `policy.yaml`).
 # Default-deny: an empty `rules: []` refuses every authenticated caller until explicit
 # grants are configured.
 rbacPolicy:
@@ -338,7 +338,7 @@ podDisruptionBudget:
   minAvailable: 1
   maxUnavailable: null
 
-# Default-deny NetworkPolicy (ingress + egress) with explicit allowlists (Trap Guard T16.6).
+# Default-deny NetworkPolicy (ingress + egress) with explicit allowlists.
 networkPolicy:
   enabled: true
 

@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MarkerType } from "@xyflow/react";
@@ -10,7 +24,7 @@ import {
 } from "../features/resources/dagreLayout";
 import { make15NodeResourceGraph, makeLargeResourceGraph } from "./fixtures";
 
-describe("ResourceGraph & dagre layout (T16.3 & Trap Guard T16.3)", () => {
+describe("ResourceGraph & dagre layout", () => {
   it("lays out a 15-node application hierarchy cleanly with zero bounding-box overlap", () => {
     const graph = make15NodeResourceGraph();
     expect(graph.nodes).toHaveLength(15);
@@ -408,7 +422,7 @@ describe("ResourceGraph & dagre layout (T16.3 & Trap Guard T16.3)", () => {
     expect(screen.queryByTestId("large-graph-banner")).not.toBeInTheDocument();
   });
 
-  it("handles 120-resource apps gracefully: auto-defaults to searchable Resource Table View and allows toggling to Graph View (Trap Guard T16.3)", async () => {
+  it("handles 120-resource apps gracefully: auto-defaults to searchable Resource Table View and allows toggling to Graph View", async () => {
     const user = userEvent.setup();
     const largeGraph = makeLargeResourceGraph(120);
     expect(largeGraph.nodes).toHaveLength(120);

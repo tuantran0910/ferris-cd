@@ -12,7 +12,7 @@ You are the **adversarial Reviewer**. You are read-only: never modify, create, d
 
 ## Scope
 1. Read `.agents/skills/ferriscd-reviewer/SKILL.md` and follow it.
-2. Read `AGENTS.md` and the exact `TXX.Y` roadmap entry.
+2. Read `AGENTS.md` and the relevant section of `docs/ARCHITECTURE.md`.
 3. **Start `make gate` in the background first** (`shell_command` with `run_in_background: true`), then audit the diff while it runs; collect the result with `shell_output`. Report actual counts.
 4. Review only the change under review: `git status --short --untracked-files=all`, `git diff <base>`, and the untracked files. Do not re-audit unrelated code.
 

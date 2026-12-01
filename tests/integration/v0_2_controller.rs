@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v0.2` end-to-end test: the real controller (`ferriscd controller`) reconciles an
 //! `Application` from a local Git repository on a real `kind` cluster.
 //!
@@ -16,13 +30,13 @@
 //!    anyone touching the `Application`).
 //! 3. Removing a ConfigMap from Git does **not** lose it: the object stays live with its
 //!    `ferriscd.io/tracking-id` and stays in `status.inventory`. That is the observable half
-//!    of trap T1 — the controller still reads the removed resource from `status.inventory`.
+//!    that removed resources are not missed — the controller still reads the removed resource from `status.inventory`.
 //! 4. Enabling `automated.prune` afterwards deletes **only** that removed ConfigMap. This is
-//!    the end-to-end proof of the union fetch + ownership classification (T06.3): the object
+//!    the end-to-end proof of the union fetch + ownership classification: the object
 //!    is no longer in Git at all, so the controller can only have learned about it from
 //!    `status.inventory` and can only have deleted it after classifying the live object
 //!    `OwnedBySelf` from its `tracking-id`. Every other resource must survive.
-//! 5. **T07.5:** a second reconcile of the already-synced `Application` issues **zero** mutating
+//! 5. **No-op idempotency:** a second reconcile of the already-synced `Application` issues **zero** mutating
 //!    `Patch` calls. `metadata.resourceVersion` of the managed objects is the observable: an
 //!    apply always bumps it, while a `dryRun=All` diff does not persist anything. A control leg
 //!    hand-edits the ConfigMap and waits for self-heal, proving the same observation *does*
@@ -113,7 +127,7 @@ fn controller_reconciles_an_application_and_keeps_the_inventory_of_a_removed_res
         synced_revision().as_deref() == Some(second.as_str())
     });
 
-    // Trap T1: the resource deleted from Git is still known, still tracked and still live.
+    // The resource deleted from Git is still known, still tracked and still live.
     assert!(
         inventory_contains(&gknn(REMOVED_CONFIGMAP)),
         "status.inventory must still contain the ConfigMap removed from Git, got: {}",
@@ -139,7 +153,7 @@ fn controller_reconciles_an_application_and_keeps_the_inventory_of_a_removed_res
         "a removed-but-tracked resource must not keep the sync out of the Synced state"
     );
 
-    // T06.3 end to end: the removed ConfigMap is *only* reachable through `status.inventory`.
+    // end to end: the removed ConfigMap is *only* reachable through `status.inventory`.
     // Enabling prune must delete it (which requires the reader to have fetched it and
     // classified the live object `OwnedBySelf`), and must leave every desired object alone.
     enable_prune();
@@ -169,7 +183,7 @@ fn controller_reconciles_an_application_and_keeps_the_inventory_of_a_removed_res
     );
 
     // ---------------------------------------------------------------------
-    // T07.5: an already-synced Application performs zero mutating Patch calls
+    // An already-synced Application performs zero mutating Patch calls
     // ---------------------------------------------------------------------
     // `resourceVersion` is bumped by every persisted write and is *not* touched by a
     // `dryRun=All` PATCH, so an unchanged pair of versions across a completed reconcile is the
@@ -264,7 +278,7 @@ impl ClusterCleanup {
             TARGET_NAMESPACE,
             "--ignore-not-found=true",
             // Blocking delete: a namespace left `Terminating` by an earlier run races the next
-            // create with `AlreadyExists`/`Forbidden` (finding M2).
+            // create with `AlreadyExists`/`Forbidden`.
             "--timeout=120s",
         ]);
     }
@@ -408,7 +422,7 @@ fn install_crds() {
     );
 }
 
-/// Applies the shipped `default` `AppProject` (`T12.1`).
+/// Applies the shipped `default` `AppProject`.
 ///
 /// Every `Application` is validated against the project it references and a missing project is a
 /// terminal denial, so the live suite has to install the same manifest an operator applies.
@@ -437,7 +451,7 @@ fn ensure_namespace(namespace: &str) {
 
 /// Applies the `Application` CR that points at the local fixture repository.
 ///
-/// `automated: { selfHeal: true }` is required since T07.5: the diff gate refuses to apply
+/// `automated: { selfHeal: true }` is required by design: the diff gate refuses to apply
 /// anything for `automated: None` (manual-only) and, with `selfHeal: false`, only on a source
 /// change. Pruning stays off so the "removed from Git is kept" leg remains observable.
 ///

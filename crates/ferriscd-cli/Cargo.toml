@@ -15,7 +15,7 @@ path = "src/main.rs"
 workspace = true
 
 [features]
-# `T20.2`: build the shipped binary with the embedded OPA/Rego engine wired into the sync pipeline
+# Build the shipped binary with the embedded OPA/Rego engine wired into the sync pipeline
 # (`ferriscd-controller/opa-policy` -> `ferriscd-engine/opa-policy` -> `regorus`).
 #
 # This is the **only** way to reach it from a released artifact: a Cargo feature is a property of the
@@ -35,14 +35,14 @@ ferriscd-server.workspace = true
 tokio-util.workspace = true
 k8s-openapi = { workspace = true, features = ["v1_35"] }
 kube = { workspace = true, features = ["runtime", "client", "rustls-tls"] }
-# `T14.5`: the API client. The CLI is a binary crate, so the `k8s-openapi` version feature above is
+# The API client. The CLI is a binary crate, so the `k8s-openapi` version feature above is
 # allowed here (ADR-002 §3) — `ferriscd-server` stays version-agnostic.
 reqwest.workspace = true
 # The CLI's `--output json|yaml` and its typed reads of `ferriscd_server::api` DTOs.
 serde.workspace = true
 serde_json.workspace = true
 serde-saphyr.workspace = true
-# `T20.4`: the `exportedAt` timestamp of a `ferriscd backup export` bundle is RFC 3339 UTC. `jiff`
+# The `exportedAt` timestamp of a `ferriscd backup export` bundle is RFC 3339 UTC. `jiff`
 # is already a workspace dependency (and already linked through `ferriscd-crd`'s
 # `AppProject.spec.syncWindows`), so this adds no package and no tzdb the binary did not already
 # carry.
@@ -54,7 +54,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# `T20.4`: `commands::backup` proves *which API requests* an export makes — that the credential
+# `commands::backup` proves *which API requests* an export makes — that the credential
 # inventory is a namespaced, label-filtered `list` in the control-plane namespace and never a
 # cluster-wide (or per-tenant) `Secret` read — over a `kube::Client` built from `tower::service_fn`,
 # with no cluster and no socket. Both crates are already workspace dependencies (and already in the
@@ -67,11 +67,11 @@ http.workspace = true
 # external network, no sleeps), so the HTTP paths, status mapping and exit codes are exercised end to
 # end. `axum` is already a workspace dependency (`ferriscd-server` serves with it).
 axum.workspace = true
-# `T18.4`: the live OCI suite (`tests/v1_2_oci_and_drift.rs`) addresses the artifacts it pushes to a
+# The live OCI suite (`tests/v1_2_oci_and_drift.rs`) addresses the artifacts it pushes to a
 # `registry:2` by digest, so the test computes the SHA-256 of each layer it uploads. `sha2` is
 # already in the lock file (the engine verifies OCI layer digests with it), so this adds no package.
 sha2.workspace = true
-# `T19.4`: the live notifications suite (`tests/v0_5_notifications.rs`) runs an in-test **HTTPS**
+# The live notifications suite (`tests/v0_5_notifications.rs`) runs an in-test **HTTPS**
 # receiver so the controller's `--notifications-ca-file` path is proven against a private CA with an
 # IP SAN. `rustls` is already a workspace dependency (and already in `Cargo.lock` via `reqwest`), so
 # this adds no package; `std` provides the blocking `StreamOwned` the receiver serves with.

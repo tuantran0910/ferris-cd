@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { describe, expect, it } from "vitest";
 import type { ApplicationSummary } from "../api/types";
 import {
@@ -40,7 +54,7 @@ function countsOf(apps: ApplicationSummary[]) {
   return counts;
 }
 
-describe("fleet rollup (T20.5)", () => {
+describe("fleet rollup", () => {
   it("counts every sync and health verdict exactly once", () => {
     const counts = countsOf([
       app({ sync: { status: "Synced" }, health: { status: "Healthy" } }),
@@ -130,7 +144,7 @@ describe("fleet rollup (T20.5)", () => {
   });
 
   it("counts the policy gate verdict and the AppProject verdict, but not an unrelated failure", () => {
-    // The controller writes `PolicyGateViolation` when the `T20.2` gate refuses a bundle, and
+    // The controller writes `PolicyGateViolation` when the gate refuses a bundle, and
     // `PolicyViolation` when the `AppProject` allow-list does. Both block the sync.
     for (const reason of [POLICY_GATE_VIOLATION_REASON, POLICY_VIOLATION_REASON]) {
       expect(

@@ -1,15 +1,16 @@
-# FerrisCD web UI
+# FerrisCD Web UI
 
-React + Vite front end for the FerrisCD control plane.
+React 19 + TypeScript + Vite front end for the FerrisCD control plane, including the `/overview` fleet dashboard, Applications list & live React Flow resource graph, Projects, Clusters, and OIDC/BFF sign-in flows.
 
 ## Commands
 
 ```sh
 npm ci
+npm run generate-api   # Regenerate src/api/schema.d.ts from ../../docs/api/openapi.json
 npm run dev            # Vite on :5173, proxies /api to 127.0.0.1:8080
-npm run typecheck
-npm run lint           # TypeScript, React hooks, JSX accessibility
-npm test -- --run      # Vitest + Testing Library (jsdom)
+npm run lint           # ESLint (TypeScript, React hooks, JSX accessibility)
+npm run typecheck      # tsc --noEmit (src/ and e2e/)
+npm test               # Vitest + Testing Library (jsdom)
 npm run build
 ```
 

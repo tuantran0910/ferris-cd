@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v0.5` multi-tenancy test: a tenant `Application` reconciled **as its own
-//! ServiceAccount** (`T12.2` + `T12.3`).
+//! ServiceAccount**.
 //!
 //! # Safety gate
 //!
@@ -23,7 +37,7 @@
 //!    namespace).
 //! 3. **Impersonation is real.** A restricted `ServiceAccount` bound through a **group**
 //!    `RoleBinding` (`system:serviceaccounts:tenant-a`) can write a `ConfigMap` into its own
-//!    namespace — which only works if `Impersonate-Group` is sent (finding H5) — while a
+//!    namespace — which only works if `Impersonate-Group` is sent — while a
 //!    `ConfigMap` into `kube-system` and a `ClusterRole` are refused by the **API server** with
 //!    `403 Forbidden` naming `system:serviceaccount:tenant-a:deployer`. The project deliberately
 //!    allows both, so the denial can only come from the impersonation.
@@ -69,7 +83,7 @@ const APPLICATION_NAME: &str = "tenant-app";
 const SERVICE_ACCOUNT: &str = "deployer";
 /// The impersonated user the API server must name in its `403`s.
 const IMPERSONATED_USER: &str = "system:serviceaccount:tenant-a:deployer";
-/// Group the `RoleBinding` grants through: only `Impersonate-Group` can satisfy this (finding H5).
+/// Group the `RoleBinding` grants through: only `Impersonate-Group` can satisfy this.
 const TENANT_GROUP: &str = "system:serviceaccounts:tenant-a";
 /// Finalizer the controller owns.
 const FINALIZER: &str = "ferriscd.io/finalizer";
@@ -242,7 +256,7 @@ impl Fixture {
             )),
             RepoCacheConfig::new(&work_root),
         ));
-        // `T12.3`: one shared connector, exactly like the binary builds.
+        // One shared connector, exactly like the binary builds.
         let pool = ImpersonationPool::new(&kube_config).expect("impersonation pool");
         assert_eq!(pool.connectors(), 1, "the pool owns exactly one connector");
         let scope = ApplicationScope::new(
@@ -397,7 +411,7 @@ spec:
     )
 }
 
-/// The restricted `ServiceAccount` and a **group** `RoleBinding` (finding H5).
+/// The restricted `ServiceAccount` and a **group** `RoleBinding`.
 ///
 /// The binding names `Group: system:serviceaccounts:tenant-a`, which no request can satisfy by
 /// user name alone: the `Impersonate-Group` headers are what make it apply.

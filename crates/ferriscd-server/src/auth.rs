@@ -1,14 +1,28 @@
-//! API authentication via Kubernetes `TokenReview` (`T14.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! API authentication via Kubernetes `TokenReview`.
 //!
 //! The router keeps three disjoint route groups, and only the middle one is bearer-authenticated:
 //!
 //! | Group | Routes | Authentication |
 //! |---|---|---|
 //! | Public | `/healthz`, `/readyz` | none by design (probes carry no credential) |
-//! | Webhooks | `/api/v1/webhooks/{github,gitlab}` | the webhook secret itself (`T14.2`) |
+//! | Webhooks | `/api/v1/webhooks/{github,gitlab}` | the webhook secret itself |
 //! | Protected | every other `/api/v1/*` | [`AuthPolicy::TokenReview`] (default) |
 //!
-//! `T19.1` adds two policies that authenticate the same header with an enterprise IdP instead of the
+//! Also provides two policies that authenticate the same header with an enterprise IdP instead of the
 //! cluster: [`AuthPolicy::Oidc`] (OIDC JWTs only) and [`AuthPolicy::TokenReviewOrOidc`] (a JWT *or* a
 //! `ServiceAccount` token). Nothing else changes — the middleware still resolves an
 //! [`AuthenticatedIdentity`] for the protected group, so every handler and every `RbacPolicy` rule is
@@ -47,7 +61,7 @@
 //! enumerate credentials, and it helps a legitimate caller not at all (they re-run `ferriscd login`).
 //! The detailed reason goes to the log, keyed by fingerprint.
 //!
-//! Authorization (which project an identity may read or sync) is `T14.4`'s [`crate::rbac`]; this
+//! Authorization (which project an identity may read or sync) is [`crate::rbac`]; this
 //! module only produces the [`AuthenticatedIdentity`] it consumes.
 //!
 //! ## The development escape hatch
@@ -98,7 +112,7 @@ pub const MAX_BEARER_TOKEN_CHARS: usize = 4096;
 
 /// The audit reason a credential that failed verification is recorded under.
 ///
-/// Finding `N3`: the wording names **no credential and no scheme**. The audit sink runs every reason
+/// The wording names **no credential and no scheme**. The audit sink runs every reason
 /// through `sanitize_audit_reason`, which reads the word following `bearer` as an inline credential;
 /// the previous reason (`the bearer token was rejected`) therefore reached an auditor as
 /// `the bearer <redacted> was rejected` — a redaction of the word "token", not of a secret, that
@@ -152,7 +166,7 @@ impl AuthenticatedIdentity {
 
     /// Whether this identity came from a credential at all.
     ///
-    /// `false` means the pass-through policy allowed the request anonymously — which is why `T14.4`
+    /// `false` means the pass-through policy allowed the request anonymously — which is why
     /// treats it as unrestricted: refusing it would make the dev escape useless, and it is already
     /// the configuration that logs a loud startup warning.
     #[must_use]
@@ -176,13 +190,13 @@ pub enum AuthPolicy {
     /// cannot be reached at all.
     #[default]
     TokenReview,
-    /// `T19.1`: validate `Authorization: Bearer` as an OIDC JWT against the IdP's JWKS.
+    /// Validate `Authorization: Bearer` as an OIDC JWT against the IdP's JWKS.
     ///
     /// Only human IdP tokens are accepted: a Kubernetes `ServiceAccount` token is refused (use
     /// [`Self::TokenReviewOrOidc`] to accept both). Verification is local, so a valid token costs no
     /// cluster round trip.
     Oidc,
-    /// `T19.1`: accept an OIDC JWT **or** a Kubernetes `ServiceAccount` token.
+    /// Accept an OIDC JWT **or** a Kubernetes `ServiceAccount` token.
     ///
     /// OIDC is consulted first ([`CompositeTokenAuthenticator`](crate::oidc::CompositeTokenAuthenticator)):
     /// a token carrying this server's issuer is verified locally and never costs a `TokenReview`,
@@ -259,7 +273,7 @@ impl std::str::FromStr for AuthPolicy {
             "oidc" => Ok(Self::Oidc),
             "token-review-or-oidc" => Ok(Self::TokenReviewOrOidc),
             "pass-through" => Ok(Self::PassThrough),
-            // `default-deny` was the pre-`T14.3` spelling of the lockdown; it still parses so an
+            // `default-deny` was the legacy spelling of the lockdown; it still parses so an
             // existing manifest/flag keeps the safe meaning.
             "deny-all" | "default-deny" => Ok(Self::DenyAll),
             _ => Err(UnknownAuthPolicy),
@@ -280,8 +294,8 @@ pub fn exposes_unauthenticated_api(addr: SocketAddr, policy: AuthPolicy) -> bool
 
 /// A resolved identity plus the lifetime its own credential allows it to be cached for.
 ///
-/// `T14.3`'s `TokenReview` has no per-credential expiry the server can see, so it caches for
-/// [`DEFAULT_IDENTITY_CACHE_TTL`]. `T19.1`'s OIDC JWTs carry `exp`: caching such a token for the full
+/// `TokenReview` has no per-credential expiry the server can see, so it caches for
+/// [`DEFAULT_IDENTITY_CACHE_TTL`]. OIDC JWTs carry `exp`: caching such a token for the full
 /// 30 s window would serve an identity for up to 30 s **past** its expiry, so the authenticator
 /// reports `exp - now` and [`IdentityCache::insert_with_ttl`] clamps the entry to the shorter of the
 /// two.
@@ -316,7 +330,7 @@ impl AuthenticatedCredential {
 /// Where a bearer token goes to be validated.
 ///
 /// The production implementations are [`KubeTokenAuthenticator`](crate::kube::KubeTokenAuthenticator)
-/// (one `TokenReview` per cache miss), the `T19.1` OIDC authenticator
+/// (one `TokenReview` per cache miss), the OIDC authenticator
 /// ([`OidcTokenAuthenticator`](crate::oidc::OidcTokenAuthenticator)) and their composite
 /// ([`CompositeTokenAuthenticator`](crate::oidc::CompositeTokenAuthenticator)); a test substitutes a
 /// table of fake tokens, which is what makes the whole middleware — cache included — testable without
@@ -336,7 +350,7 @@ pub trait TokenAuthenticator: Send + Sync + 'static {
     ///
     /// The default wraps [`Self::authenticate`] with "no expiry of its own", so every existing
     /// implementation keeps its behaviour; an authenticator whose credential *does* carry an expiry
-    /// (`T19.1`'s OIDC JWT) overrides this to report it.
+    /// (OIDC JWT) overrides this to report it.
     fn authenticate_credential<'a>(
         &'a self,
         token: &'a str,
@@ -426,7 +440,7 @@ struct IdentityCacheInner {
 
 /// One cached identity and the lifetime it is trusted for.
 ///
-/// The lifetime is **per entry**, not the cache's: `T19.1` clamps an OIDC identity to
+/// The lifetime is **per entry**, not the cache's: clamps an OIDC identity to
 /// `min(DEFAULT_IDENTITY_CACHE_TTL, jwt_exp - now)` so a token with 5 s left is cached for 5 s. The
 /// elapsed time is measured from `stored_at` rather than against an absolute deadline, so no instant
 /// arithmetic can overflow.
@@ -534,7 +548,7 @@ impl IdentityCache {
     /// Remembers `identity` for `fingerprint`, for at most `ttl` and never longer than the cache's
     /// own TTL.
     ///
-    /// `T19.1`: the middleware passes `exp - now` for an OIDC JWT, so an identity is never served
+    /// The middleware passes `exp - now` for an OIDC JWT, so an identity is never served
     /// past the expiry of the token that earned it. A zero (or already elapsed) TTL stores nothing —
     /// a credential with no remaining life is not worth a cache entry, and a negative authentication
     /// result is never cached at all (an attacker controls negativeness; it is also the answer they
@@ -662,7 +676,7 @@ pub enum BearerError {
 impl BearerError {
     /// A secret-free, **claim-free** explanation (never quotes the header).
     ///
-    /// Finding `M1`: these strings are also the reason an audit record is written under
+    /// These strings are also the reason an audit record is written under
     /// ([`authenticate`] passes `as_str()` to `record_auth_denied`), and the audit sink runs every
     /// reason through `sanitize_audit_reason`, which reads the word following `bearer`, `basic` or
     /// `authorization` as an inline credential. The previous wording named the scheme, so an
@@ -767,12 +781,12 @@ pub async fn authenticate(
             );
             unauthorized("authentication is disabled on this server (deny-all)")
         }
-        // `T19.1`: the three bearer policies share this arm. Which mechanism actually runs is decided
+        // The three bearer policies share this arm. Which mechanism actually runs is decided
         // by the [`TokenAuthenticator`] the binary wired (a `TokenReview`, an OIDC verifier, or the
         // composite), so the middleware — and every handler behind it — is unchanged by the new
         // policy: it resolves an identity or it answers `401`.
         AuthPolicy::TokenReview | AuthPolicy::Oidc | AuthPolicy::TokenReviewOrOidc => {
-            // `T19.2`: when the optional BFF session flow is enabled the browser never holds a token,
+            // When the optional BFF session flow is enabled the browser never holds a token,
             // so the credential arrives inside the AEAD-sealed session cookie. Opening it *here* (and
             // only here) means every handler and every RBAC decision below is unchanged: the cookie's
             // access token runs through exactly the same authenticator, cache and audit path as a
@@ -861,7 +875,7 @@ pub async fn authenticate(
             match state.tokens.authenticate_credential(token.expose()).await {
                 Ok(Some(credential)) => {
                     let identity = credential.identity;
-                    // `T19.1`: an OIDC JWT reports `exp - now`, so the entry is clamped to the token's
+                    // An OIDC JWT reports `exp - now`, so the entry is clamped to the token's
                     // own remaining life and never outlives it.
                     let deadline = credential_deadline(credential.ttl);
                     state.identities.insert_with_deadline(
@@ -893,7 +907,7 @@ pub async fn authenticate(
                         request_id.as_deref(),
                         &path,
                         Some(&label),
-                        // Finding `N3`: claim-free wording. `"the bearer token ..."` made the audit
+                        // Claim-free wording. `"the bearer token..."` made the audit
                         // sanitizer redact the *word* "token" (it reads the word after `bearer` as
                         // an inline credential), so an auditor read `the bearer <redacted> was
                         // rejected` — a redaction that hid nothing and hid that it hid nothing.
@@ -905,12 +919,12 @@ pub async fn authenticate(
                 // needs it, and the client is told nothing it could use to probe the cluster or the
                 // IdP.
                 //
-                // `T19.1` finding `M2`: an IdP that cannot answer is **not** an attacker's token.
+                // An IdP that cannot answer is **not** an attacker's token.
                 // The OIDC authenticator reports that as `ApiError::Backend`, so it lands here — with
                 // a `warn!` naming the backend, the `authentication backend error` audit reason and
                 // the "try again" message — instead of in the `Ok(None)` arm, where a reviewer of the
                 // audit trail could not tell an outage from a forged token. The client's `401` shape
-                // is unchanged (the `T14.3` contract: a `401` never explains itself), and the
+                // is unchanged (the contract: a `401` never explains itself), and the
                 // backend's own message is never published.
                 Err(error) => {
                     tracing::warn!(
@@ -1000,7 +1014,7 @@ mod tests {
         assert!(!identity.in_group("platform-admins"));
     }
 
-    /// **Finding `P14-H1` + `T14.3`:** `--auth-policy` cannot be *typed* ambiguously — every
+    /// `--auth-policy` cannot be *typed* ambiguously — every
     /// documented spelling parses, a typo is refused instead of falling back to either the permissive
     /// policy or the lockdown, and whitespace from an env var is tolerated.
     #[test]
@@ -1018,7 +1032,7 @@ mod tests {
             "pass-through".parse::<AuthPolicy>(),
             Ok(AuthPolicy::PassThrough)
         );
-        // `T19.1`: the two OIDC policies are spelled exactly as the design document does.
+        // The two OIDC policies are spelled exactly as the design document does.
         assert_eq!("oidc".parse::<AuthPolicy>(), Ok(AuthPolicy::Oidc));
         assert_eq!(
             "token-review-or-oidc".parse::<AuthPolicy>(),
@@ -1075,7 +1089,7 @@ mod tests {
         assert!(AuthPolicy::TokenReviewOrOidc.requires_oidc());
     }
 
-    /// **Trap guard (finding `P14-H1`):** the pass-through policy is only "safe" on loopback, and
+    /// The pass-through policy is only "safe" on loopback, and
     /// that is a decision the binary can ask about instead of an assumption. Token-review and
     /// deny-all can never expose an unauthenticated API, whatever the bind.
     #[test]
@@ -1168,7 +1182,7 @@ mod tests {
         assert!(BearerToken::parse(&headers(&exact)).is_ok());
     }
 
-    /// **`T19.1` findings `M1`/`N3`:** every [`BearerError`] reason is *claim-free*, so the audit
+    /// Every [`BearerError`] reason is *claim-free*, so the audit
     /// sink stores it verbatim.
     ///
     /// The reasons reach an audit record through
@@ -1482,7 +1496,7 @@ mod tests {
         assert!(cache.get(&expired).is_none());
     }
 
-    /// **`T19.1` verification bullet 4:** an entry is evicted at the credential's own expiry, even when
+    /// An entry is evicted at the credential's own expiry, even when
     /// that is far shorter than the cache's 30 s window — a JWT with 5 s left is never served for 30 s.
     #[tokio::test(start_paused = true)]
     async fn a_cached_identity_never_outlives_the_credential_that_earned_it() {
@@ -1547,12 +1561,12 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // The middleware, end to end (findings `H2`, `H3`, `M2`)
+    // The middleware, end to end
     // -----------------------------------------------------------------------
 
     /// The audit reason a refused credential is recorded under, **verbatim**.
     ///
-    /// Finding `N3`: the reason is claim-free, so `sanitize_audit_reason` passes it through
+    /// The reason is claim-free, so `sanitize_audit_reason` passes it through
     /// unchanged and the assertion can be on the literal an auditor reads. That is asserted once,
     /// in [`the_rejected_credential_audit_reason_is_claim_free_and_not_redacted`]; the two
     /// middleware tests below use the constant so a reword fails in one place, not three.
@@ -1627,7 +1641,7 @@ mod tests {
     }
 
     /// A protected-route state wired to `tokens`, with an audit recorder so the *reason* a request
-    /// was refused is assertable (the `T19.1` `M2` distinction lives there, not in the `401`).
+    /// was refused is assertable (that distinction lives in the audit log, not in the `401`).
     fn bearer_state(tokens: &Arc<CountingAuthenticator>) -> (AppState, Arc<RecordingAuditSink>) {
         let recorder = Arc::new(RecordingAuditSink::new());
         let sink: Arc<dyn crate::audit::AuditSink> = Arc::clone(&recorder) as _;
@@ -1673,7 +1687,7 @@ mod tests {
         (status, reasons)
     }
 
-    /// **`T19.1` finding `H2` (the `T19.1` trap guard: "never cache negative auth failures").**
+    /// **Security invariant: never cache negative auth failures.**
     ///
     /// Two requests carrying the *same* bogus token must both be refused **and** both reach the
     /// authenticator: a negative result is never inserted into [`IdentityCache`], so an attacker
@@ -1711,7 +1725,7 @@ mod tests {
         );
     }
 
-    /// **`T19.1` finding `H3`.** The middleware must cache for the credential's **own** lifetime
+    /// The middleware must cache for the credential's **own** lifetime
     /// (`credential.ttl`, which is `exp - now` for an OIDC JWT), not for
     /// [`DEFAULT_IDENTITY_CACHE_TTL`]: a token with 1 s left is cached for 1 s, and the request two
     /// seconds later is verified again instead of being served an identity whose token has expired.
@@ -1782,9 +1796,9 @@ mod tests {
         assert_eq!(tokens.calls(), 2, "and it expires on its own schedule");
     }
 
-    /// **`T19.1` finding `M2`.** An IdP outage must be distinguishable from an attacker's token.
+    /// An IdP outage must be distinguishable from an attacker's token.
     ///
-    /// Both answer `401` to the client — a `401` never explains itself (`T14.3`) — but the audit
+    /// Both answer `401` to the client — a `401` never explains itself — but the audit
     /// trail and the log must not call an outage "the presented credential was rejected": the outage
     /// lands in the backend-error arm (`authentication backend error`, fingerprint-only) while a
     /// forged token lands in the rejected-credential arm. The raw backend message is never recorded.
@@ -1823,7 +1837,7 @@ mod tests {
         );
     }
 
-    /// **`T19.1` finding `N3`:** the audit reason a refused credential is recorded under is
+    /// The audit reason a refused credential is recorded under is
     /// claim-free, so an auditor reads a sentence rather than a redaction.
     ///
     /// The literal is asserted here (never derived from `sanitize_audit_reason`, which would agree

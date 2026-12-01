@@ -1,6 +1,20 @@
-//! Opt-in, label-scoped `PartialObjectMetadata` drift watcher (`T18.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Opt-in, label-scoped `PartialObjectMetadata` drift watcher.
 //!
-//! Under Model 1 (ADR-004) an out-of-band `kubectl edit` / `kubectl delete` waits up to
+//! Under Model 1 (on-demand scoped reconciliation) an out-of-band `kubectl edit` / `kubectl delete` waits up to
 //! `spec.requeueAfterSeconds` (default `180s`) before FerrisCD notices it. This module adds an
 //! **opt-in trigger source**: a metadata-only watch of the kinds the fleet actually owns, which
 //! enqueues a reconcile as soon as something outside FerrisCD touches one of our objects.
@@ -26,8 +40,8 @@
 //!
 //! `metadata_watcher` asks the API server for `application/json;as=PartialObjectMetadata`, so the
 //! response carries `metadata` and nothing else: no `.spec`, no `.status`, and therefore **no
-//! `Secret.data`** byte ever crosses the wire or reaches this process (trap guard). The
-//! `ferriscd.io/managed-by=ferriscd` selector (`T18.1`) is what keeps the watch from streaming every
+//! `Secret.data`** byte ever crosses the wire or reaches this process. The
+//! `ferriscd.io/managed-by=ferriscd` selector is what keeps the watch from streaming every
 //! object in the cluster: the API server filters, this process never sees a foreign object.
 //!
 //! # The `SelfEchoCache` is what stops the feedback loop
@@ -62,7 +76,7 @@
 //!
 //! # Deviation from the roadmap wording: `metadata_watcher` is deprecated in `kube 5.1`
 //!
-//! `T18.2` says "use `kube::runtime::watcher::metadata_watcher`". In `kube 5.1` that helper is
+//! says "use `kube::runtime::watcher::metadata_watcher`". In `kube 5.1` that helper is
 //! **deprecated**: it still works, but it is a thin wrapper that builds exactly the `Api` below.
 //! The supported spelling is `Api::<PartialObjectMeta<DynamicObject>>::all_with(client,
 //! &api_resource)` (whose `Resource::metadata_api()` is `true`, so every request carries
@@ -160,8 +174,8 @@ pub const DRIFT_WATCHER_KINDS_ENV: &str = "FERRISCD_DRIFT_WATCHER_KINDS";
 
 /// The server-side label selector every drift watch uses.
 ///
-/// `ferriscd.io/managed-by=ferriscd` is stamped by `T18.1`; selecting on it is what keeps the watch
-/// from carrying foreign objects. Annotations cannot be selected on, which is why `T18.1` added a
+/// `ferriscd.io/managed-by=ferriscd` is stamped by the ownership labeler; selecting on it keeps the watch
+/// from carrying foreign objects. Annotations cannot be selected on, which is why FerrisCD stamps a
 /// label at all.
 #[must_use]
 pub fn label_selector() -> String {
@@ -335,7 +349,7 @@ impl DriftKindFilter {
 /// constant so the unit tests can drive the state machine with an injected clock and no real waits.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DriftWatcherConfig {
-    /// Whether the watcher (and the `T18.1` label stamping that feeds it) is on.
+    /// Whether the watcher (and the label stamping that feeds it) is on.
     pub enabled: bool,
     /// Which `group`/`kind` pairs may be watched.
     pub kinds: DriftKindFilter,
@@ -449,7 +463,7 @@ impl DriftWatcherConfig {
 pub struct MetadataObservation<'a> {
     /// The cluster the event came from (`in-cluster`, or a registered remote).
     ///
-    /// Part of the echo identity (finding M-1): two clusters can hold the *same* GKNN, and a write
+    /// Part of the echo identity: two clusters can hold the *same* GKNN, and a write
     /// FerrisCD made in one of them says nothing about an event in the other.
     pub cluster: &'a str,
     /// Version-agnostic identity of the observed object.
@@ -500,7 +514,7 @@ struct EchoEntry {
 
 /// The identity of one recorded echo: **the destination cluster and the object's GKNN**.
 ///
-/// The cluster is part of the key (finding M-1): `ResourceKey` is version-agnostic and
+/// The cluster is part of the key: `ResourceKey` is version-agnostic and
 /// cluster-agnostic, so without it a prune marker recorded while pruning `team-a/settings` in
 /// cluster A would suppress the `Delete` of `team-a/settings` in cluster B within the TTL — hiding a
 /// real out-of-band delete in a cluster FerrisCD never touched.
@@ -550,7 +564,7 @@ impl EchoKey {
 /// Only [`SelfEchoCache::record_prune`] (recorded by every delete FerrisCD itself issues) is
 /// evidence, and a matching version without a marker therefore triggers.
 ///
-/// # Why a marker is one-shot (finding M-2)
+/// # Why a marker is one-shot
 ///
 /// A marker is consumed by the event it suppresses: the moment it does its job it is removed, so it
 /// can never suppress a *second* `Delete` for the same key. One object is created, deleted and
@@ -558,7 +572,7 @@ impl EchoKey {
 /// durable marker would silently absorb the external delete that follows — the one event the
 /// marker exists to be distinguished from.
 ///
-/// One-shot is not the same as *consumed promptly* (finding M-2 residual): a marker whose own
+/// One-shot is not the same as *consumed promptly* (residual): a marker whose own
 /// `Delete` never arrives — the object was already gone (`AlreadyGone`), the watch was down when the
 /// event happened, or the event was dropped — simply sits until the TTL expires, and during that
 /// remaining window it can suppress **one** external `Delete` of that key (for instance the delete
@@ -635,7 +649,7 @@ impl SelfEchoCache {
     /// Records the object the API server returned from a Server-Side Apply.
     ///
     /// `cluster` is the **destination** cluster the write went to (`spec.destination.cluster`), and
-    /// is part of the entry's identity (finding M-1).
+    /// is part of the entry's identity.
     pub fn record_apply(
         &self,
         cluster: &str,
@@ -667,13 +681,13 @@ impl SelfEchoCache {
     ///
     /// This marker is the *only* thing that suppresses a `Delete` watch event: the event carries the
     /// object's last written resource version, which cannot distinguish "we deleted what we wrote"
-    /// from "somebody deleted it after we wrote it" (finding C1). Callers therefore record it on
+    /// from "somebody deleted it after we wrote it". Callers therefore record it on
     /// every delete FerrisCD issues — `Pruner::prune` and `Replace=true` (which deletes before it
     /// re-applies), both including a delete the API server answered with `404`/`410`
     /// (`AlreadyGone`: FerrisCD did issue that delete, it just found nothing left to remove) — and
     /// never on a delete FerrisCD did not attempt.
     ///
-    /// The marker suppresses exactly **one** event (finding M-2): see the type documentation.
+    /// The marker suppresses exactly **one** event: see the type documentation.
     pub fn record_prune(&self, cluster: &str, key: &ResourceKey, now: Instant) {
         self.insert(
             EchoKey::new(cluster, key),
@@ -753,9 +767,9 @@ impl SelfEchoCache {
 
     /// Returns why `observation` is FerrisCD's own write, or `None` when it is a real change.
     ///
-    /// The lookup is by `(observation.cluster, observation.key)` (finding M-1), so a record made
+    /// The lookup is by `(observation.cluster, observation.key)`, so a record made
     /// against one cluster is invisible to an event from another. A suppressed **`Delete`** marker is
-    /// consumed by this call (finding M-2), so it can never suppress a later external delete.
+    /// consumed by this call, so it can never suppress a later external delete.
     ///
     /// Expired entries are treated as absent **and** removed here, so a long-idle process does not
     /// accumulate dead records between sweeps.
@@ -776,13 +790,13 @@ impl SelfEchoCache {
             return None;
         }
         if observation.deleted {
-            // Finding C1: a `Delete` event repeats the object's **last written** resource
+            // A `Delete` event repeats the object's **last written** resource
             // version, so a matching version is not evidence that the delete was ours — an
             // external `kubectl delete` of an object we just applied carries exactly that
             // version, and suppressing it would hide the drift forever (nothing later corrects
             // a deleted object). Only a prune marker proves FerrisCD issued the delete.
             //
-            // Finding M-2: the marker is one-shot. It is removed as it fires, so a prune followed
+            // The marker is one-shot. It is removed as it fires, so a prune followed
             // by a re-create (a `Replace`, a re-add to Git) cannot leave a durable marker behind
             // that would absorb the *next*, external delete of the same key.
             if !state.entries.get(&key)?.pruned {
@@ -810,7 +824,7 @@ impl SelfEchoCache {
                 _ => None,
             },
         };
-        // Finding M3: refresh the baseline of a `/status`-only write. Without this a long-lived
+        // Refresh the baseline of a `/status`-only write. Without this a long-lived
         // object whose status churns would lose its entry to the TTL and then trigger on the
         // next status-only event — a spurious reconcile per TTL, on the busiest objects we have.
         if suppressed == Some(SelfEcho::UnchangedGeneration)
@@ -1005,7 +1019,7 @@ impl AppHashIndex {
 pub struct ObservedResource {
     /// The cluster the object was observed in (`WatchTarget::cluster`).
     ///
-    /// Part of the echo lookup key (finding M-1): the same GKNN exists in every cluster, so an echo
+    /// Part of the echo lookup key: the same GKNN exists in every cluster, so an echo
     /// FerrisCD recorded against one destination must never suppress an event from another.
     pub cluster: String,
     /// Version-agnostic GKNN identity (`group`/`kind` come from the watch's `ApiResource`).
@@ -1198,7 +1212,7 @@ impl DriftRouter {
     ///
     /// The result is a *candidate* set: whether each one is really enqueued depends on the governed
     /// channel (a full queue drops it), so `ferriscd_drift_watcher_triggers_total` is incremented by
-    /// [`DriftTriggerChannels::try_send`] and not here (finding M2).
+    /// [`DriftTriggerChannels::try_send`] and not here.
     pub fn take_due(&mut self, now: Instant) -> Vec<reflector::ObjectRef<Application>> {
         self.debouncer.take_due(now)
     }
@@ -1254,7 +1268,7 @@ struct ScopeTrigger {
 /// A trigger for `Application` `ns/name` goes to the scope that watches `ns`, or to the
 /// cluster-wide (`*`) scope when that is the configured one; anything else is reported as
 /// [`TriggerDelivery::NoScope`] rather than silently reconciled by the wrong controller. Sending is
-/// `try_send` only — a full queue must never stall a watch stream (trap guard).
+/// `try_send` only — a full queue must never stall a watch stream.
 #[derive(Clone, Debug)]
 pub struct DriftTriggerChannels {
     scopes: Vec<ScopeTrigger>,
@@ -1324,7 +1338,7 @@ impl DriftTriggerChannels {
     ///
     /// This is the only place `ferriscd_drift_watcher_triggers_total` moves, so the counter means
     /// exactly "reconciles a drift trigger enqueued" — a trigger the bounded queue refused is
-    /// counted as `dropped` instead, never as a trigger (finding M2).
+    /// counted as `dropped` instead, never as a trigger.
     pub fn try_send(&self, app: &reflector::ObjectRef<Application>) -> TriggerDelivery {
         let delivery = self.deliver(app);
         if let Some(metrics) = &self.metrics {
@@ -1451,7 +1465,7 @@ impl DriftFallbackReason {
 ///
 /// `cluster` is the cluster this stream watches ([`WatchTarget::cluster`]); every observation is
 /// tagged with it so the echo lookup only ever matches a write made against the same cluster
-/// (finding M-1).
+/// .
 pub async fn drive_metadata_stream<S, C>(
     stream: S,
     router: &Mutex<DriftRouter>,
@@ -1589,7 +1603,7 @@ where
     // deterministically.
     let mut seen: BTreeMap<(String, String, String), BTreeSet<String>> = BTreeMap::new();
     for (cluster, inventory) in apps {
-        // Finding M: `spec.destination.cluster` is **trimmed** everywhere else — `sync.rs` trims it
+        // `spec.destination.cluster` is **trimmed** everywhere else — `sync.rs` trims it
         // before the project policy sees it and `ClusterManager::get` trims it before the handle
         // lookup — so `"  in-cluster  "` and `"in-cluster"` are the same cluster. Planning under the
         // raw spelling would put a request in the plan that `watch_keys` can never match against the
@@ -1658,7 +1672,7 @@ fn watch_keys(plan: &WatchPlan, addressable: &BTreeSet<String>) -> BTreeSet<(Str
 
 /// Whether a resolved target may be spawned, i.e. whether it is in the current `wanted` set.
 ///
-/// The supervisor's last gate before it starts a task (finding M): cancelling is driven by
+/// The supervisor's last gate before it starts a task: cancelling is driven by
 /// `running.retain(|key, _| wanted.contains(key))`, so spawning anything `wanted` does not hold
 /// guarantees the very next refresh cancels it — the spawn/cancel cycle a padded
 /// `spec.destination.cluster` used to produce. Both sides are keyed by the same `(cluster,
@@ -1871,7 +1885,7 @@ impl DriftWatcher {
     /// a watch whose target did not change is left completely alone. Leaving it alone is not an
     /// optimisation: rebuilding it would throw away its [`FallbackState`], so a kind the API server
     /// refuses (`403`) would retry — and log, and count — on every 30 s refresh instead of once per
-    /// [`FALLBACK_COOLDOWN`], and every watch would re-list its whole kind for nothing (finding C2).
+    /// [`FALLBACK_COOLDOWN`], and every watch would re-list its whole kind for nothing.
     ///
     /// A watch that parked on a permanent failure is *not* respawned until its cooldown expires; the
     /// parking state survives a respawn (a rebuilt cluster client, a new served version), so the
@@ -1897,7 +1911,7 @@ impl DriftWatcher {
         // Bumped on `Added`/`Rebuilt`/`Removed`: a cluster whose client was rebuilt must be watched
         // through a new stream, and nothing else may be touched.
         //
-        // Finding N-2: an entry is never dropped again, so the map holds one `u64` per cluster name
+        // An entry is never dropped again, so the map holds one `u64` per cluster name
         // the registry has *ever* reported — bounded by the number of registrations an operator
         // created, not by the fleet, so it is left alone rather than rebuilt per refresh.
         let mut epochs: BTreeMap<String, u64> = BTreeMap::new();
@@ -1965,7 +1979,7 @@ impl DriftWatcher {
             }
             for target in targets {
                 let key = (target.cluster.clone(), target.group_kind());
-                // Finding M: `wanted` is **authoritative** for spawning. It is the only set that is
+                // `wanted` is **authoritative** for spawning. It is the only set that is
                 // checked against the registry's live `names()`, so a target the plan resolved under
                 // a spelling (or a cluster) `wanted` does not hold must not start a task: the next
                 // refresh would cancel it again, and the pair would be rebuilt on every refresh
@@ -2054,7 +2068,7 @@ impl DriftWatcher {
             if let Some(metrics) = &self.metrics {
                 // Only a streaming task is an active watch: a parked or restart-delayed one is not.
                 //
-                // Finding N-3: the gauge is *sampled* here, at the end of a refresh iteration (one
+                // The gauge is *sampled* here, at the end of a refresh iteration (one
                 // per lifecycle event or per `WATCH_REFRESH_INTERVAL`). A task that starts or dies in
                 // between is reflected on the next refresh, so the gauge may lag by up to one refresh
                 // interval. It is a capacity signal, never a per-event counter, so it is deliberately
@@ -2148,7 +2162,7 @@ pub(crate) enum WatchDisposition {
     Spawn,
 }
 
-/// Decides whether one resolved target needs a new watch task (`T18.2` finding C2).
+/// Decides whether one resolved target needs a new watch task.
 ///
 /// Pure and clock-injected, so the regression it prevents is provable without a cluster: the
 /// supervisor must return [`WatchDisposition::Keep`] for an unchanged target (otherwise every 30 s
@@ -2235,7 +2249,7 @@ pub enum WatchStep {
 
 /// Records a permanent watch failure and parks the watch.
 ///
-/// This is the whole fallback contract in one synchronous, clock-injected function, so the `T18.2`
+/// This is the whole fallback contract in one synchronous, clock-injected function, so the
 /// acceptance criterion ("`403` falls back cleanly and increments the metric, without a panic and
 /// without marking anything unhealthy") is provable without a cluster and without a sleep:
 ///
@@ -2260,7 +2274,7 @@ pub fn record_fallback(
 
 /// The metadata-only, label-scoped watch stream of one resolved target.
 ///
-/// This is the **only** place a drift watch is built, so the `T18.2` trap guards are provable at the
+/// This is the **only** place a drift watch is built, so the scope invariants are provable at the
 /// wire instead of inferred from a helper:
 ///
 /// * `Api<PartialObjectMeta<DynamicObject>>` — `Resource::metadata_api()` is `true` for
@@ -2280,7 +2294,7 @@ fn metadata_watch_stream(
     watcher::watcher(api, watcher::Config::default().labels(&label_selector()))
 }
 
-/// Everything one watch task owns for its lifetime (`T18.2` finding C2).
+/// Everything one watch task owns for its lifetime.
 ///
 /// `state` is shared with the supervisor: parking survives a respawn (a rebuilt cluster client, a
 /// new served version) instead of resetting the cooldown, and `active` tells the supervisor whether
@@ -2405,7 +2419,7 @@ mod tests {
 
     /// The cluster every single-cluster fixture below lives in.
     ///
-    /// The cluster dimension is exercised explicitly by the finding M-1 tests, which pass other
+    /// The cluster dimension is exercised explicitly by the tests, which pass other
     /// names; everything else uses the destination a default `Application` has.
     const CLUSTER: &str = "in-cluster";
 
@@ -2418,7 +2432,7 @@ mod tests {
         ObservedResource::from_metadata(CLUSTER, api_resource, metadata, deleted)
     }
 
-    /// The real `T18.1` label value of `team-a/payments` (the test's owning Application).
+    /// The real label value of `team-a/payments` (the test's owning Application).
     fn hash_a() -> String {
         ferriscd_engine::inventory::app_hash("team-a", "payments")
     }
@@ -2692,7 +2706,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard:** the echo cache expires (TTL) and is bounded (cap). An expired entry is not
+    /// The echo cache expires (TTL) and is bounded (cap). An expired entry is not
     /// evidence of anything — the event triggers and the entry is evicted — and a burst of writes
     /// beyond the cap evicts the oldest instead of growing without bound.
     #[test]
@@ -2779,7 +2793,7 @@ mod tests {
         );
     }
 
-    /// **Finding C1:** a *recorded prune* suppresses the `Delete` event FerrisCD caused itself.
+    /// A *recorded prune* suppresses the `Delete` event FerrisCD caused itself.
     #[test]
     fn a_recorded_prune_suppresses_the_delete_event_it_caused() {
         let config = DriftWatcherConfig::from_flag(true);
@@ -2809,7 +2823,7 @@ mod tests {
         assert_eq!(router.pending(), 0, "a suppressed prune arms nothing");
     }
 
-    /// **Finding C1 (the regression this test exists for):** a `Delete` event repeats the object's
+    /// A `Delete` event repeats the object's
     /// **last written** resource version, so a delete of an object FerrisCD *just applied* looks
     /// exactly like the echo of our own write.
     ///
@@ -2889,7 +2903,7 @@ mod tests {
         );
     }
 
-    /// **Finding M-1:** the echo record is keyed by `(destination cluster, GKNN)`, so a prune marker
+    /// The echo record is keyed by `(destination cluster, GKNN)`, so a prune marker
     /// or an apply echo recorded for cluster A never suppresses an event from cluster B.
     ///
     /// `ResourceKey` is deliberately version-agnostic (that is what keeps an API upgrade from
@@ -2935,7 +2949,7 @@ mod tests {
             vec![app_ref("team-a", "payments")],
             "the out-of-band delete in cluster B must reach its Application"
         );
-        // …and the cross-cluster event did not consume A's one-shot marker (finding M-2): the
+        // …and the cross-cluster event did not consume A's one-shot marker: the
         // delete FerrisCD itself issued in A is still recognised as ours.
         assert_eq!(
             router.handle(&in_cluster(CLUSTER_A, &configmap_api, &settings, true), now),
@@ -3005,7 +3019,7 @@ mod tests {
         );
     }
 
-    /// **Finding M (the echo half):** record and lookup agree on the cluster **spelling**.
+    /// Record and lookup agree on the cluster **spelling**.
     ///
     /// `SyncExecutor` records whatever `spec.destination.cluster` literally says, while the watch
     /// gets its cluster from a plan that is trimmed (and from `ClusterManager::get`, which trims
@@ -3062,7 +3076,7 @@ mod tests {
         );
     }
 
-    /// **Finding M-2:** a prune marker suppresses exactly **one** `Delete` event.
+    /// A prune marker suppresses exactly **one** `Delete` event.
     ///
     /// A marker that survived its own event would absorb the *next* delete of the same key — which
     /// is the one it must never hide: the object is pruned, re-added to Git, re-created and then
@@ -3132,7 +3146,7 @@ mod tests {
         );
     }
 
-    /// **Finding M3:** a suppressed `/status`-only event also refreshes the baseline, so a
+    /// A suppressed `/status`-only event also refreshes the baseline, so a
     /// long-lived object whose status churns never loses its entry to the TTL (which would make the
     /// next status-only event trigger a spurious reconcile).
     #[test]
@@ -3185,7 +3199,7 @@ mod tests {
         );
     }
 
-    /// **Finding M1:** the sweep is amortized — expired entries are *not* reclaimed by every write
+    /// The sweep is amortized — expired entries are *not* reclaimed by every write
     /// (that would be an `O(n)` pass on the sync path), but the cache never exceeds its cap and a
     /// full sweep does reclaim them.
     #[test]
@@ -3348,7 +3362,7 @@ mod tests {
     }
 
     /// The app-hash index is built from the `Application`s this replica watches: `ns-a/app` and
-    /// `ns-b/app` (`T18.1`'s finding M5) resolve to different entries.
+    /// `ns-b/app` resolve to different entries.
     #[test]
     fn the_app_hash_index_keeps_namespaces_apart() {
         let mut index = AppHashIndex::new();
@@ -3368,7 +3382,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard:** a saturated trigger channel must not block the watch loop. `try_send` reports
+    /// A saturated trigger channel must not block the watch loop. `try_send` reports
     /// `Full` synchronously, the trigger is dropped, and the periodic reconcile still converges the
     /// `Application`.
     #[test]
@@ -3409,11 +3423,11 @@ mod tests {
             body.contains("ferriscd_drift_watcher_events_total{outcome=\"dropped\"} 2"),
             "both drops must be counted, distinctly from 'ignored': {body}"
         );
-        // **Finding M2:** the trigger counter tracks what the controller actually received, so the
+        // The trigger counter tracks what the controller actually received, so the
         // two dropped deliveries must not inflate it.
         assert!(
             body.contains("ferriscd_drift_watcher_triggers_total 1"),
-            "only an enqueued trigger counts (finding M2): {body}"
+            "only an enqueued trigger counts: {body}"
         );
     }
 
@@ -3647,7 +3661,7 @@ mod tests {
 
         // **No `Ready=False`:** the fallback touches nothing but its own metric and parking state.
         // Readiness is captured before and after on purpose, so a future change that starts marking
-        // the control plane unhealthy here fails this test. All three `T17.1` startup gates are
+        // the control plane unhealthy here fails this test. All three startup gates are
         // satisfied first, so the baseline really is "ready" and the comparison is meaningful.
         let readiness = crate::ControlPlaneReadiness::new();
         readiness.mark_controllers_ready();
@@ -3937,7 +3951,7 @@ mod tests {
         assert_eq!(capped.capped.get("edge"), None);
     }
 
-    /// **`T18.1` `names()` resync:** a plan that still names a cluster the registry no longer serves
+    /// **`names` resync:** a plan that still names a cluster the registry no longer serves
     /// must not keep that watch alive, which is the case a **lagged** `ClusterLifecycleEvent`
     /// subscriber would otherwise miss (the `Application` pointing at the revoked cluster keeps the
     /// request in the plan forever).
@@ -3979,7 +3993,7 @@ mod tests {
         );
     }
 
-    /// **Finding M:** a padded `spec.destination.cluster` is the same cluster everywhere else
+    /// A padded `spec.destination.cluster` is the same cluster everywhere else
     /// (`sync.rs::the_destination_cluster_is_normalized_consistently` pins that), so the plan must
     /// name it the one way `wanted` and the echo record can match. Planned under the raw spelling,
     /// `watch_keys` filters the request out (the registry's `names()` never carries padding) while
@@ -4119,7 +4133,7 @@ mod tests {
         assert_eq!(clamped.max_debounce, Duration::from_secs(5));
     }
 
-    /// The label selector is the `T18.1` managed-by pair, built from the shared constants (so it can
+    /// The label selector is the managed-by pair, built from the shared constants (so it can
     /// never drift from what is stamped).
     #[test]
     fn the_label_selector_matches_the_stamped_label() {
@@ -4134,7 +4148,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard:** an observation keeps metadata only. The type is the proof: there is no place
+    /// An observation keeps metadata only. The type is the proof: there is no place
     /// on it for a body, a spec, a status or a `Secret.data` payload.
     #[test]
     fn an_observation_never_carries_a_body() {
@@ -4204,10 +4218,10 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Finding M2: the trigger counter tracks deliveries, not candidates
+    // The trigger counter tracks deliveries, not candidates
     // ------------------------------------------------------------------
 
-    /// **Finding M2:** expiring a debounce entry *candidates* a reconcile; only a scope that accepts
+    /// Expiring a debounce entry *candidates* a reconcile; only a scope that accepts
     /// it counts as a trigger. Otherwise a saturated queue would report work the controller never
     /// received.
     #[test]
@@ -4249,7 +4263,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Finding C2: the supervisor keeps unchanged watches, and the gauge is honest
+    // The supervisor keeps unchanged watches, and the gauge is honest
     // ------------------------------------------------------------------
 
     /// A `kube::Client` that never dials out, for the supervisor's `WatchTarget` fixtures.
@@ -4291,7 +4305,7 @@ mod tests {
         }
     }
 
-    /// **Finding C2 (the main regression):** a refresh that resolves the same target must leave the
+    /// A refresh that resolves the same target must leave the
     /// running watch completely alone.
     ///
     /// The previous supervisor cancelled and respawned every watch on every 30 s tick. That
@@ -4326,7 +4340,7 @@ mod tests {
         );
     }
 
-    /// **Finding C2 (the other half):** a parked watch is not respawned until its cooldown expires,
+    /// A parked watch is not respawned until its cooldown expires,
     /// and the cooldown survives a target change — a new client is no evidence that RBAC changed.
     #[tokio::test]
     async fn a_parked_watch_is_not_respawned_until_its_cooldown_expires() {
@@ -4364,7 +4378,7 @@ mod tests {
         );
     }
 
-    /// **Finding C2 (the gauge):** `ferriscd_drift_watcher_active_watches` counts streams that are
+    /// `ferriscd_drift_watcher_active_watches` counts streams that are
     /// actually running, never a parked or restart-delayed task.
     #[tokio::test]
     async fn the_active_watch_gauge_counts_only_streaming_watches() {
@@ -4397,7 +4411,7 @@ mod tests {
         );
     }
 
-    /// **Finding C2 (logging):** the cap and GKNN warnings are emitted once per *change*, not once
+    /// The cap and GKNN warnings are emitted once per *change*, not once
     /// per 30 s refresh, and the recovery is announced too.
     #[test]
     fn plan_diagnostics_are_logged_once_per_change() {
@@ -4468,7 +4482,7 @@ mod tests {
         .expect("the fixture serializes")
     }
 
-    /// **Finding H2 (wire level):** the *production* watch builder asks for metadata only and for
+    /// The *production* watch builder asks for metadata only and for
     /// the `ferriscd.io/managed-by=ferriscd` selector, on **both** the list and the watch request.
     ///
     /// This is asserted against the real requests a mock API server receives, not against the shape

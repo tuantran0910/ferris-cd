@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Deterministic `CustomResourceDefinition` manifest generation.
 //!
 //! The CRD YAML under `deploy/crds/` is a build artifact of this crate: it is generated
@@ -48,7 +62,7 @@ pub const APPLICATION_CRD_HEADER: &str = "\
 /// File name of the generated `ApplicationSet` CRD.
 pub const APPLICATIONSET_CRD_FILE_NAME: &str = "applicationsets.ferriscd.io.yaml";
 
-/// CEL rule (`T18.3`): exactly one of `spec.source.git` / `spec.source.oci`.
+/// CEL rule: exactly one of `spec.source.git` / `spec.source.oci`.
 ///
 /// The rule is written in the same shape as [`crate::SpecValidationError::MissingSource`] /
 /// [`crate::SpecValidationError::AmbiguousSource`], so the API server's `422` and the offline
@@ -64,7 +78,7 @@ pub const SOURCE_EXCLUSIVE_RULE: &str = "(has(self.git) && self.git != null && !
 pub const SOURCE_EXCLUSIVE_MESSAGE: &str =
     "exactly one of spec.source.git or spec.source.oci must be specified";
 
-/// CEL rule (`T18.3`, corrected in `T18.4`): an OCI reference must be immutable (`tag` or `digest`).
+/// CEL rule: an OCI reference must be immutable (`tag` or `digest`).
 ///
 /// Null-aware for the same reason as [`SOURCE_EXCLUSIVE_RULE`]: `oci: {tag: null}` is "no tag" to
 /// `OciSourceSpec::validate`, so it must be "no tag" here too — `self.?tag.hasValue()` is exactly
@@ -76,7 +90,7 @@ pub const SOURCE_EXCLUSIVE_MESSAGE: &str =
 /// `self.tag` as `string` and `self.tag != null` is a static error
 /// (`found no matching overload for '_!=_' applied to '(string, null)'`). The API server rejected
 /// the whole CRD with that rule, so **no cluster could install `applications.ferriscd.io`** — the
-/// `T18.4` live suite caught it (`kubectl apply -f deploy/crds` failed at admission of the CRD
+/// live suite caught it (`kubectl apply -f deploy/crds` failed at admission of the CRD
 /// itself). The object-typed arms of [`SOURCE_EXCLUSIVE_RULE`] are unaffected, because a nullable
 /// object is compared as `dyn`/map rather than as a scalar.
 ///
@@ -88,7 +102,7 @@ pub const OCI_REFERENCE_RULE: &str = "self.?tag.hasValue() || self.?digest.hasVa
 pub const OCI_REFERENCE_MESSAGE: &str =
     "at least one of spec.source.oci.tag or spec.source.oci.digest must be specified";
 
-/// CEL rule (`T20.1`): exactly one of `spec.source` / `spec.sources`.
+/// CEL rule: exactly one of `spec.source` / `spec.sources`.
 ///
 /// Mirrors [`crate::SpecValidationError::MissingSourceDeclaration`] and
 /// [`crate::SpecValidationError::ConflictingSourceDeclaration`]. The two arms are spelled
@@ -110,7 +124,7 @@ pub const SOURCE_DECLARATION_RULE: &str = "(has(self.source) && self.source != n
 pub const SOURCE_DECLARATION_MESSAGE: &str =
     "exactly one of spec.source or spec.sources must be specified";
 
-/// CEL rule (`T20.1`): `spec.sources` is capped at [`crate::MAX_SOURCES`] entries.
+/// CEL rule: `spec.sources` is capped at [`crate::MAX_SOURCES`] entries.
 ///
 /// The offline half is [`crate::SpecValidationError::TooManySources`]; both are required by the
 /// roadmap ("Cap `spec.sources.len() <= 16` (CRD validation)"), because the controller's
@@ -120,7 +134,7 @@ pub const SOURCES_LIMIT_RULE: &str = "!self.?sources.hasValue() || size(self.sou
 /// Message reported when [`SOURCES_LIMIT_RULE`] fails.
 pub const SOURCES_LIMIT_MESSAGE: &str = "spec.sources must contain at most 16 entries";
 
-/// CEL rule (`T20.1`): every `spec.sources` entry sets exactly one of `git` / `oci`.
+/// CEL rule: every `spec.sources` entry sets exactly one of `git` / `oci`.
 ///
 /// The per-entry arm of [`SOURCE_EXCLUSIVE_RULE`], lifted with CEL's `all()` macro over the list.
 /// Mirrors [`crate::SpecValidationError::MissingMultiSourceReference`] and
@@ -131,7 +145,7 @@ pub const MULTI_SOURCE_EXCLUSIVE_RULE: &str = "!self.?sources.hasValue() || self
 pub const MULTI_SOURCE_EXCLUSIVE_MESSAGE: &str =
     "each spec.sources entry must set exactly one of git or oci";
 
-/// CEL rule (`T20.3`): no two `spec.syncPolicy.metricGates` entries guard the same wave.
+/// CEL rule: no two `spec.syncPolicy.metricGates` entries guard the same wave.
 ///
 /// Two gates on one boundary would leave one of them silently unevaluated — `gate_after_wave` picks
 /// the first match — so "which sample decides this promotion" would be ambiguous. The rule is the
@@ -145,9 +159,9 @@ pub const METRIC_GATES_UNIQUE_WAVE_RULE: &str =
 pub const METRIC_GATES_UNIQUE_WAVE_MESSAGE: &str =
     "each spec.syncPolicy.metricGates entry must guard a distinct afterWave";
 
-/// CEL rule (`T20.3`): a metric-gate `provider` is a `ConfigMap` key, never a URL.
+/// CEL rule: a metric-gate `provider` is a `ConfigMap` key, never a URL.
 ///
-/// The `T20.3` SSRF trap guard restated at admission time: `provider` names an entry of the
+/// the SSRF guard restated at admission time: `provider` names an entry of the
 /// admin-authored `ConfigMap/ferriscd-metrics-providers-cm`, so a value shaped like `scheme://…` is
 /// refused before it is ever stored. `provider` is a required, non-nullable string, so the field is
 /// addressed directly (no optional chaining); the check is a plain `contains`, which Kubernetes CEL
@@ -201,7 +215,7 @@ pub enum CrdGenerationError {
 
 /// Returns the generated `Application` CRD object.
 ///
-/// The `CustomResource` derive cannot express `x-kubernetes-validations`, so the two `T18.3` CEL
+/// The `CustomResource` derive cannot express `x-kubernetes-validations`, so the two CEL
 /// rules are injected here — on the **typed** CRD rather than on the rendered YAML, so anything
 /// that applies [`application_crd`] (installers, live tests) gets the same rules the committed
 /// manifest carries.
@@ -212,7 +226,7 @@ pub fn application_crd() -> CustomResourceDefinition {
     crd
 }
 
-/// Injects the `T18.3`/`T20.1` CEL rules into the `spec` and `spec.source` schemas.
+/// Injects the / CEL rules into the `spec` and `spec.source` schemas.
 ///
 /// Idempotent: the rules are *set*, not appended, so regenerating an already-injected CRD cannot
 /// duplicate them (the drift check compares rendered bytes, and a duplicated rule would show up as
@@ -229,7 +243,7 @@ fn inject_validation_rules(crd: &mut CustomResourceDefinition) {
         let Some(spec) = field_mut(schema, "spec") else {
             continue;
         };
-        // `T20.1`: the spec-level rules are a fixed, ordered triple, re-set on every run.
+        // The spec-level rules are a fixed, ordered triple, re-set on every run.
         set_rule_list(
             spec,
             &[
@@ -238,7 +252,7 @@ fn inject_validation_rules(crd: &mut CustomResourceDefinition) {
                 (MULTI_SOURCE_EXCLUSIVE_RULE, MULTI_SOURCE_EXCLUSIVE_MESSAGE),
             ],
         );
-        // `T20.3`: the metric gates carry the server-side twin of `ApplicationSpec::validate`'s
+        // The metric gates carry the server-side twin of `ApplicationSpec::validate`'s
         // duplicate-wave refusal and the SSRF guard on `provider`. Both live on the **array**, so a
         // stored object the API server accepted always has two distinct boundaries and no URL.
         if let Some(sync_policy) = field_mut(spec, "syncPolicy")
@@ -419,7 +433,7 @@ mod tests {
         assert!(version.served);
         assert!(version.storage);
 
-        // Trap T2: the status subresource must be enabled, otherwise `patch_status`
+        // The status subresource must be enabled, otherwise `patch_status`
         // silently rewrites the whole object (and bumps `metadata.generation`).
         let subresources = version
             .subresources
@@ -480,7 +494,7 @@ mod tests {
         }
     }
 
-    /// **Acceptance criterion (`T18.3`).** The rendered `Application` CRD carries both CEL rules,
+    /// **Acceptance criterion.** The rendered `Application` CRD carries both CEL rules,
     /// exactly once each, with the Kubernetes spellings — and the `required` list no longer pins
     /// `source.git`, which is what makes the schema evolution non-breaking for stored objects.
     #[test]
@@ -508,7 +522,7 @@ mod tests {
             oci_rules[0]["message"],
             serde_json::json!(OCI_REFERENCE_MESSAGE)
         );
-        // `T18.4` regression guard. `tag`/`digest` are `nullable: true` **strings**, so CEL types
+        // regression guard. `tag`/`digest` are `nullable: true` **strings**, so CEL types
         // them as `string` and `self.tag != null` is a *static* error — the API server then refuses
         // the whole CRD, which is exactly what happened before this guard existed: no cluster could
         // install `applications.ferriscd.io`. Only the optional-chaining form is installable.
@@ -569,7 +583,7 @@ mod tests {
         );
     }
 
-    /// `T20.3` finding M3: the rendered CRD carries the metric-gate CEL rules (duplicate `afterWave`
+    /// The rendered CRD carries the metric-gate CEL rules (duplicate `afterWave`
     /// and a URL-shaped `provider`), exactly once each, and injecting twice does not duplicate them.
     #[test]
     fn application_crd_carries_the_metric_gate_cel_rules() {

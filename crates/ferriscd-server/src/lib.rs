@@ -1,11 +1,25 @@
-//! `ferriscd-server`: the in-process control-plane API (ADR-002, `T14.1`/`T14.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd-server`: the in-process control-plane API (ADR-002).
 //!
 //! # Why this crate is a library, not a service
 //!
 //! `Application.status` never stores rendered YAML or a diff (ADR-001), so an endpoint like
 //! `GET .../diff` **must** be able to render, read live state and run the SSA dry-run itself. Rather
 //! than duplicating the `RepoCache`, renderer cache, `ClusterManager`, `DiscoveryCache` and
-//! `DiffEngine` into a second process (or adding Redis, or a new RPC layer — finding C9), this crate
+//! `DiffEngine` into a second process (or adding Redis, or a new RPC layer), this crate
 //! is a library that the `ferriscd` binary embeds next to the controller. `ferriscd server` builds
 //! one [`ferriscd_controller::ControlPlane`] and hands its collaborators to both:
 //!
@@ -14,7 +28,7 @@
 //!   git ──► RepoCache │  controller loop ──► ReconcileContext::pipeline  │
 //!                     │        ▲                        │               │
 //!   k8s ◄── ClusterManager ─────┼────────────────────────┘               │
-//!                     │        │ SyncPipeline::diff (read-only, T14.1)  │
+//!                     │ │ SyncPipeline::diff (read-only) │
 //!   HTTP ──► axum ────┴────────┴── handlers ──► state seams              │
 //!                     └───────────────────────────────────────────────────┘
 //! ```
@@ -30,10 +44,10 @@
 //!
 //! | Layer | What it does |
 //! |---|---|
-//! | [`auth`] (`T14.3`) | Default-deny `TokenReview` on every protected `/api/v1/*` route; `401` without a valid bearer token. `/healthz`, `/readyz` and `/api/v1/webhooks/*` are separate groups (probes carry no credential; webhooks authenticate with their own secret). |
-//! | [`oidc`] (`T19.1`) | Optional OIDC JWT authentication (`AuthPolicy::Oidc` / `TokenReviewOrOidc`): a strict asymmetric `alg` allow-list, local JWKS verification with a rate-limited refresh, exact `iss`/`aud`/`exp`/`nbf` checks, and mandatory `oidc:` identity prefixes. |
-//! | [`rbac`] (`T14.4`) | Project-scoped `(user\|group, project, action)` policy from `ferriscd-rbac-cm`, deny-by-default; unauthorized reads cannot distinguish "forbidden" from "missing". |
-//! | [`webhooks`] (`T14.2`) | Constant-time HMAC/token verification, `X-GitHub-Delivery` replay cache, per-repository debounce. |
+//! | [`auth`] | Default-deny `TokenReview` on every protected `/api/v1/*` route; `401` without a valid bearer token. `/healthz`, `/readyz` and `/api/v1/webhooks/*` are separate groups (probes carry no credential; webhooks authenticate with their own secret). |
+//! | [`oidc`] | Optional OIDC JWT authentication (`AuthPolicy::Oidc` / `TokenReviewOrOidc`): a strict asymmetric `alg` allow-list, local JWKS verification with a rate-limited refresh, exact `iss`/`aud`/`exp`/`nbf` checks, and mandatory `oidc:` identity prefixes. |
+//! | [`rbac`] | Project-scoped `(user\|group, project, action)` policy from `ferriscd-rbac-cm`, deny-by-default; unauthorized reads cannot distinguish "forbidden" from "missing". |
+//! | [`webhooks`] | Constant-time HMAC/token verification, `X-GitHub-Delivery` replay cache, per-repository debounce. |
 //! | Router | A 1 MiB body cap installed before any parsing. |
 //! | Everywhere | No payload, log line, or error carries a `Secret` value, a credential, a bearer token, or a webhook secret: diffs come from the engine's only redacting constructor, repository URLs go through `redact_repo_url`, tokens are cached and logged only as a SHA-256 fingerprint, and [`webhooks::WebhookSecret`] redacts its own `Debug`. |
 //!
@@ -102,7 +116,7 @@ pub use webhooks::{FanOut, RefreshSink, RefreshTarget, WebhookConfig, WebhookSec
 /// `Service` + `kubectl port-forward` while evaluating FerrisCD). The binary warns when a wider bind
 /// is combined with the pass-through policy ([`auth::exposes_unauthenticated_api`]).
 ///
-/// Port `8080` is deliberately not `9090`: that is reserved for the `T15.1` metrics listener, so
+/// Port `8080` is deliberately not `9090`: that is reserved for the metrics listener, so
 /// metrics never share a listener with the API.
 pub const DEFAULT_API_ADDR: &str = "127.0.0.1:8080";
 
@@ -178,7 +192,7 @@ where
         body_limit = state.webhooks.max_body_bytes(),
         "ferriscd-server listening (REST API, OpenAPI, and Git webhooks)"
     );
-    // **`T14.4` fail-closed footgun:** `TokenReview` authenticates callers, but an empty RBAC policy
+    // **Fail-closed warning:** `TokenReview` authenticates callers, but an empty RBAC policy
     // authorizes none of them, so every protected request answers `404`/`403` while `healthz` says
     // the server is fine. Say so where the address is known, instead of leaving an operator to
     // discover it from a `403` nobody expected.
@@ -195,7 +209,7 @@ where
             rbac::RBAC_CONFIGMAP_KEY,
         );
     }
-    // **Finding `P14-H1`:** pass-through cannot authenticate anybody, so a bind that anyone but the
+    // Pass-through cannot authenticate anybody, so a bind that anyone but the
     // pod itself can reach would expose every `/api/v1/*` route — sync and rollback included — to
     // any workload on the cluster network. Warn where the combination is decided and the real
     // address is known, so it is logged even when the process is not started through `ferriscd
@@ -212,7 +226,7 @@ where
              default TokenReview authentication, or bind --api-addr to 127.0.0.1"
         );
     }
-    // **`T19.2`:** with connect info installed, `/api/v1/auth/login` can charge its per-client
+    // With connect info installed, `/api/v1/auth/login` can charge its per-client
     // sign-in budget to the *peer address* instead of to a single shared bucket. Without it the
     // handler sees `Option<ConnectInfo>` = `None` and every anonymous caller shares one budget, which
     // would refuse legitimate operators while leaving the per-client cap meaningless.
@@ -246,15 +260,15 @@ mod tests {
     use super::*;
     use crate::state::NotReady;
 
-    /// **Finding `P14-H1`:** the default bind is loopback (publishing an API is a deliberate act)
-    /// and it is not the metrics port. With `T14.3`'s `TokenReview` default the shipped combination
+    /// The default bind is loopback (publishing an API is a deliberate act)
+    /// and it is not the metrics port. With `TokenReview` default the shipped combination
     /// is authenticated *and* unreachable from the cluster network.
     #[test]
     fn the_default_address_is_loopback_and_not_the_metrics_port() {
         let addr: SocketAddr = DEFAULT_API_ADDR.parse().expect("a valid socket address");
         assert_eq!(addr.port(), 8080);
-        assert_ne!(addr.port(), 9090, ":9090 is the T15.1 metrics listener");
-        // `T15.1`: the metrics listener really is a *different* socket, so `/metrics` is never
+        assert_ne!(addr.port(), 9090, ":9090 is the internal metrics listener");
+        // The metrics listener really is a *different* socket, so `/metrics` is never
         // routed by this crate's API router (it lives in `ferriscd-controller`).
         let metrics: SocketAddr = ferriscd_controller::DEFAULT_METRICS_ADDR
             .parse()

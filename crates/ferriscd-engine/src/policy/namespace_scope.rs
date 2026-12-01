@@ -1,10 +1,24 @@
-//! Apps-in-any-namespace scope configuration (`T12.2`, ADR-007).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Apps-in-any-namespace scope configuration.
 //!
-//! Through `v0.4` the controller watches exactly one namespace — the control-plane namespace
+//! By default the controller watches exactly one namespace — the control-plane namespace
 //! (`ferriscd-system` by default) — which is the safe default: a cluster-scoped `Application`
 //! informer would let any namespace create an `Application` that the operator's own (privileged)
-//! ServiceAccount then deploys. Phase 12 keeps that default and makes widening it an explicit,
-//! reviewable opt-in via `--application-namespaces`:
+//! ServiceAccount then deploys. Widening this scope is an explicit, reviewable opt-in via
+//! `--application-namespaces`:
 //!
 //! | `--application-namespaces` | [`ApplicationNamespaces`] | Watched namespaces |
 //! |---|---|---|
@@ -19,9 +33,9 @@
 //! Widening the scope is only half of the guard: an `Application` outside the control-plane
 //! namespace is a *tenant* application and
 //! [`AppProjectPolicy::check_application`](super::AppProjectPolicy::check_application) refuses to
-//! reconcile it without a project-authorized `spec.serviceAccountName` (finding C8).
+//! reconcile it without a project-authorized `spec.serviceAccountName`.
 //!
-//! **The identity (`T12.3`):** this module decides *which* `Application`s may reconcile and which
+//! **The identity:** this module decides *which* `Application`s may reconcile and which
 //! ServiceAccount they name; `ferriscd_controller::impersonation` then deploys such an
 //! `Application` **as** that ServiceAccount (`Impersonate-User` + the three
 //! `Impersonate-Group` headers) over the controller's pooled connector. Two consequences matter
@@ -249,7 +263,7 @@ impl ApplicationScope {
     /// Returns whether `namespace` is a **tenant** namespace, i.e. outside the control plane.
     ///
     /// A tenant `Application` must never reconcile with the controller's own (privileged)
-    /// identity (finding C8).
+    /// identity.
     #[must_use]
     pub fn is_tenant(&self, namespace: &str) -> bool {
         let namespace = namespace.trim();
@@ -395,7 +409,7 @@ mod tests {
     #[test]
     fn only_a_widened_watch_counts_as_apps_in_any_namespace() {
         // The default, and a list that merely repeats the control plane, resolve to the same
-        // watched set — neither is Apps-in-any-namespace (finding M5).
+        // watched set — neither is Apps-in-any-namespace.
         assert!(!ApplicationScope::default().watches_more_than_the_control_plane());
         let repeated = ApplicationScope::new(
             "ferriscd-system",

@@ -1,16 +1,30 @@
-//! `ferriscd server` — run the controller **and** the in-process REST API in one process (`T14.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd server` — run the controller **and** the in-process REST API in one process.
 //!
 //! This is the modular monolith of ADR-002 in one command: one `kube::Client`, one `RepoCache`, one
 //! renderer cache, one `ClusterManager`, one `DiscoveryCache` and one `SyncPipeline`, shared by the
 //! reconcile loops and by `GET .../diff` / `GET .../resources`. There is no second process and no
-//! state to keep in sync (finding C9).
+//! state to keep in sync.
 //!
 //! Shutdown is **unified**: this command owns the single `SIGINT`/`SIGTERM` listener, cancels one
 //! [`CancellationToken`](tokio_util::sync::CancellationToken), and the controller (including a held
 //! leader `Lease`) and the API server both drain from that one decision.
 //!
 //! `ferriscd server openapi` exports the OpenAPI 3.1 contract instead of serving, which is what keeps
-//! `docs/api/openapi.json` (and the TypeScript client generated from it, `T16.1`) honest.
+//! `docs/api/openapi.json` (and the TypeScript client generated from it) honest.
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -25,7 +39,7 @@ use crate::commands::controller::{ControllerArgs, run_options};
 /// Arguments for `ferriscd server`.
 ///
 /// `Debug` is written by hand: two of the fields are webhook credentials, and a derived `Debug`
-/// would print them the first time anybody logged the parsed arguments (finding `P14-M2`).
+/// would print them the first time anybody logged the parsed arguments.
 #[derive(Args)]
 pub struct ServerArgs {
     /// Controller flags (`--namespace`, `--allow-local-repos`, `--leader-election`, ...).
@@ -51,14 +65,14 @@ pub struct ServerArgs {
     ///
     /// `token-review` (the default) validates `Authorization: Bearer <token>` with a Kubernetes
     /// `TokenReview`, caching a successful review for 30 s. `oidc` validates an OIDC JWT locally
-    /// against the IdP's JWKS (`T19.1`) and `token-review-or-oidc` accepts either. `pass-through` is
+    /// against the IdP's JWKS and `token-review-or-oidc` accepts either. `pass-through` is
     /// an explicit **development** escape hatch: every protected request is allowed and annotated
     /// anonymous, so it must stay on a loopback address. `deny-all` is a lockdown that refuses every
     /// protected request with `401` without calling the API server. Falls back to
     /// `FERRISCD_AUTH_POLICY`.
     ///
     /// A `token-review` server also needs the `ferriscd-rbac-cm` ConfigMap (project-scoped
-    /// authorization, `T14.4`); without it every authenticated request is refused (default-deny).
+    /// authorization); without it every authenticated request is refused (default-deny).
     /// `oidc` and `token-review-or-oidc` additionally need `--oidc-issuer` and `--oidc-client-id`.
     #[arg(
         long = "auth-policy",
@@ -129,7 +143,7 @@ pub struct ServerArgs {
     #[arg(long = "oidc-insecure-http")]
     pub oidc_insecure_http: bool,
 
-    /// Enable the optional server-side (BFF) OIDC session flow (`T19.2`).
+    /// Enable the optional server-side (BFF) OIDC session flow.
     ///
     /// The browser then holds an AEAD-sealed `HttpOnly; Secure; SameSite=Lax` cookie instead of a
     /// token, which survives a hard refresh at the cost of the server holding the session. Requires
@@ -244,7 +258,7 @@ pub struct ServerArgs {
 
 impl std::fmt::Debug for ServerArgs {
     /// Never prints a webhook secret or token: the parsed arguments are logged at startup and may be
-    /// shown by a panic message (finding `P14-M2`).
+    /// shown by a panic message.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServerArgs")
             .field("controller", &self.controller)
@@ -382,7 +396,7 @@ fn webhook_config(args: &ServerArgs) -> Result<ferriscd_server::WebhookConfig> {
     })
 }
 
-/// Refuses a `--metrics-addr` that resolves to the API port (`T15.1`).
+/// Refuses a `--metrics-addr` that resolves to the API port.
 ///
 /// The comparison is on the **port** only: two listeners can never share a port even when their
 /// addresses differ (`127.0.0.1:8080` and `0.0.0.0:8080` overlap on loopback, and a `0.0.0.0` bind
@@ -403,7 +417,7 @@ fn ensure_metrics_addr_differs(api: SocketAddr, metrics_addr: &str) -> Result<()
     Ok(())
 }
 
-/// Builds the OIDC configuration from the flags, refusing an unusable one at startup (`T19.1`).
+/// Builds the OIDC configuration from the flags, refusing an unusable one at startup.
 ///
 /// The three refusals that matter:
 ///
@@ -469,7 +483,7 @@ fn oidc_config(args: &ServerArgs) -> Result<Option<ferriscd_server::oidc::OidcCo
     Ok(Some(config))
 }
 
-/// Builds the bearer authenticator for the configured policy (`T19.1`).
+/// Builds the bearer authenticator for the configured policy.
 ///
 /// `token-review` keeps the `TokenReview` the control plane was built with; `oidc` verifies JWTs
 /// locally; `token-review-or-oidc` composes them, OIDC first, so a token carrying our issuer never
@@ -604,9 +618,9 @@ async fn serve(args: ServerArgs) -> Result<()> {
         .api_addr
         .parse()
         .with_context(|| format!("--api-addr {:?} is not a socket address", args.api_addr))?;
-    // `T15.1`: `/metrics` gets its **own** listener. Sharing the API port would put the scrape
+    // `/metrics` gets its **own** listener. Sharing the API port would put the scrape
     // endpoint behind the same socket as the bearer-protected `/api/v1/*` surface (and the webhook
-    // POSTs), which is exactly what `T14.3` split apart — so the collision is refused up front
+    // POSTs), which is exactly what split apart — so the collision is refused up front
     // instead of surfacing as a confusing "address already in use" from whichever bind ran second.
     ensure_metrics_addr_differs(address, &args.controller.metrics_addr)?;
     anyhow::ensure!(
@@ -620,10 +634,10 @@ async fn serve(args: ServerArgs) -> Result<()> {
         "--token-review-audiences may not contain empty audiences"
     );
     let webhooks = webhook_config(&args)?;
-    // `T19.1`: refused before any listener is bound, so a misconfigured OIDC deployment cannot start
+    // Refused before any listener is bound, so a misconfigured OIDC deployment cannot start
     // into a state where every protected request answers `401`.
     let oidc = oidc_config(&args)?;
-    // `T19.2`: the optional BFF session flow is refused up front when it could not work — a session
+    // The optional BFF session flow is refused up front when it could not work — a session
     // cookie with no key, or no OIDC at all, must not start serving.
     if args.oidc_bff_enabled && oidc.is_none() {
         anyhow::bail!(
@@ -640,9 +654,9 @@ async fn serve(args: ServerArgs) -> Result<()> {
     };
 
     // The ONE control plane: the same caches, registry, pipeline and discovery every handler and
-    // every reconcile uses (finding C9).
+    // every reconcile uses.
     let plane = ferriscd_controller::prepare(run_options(args.controller)).await?;
-    // `T14.4` / `T17.1`: load the initial `ferriscd-rbac-cm` snapshot (fail-closed to deny-all on
+    // Load the initial `ferriscd-rbac-cm` snapshot (fail-closed to deny-all on
     // missing/malformed policy). Mark the RBAC readiness gate complete only when the Kubernetes API
     // read itself succeeded; on transient read failure (`RbacLoadError::Read`), `/readyz` stays 503
     // until `watch_rbac_policy`'s first `InitDone` completes.
@@ -662,7 +676,7 @@ async fn serve(args: ServerArgs) -> Result<()> {
         .with_sse_limits(args.sse_global_limit, args.sse_subject_limit)
         .with_rbac_store(rbac_store.clone())
         .with_rbac_namespace(plane.namespace().to_owned());
-    // `T19.1`: the OIDC authenticator (and, for `token-review-or-oidc`, the composite that falls back
+    // The OIDC authenticator (and, for `token-review-or-oidc`, the composite that falls back
     // to the `TokenReview` the state already holds). The public half of the configuration is what
     // `GET /api/v1/auth/config` publishes to the Web UI and the CLI.
     if let Some(config) = oidc {
@@ -684,7 +698,7 @@ async fn serve(args: ServerArgs) -> Result<()> {
         }
     }
     if let Some(metrics_addr) = plane.metrics_addr() {
-        // `T15.1`: said out loud where the API address is decided, so a scrape that fails is not
+        // Said out loud where the API address is decided, so a scrape that fails is not
         // diagnosed as a missing endpoint.
         tracing::info!(
             metrics_addr = %metrics_addr,
@@ -746,7 +760,7 @@ async fn serve(args: ServerArgs) -> Result<()> {
         ferriscd_server::serve(address, state, api_stop.cancelled_owned()).await
     });
     let controller_stop = stop.clone();
-    // `T17.2`: keep the external audit sinks alive past the controller task so audit events from
+    // Keep the external audit sinks alive past the controller task so audit events from
     // in-flight API handlers are not dropped; flush them only after both producers have drained.
     let audit = plane.audit_sink_handles();
     let mut controller = tokio::spawn(async move { plane.run_until(controller_stop).await });
@@ -830,7 +844,7 @@ mod tests {
         // The controller flags are inherited, including their owner.
         assert!(args.controller.namespace.is_none());
         assert!(!args.controller.allow_local_repos);
-        // **`T14.3`:** the default policy authenticates every protected request with a
+        // The default policy authenticates every protected request with a
         // `TokenReview`, and the default bind is loopback — the safe combination, from defaults.
         assert_eq!(args.auth_policy, AuthPolicy::TokenReview);
         let address: SocketAddr = args.api_addr.parse().expect("a socket address");
@@ -838,7 +852,7 @@ mod tests {
             !ferriscd_server::auth::exposes_unauthenticated_api(address, args.auth_policy),
             "the shipped default must not be the unauthenticated-bind combination: {address}"
         );
-        // **`T15.1`:** the metrics listener is inherited from `ferriscd controller`, and its default
+        // The metrics listener is inherited from `ferriscd controller`, and its default
         // is a *different* port from the API — the scrape endpoint is never the API/webhook port.
         assert_eq!(
             args.controller.metrics_addr,
@@ -855,7 +869,7 @@ mod tests {
             .expect("the shipped default pair must not collide");
     }
 
-    /// **`T15.1`:** a `--metrics-addr` that lands on the API port is refused before any listener is
+    /// A `--metrics-addr` that lands on the API port is refused before any listener is
     /// bound, instead of surfacing as a confusing "address already in use" from the second bind.
     ///
     /// The check is by port, so a *different* address on the same port is refused too: two
@@ -889,7 +903,7 @@ mod tests {
         ensure_metrics_addr_differs(api, "9090").expect("the controller validates the format");
     }
 
-    /// **`T19.2`:** the optional BFF flow is off by default, refuses its dependent flags without the
+    /// The optional BFF flow is off by default, refuses its dependent flags without the
     /// master switch, refuses to start without a usable 256-bit session key, and — when complete —
     /// turns `bffEnabled` on for `GET /api/v1/auth/config`.
     #[tokio::test]
@@ -1028,7 +1042,7 @@ mod tests {
         assert!(error.to_string().contains("32 bytes"), "{error}");
     }
 
-    /// **Finding `P14-H1`:** the policy is selectable, the flag takes both documented values, a typo
+    /// The policy is selectable, the flag takes both documented values, a typo
     /// is refused (never silently the permissive default), and the env fallback is declared.
     #[test]
     fn the_auth_policy_flag_and_env_are_wired() {
@@ -1112,7 +1126,7 @@ mod tests {
         assert!(!rendered.contains("glpat-token"), "{rendered}");
     }
 
-    /// **Finding `P14-M2`:** `ServerArgs` holds both webhook credentials in plaintext, so its
+    /// `ServerArgs` holds both webhook credentials in plaintext, so its
     /// `Debug` — which a log line, a panic message or `dbg!` will render — must not print them.
     #[test]
     fn the_parsed_arguments_never_print_a_webhook_secret() {
@@ -1150,7 +1164,7 @@ mod tests {
         assert!(error.to_string().contains("must not be empty"), "{error}");
     }
 
-    /// **`T19.1`:** the OIDC flags parse, publish the documented defaults, and an unusable
+    /// The OIDC flags parse, publish the documented defaults, and an unusable
     /// configuration is refused at startup rather than serving a policy that can never authenticate.
     #[test]
     fn the_oidc_flags_validate_before_anything_is_served() {
@@ -1237,7 +1251,7 @@ mod tests {
         let error = oidc_config(&unused).expect_err("the flags need the matching policy");
         assert!(error.to_string().contains("--auth-policy"), "{error}");
 
-        // **Trap guard:** an empty identity prefix is refused, so an IdP claim can never become a
+        // An empty identity prefix is refused, so an IdP claim can never become a
         // Kubernetes identity.
         let empty_prefix = parse(&[
             "ferriscd",
@@ -1270,7 +1284,7 @@ mod tests {
         ]);
         assert!(oidc_config(&empty_groups).is_err());
 
-        // **Trap guard:** a plain-http issuer needs the explicit development flag.
+        // A plain-http issuer needs the explicit development flag.
         let plain = parse(&[
             "ferriscd",
             "server",
@@ -1350,7 +1364,7 @@ mod tests {
         }
     }
 
-    /// **`T14.1`:** the export command is what keeps `docs/api/openapi.json` and the served document
+    /// The export command is what keeps `docs/api/openapi.json` and the served document
     /// identical; this pins the write/`--check` behaviour without touching the repository.
     #[test]
     fn the_export_writes_and_then_verifies_the_document() {
@@ -1419,7 +1433,7 @@ mod tests {
             "--webhook-debounce-seconds",
             "--webhook-max-jitter-millis",
             "openapi",
-            // `T15.1`: `ferriscd server` inherits the controller's metrics flag, and the help must
+            // `ferriscd server` inherits the controller's metrics flag, and the help must
             // say it is a separate port.
             "--metrics-addr",
             "FERRISCD_METRICS_ADDR",

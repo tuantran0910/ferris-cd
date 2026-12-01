@@ -1,4 +1,18 @@
-//! `ferriscd login` — store a server URL and a credential (`T14.5`, `T19.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd login` — store a server URL and a credential.
 //!
 //! Two credentials are supported:
 //!
@@ -31,7 +45,7 @@
 //! * **The ID token's `nonce` is not verified here.** The `nonce` is generated and sent so the
 //!   authorization request is a complete Authorization Code request, but this process has no reason to
 //!   *trust* an ID token: it stores the **access token**, and every later request hands that to the
-//!   server, which verifies `iss`/`aud`/`exp`/`nbf`/signature against the IdP's JWKS (`T19.1`).
+//!   server, which verifies `iss`/`aud`/`exp`/`nbf`/signature against the IdP's JWKS.
 //!   Parsing an ID token this client cannot verify would add ceremony, not security.
 //! * **Every HTTP call is bounded.** The discovery document, the token endpoint and
 //!   `GET /api/v1/auth/config` are fetched with a connect timeout, a total timeout, no redirect
@@ -304,7 +318,7 @@ fn read_token(token: Option<&str>, token_file: Option<&Path>) -> Result<String> 
 }
 
 // ---------------------------------------------------------------------------
-// The SSO flow (T19.2)
+// The SSO flow
 // ---------------------------------------------------------------------------
 
 /// The endpoints the flow needs from the IdP's discovery document.

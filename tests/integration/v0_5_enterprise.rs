@@ -1,7 +1,21 @@
-//! Live `v0.5` enterprise acceptance suite (`T13.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live `v0.5` enterprise acceptance suite.
 //!
 //! This is the **cross-cutting** end-to-end pass for the `v0.5` milestone: one file that proves the
-//! four boundaries Phase 12/13 built, in the order an operator would meet them.
+//! four multi-tenancy and HA boundaries in the order an operator meets them.
 //!
 //! 1. **`AppProject` authorization** — an `Application` whose destination namespace or rendered
 //!    Kubernetes kind is not in the project is refused with `Ready=False, reason=PolicyViolation`,
@@ -9,14 +23,14 @@
 //! 2. **ServiceAccount impersonation** — a tenant `Application` deploys **as its own
 //!    `ServiceAccount`**, through a **group** `RoleBinding`
 //!    (`system:serviceaccounts:<namespace>`), which can only work if the controller sends
-//!    `Impersonate-Group` as well as `Impersonate-User` (finding H5); what the tenant may not do is
+//!    `Impersonate-Group` as well as `Impersonate-User`; what the tenant may not do is
 //!    refused by the **API server** with `403`, naming the impersonated identity.
 //! 3. **Remote cluster delivery** — a `ferriscd.io/secret-type=cluster` `Secret` turns a second
 //!    `kind` cluster into a destination: the `Application` deploys there and prunes there, while
 //!    `Application.status` and the finalizer stay on the control plane.
 //! 4. **`Lease` failover** — two replicas over one `Lease`: exactly one leads, the standby takes
 //!    over within `lease_duration + 2s` of the leader's last renewal, and a graceful release hands
-//!    the lease over at once. The lease is the **per-shard** name (`T13.3`), proving that a sharded
+//!    the lease over at once. The lease is the **per-shard** name, proving that a sharded
 //!    fleet elects one leader *per shard* rather than one for everything.
 //!
 //! # Safety gate
@@ -48,7 +62,7 @@
 //! the API server can refuse it (case 2), remote delivery driven by a `Secret` read back from the
 //! API server (case 3), and failover over a **per-shard** lease (case 4).
 //!
-//! # Remote-cluster impersonation RBAC (trap guard)
+//! # Remote-cluster impersonation RBAC
 //!
 //! Case 3 deploys to the remote cluster **without** `spec.serviceAccountName`, i.e. as the
 //! credential in the cluster `Secret`. That is the control-plane-owner case: the remote credential
@@ -116,7 +130,7 @@ const REMOTE_NAMESPACE: &str = "enterprise-remote";
 const PROJECT: &str = "enterprise";
 /// The `ServiceAccount` the tenant deploys as.
 const SERVICE_ACCOUNT: &str = "deployer";
-/// The group the `RoleBinding` grants through: only `Impersonate-Group` can satisfy it (finding H5).
+/// The group the `RoleBinding` grants through: only `Impersonate-Group` can satisfy it.
 const TENANT_GROUP: &str = "system:serviceaccounts:enterprise-app";
 /// The identity the API server must name in its `403`s.
 const IMPERSONATED_USER: &str = "system:serviceaccount:enterprise-app:deployer";
@@ -126,7 +140,7 @@ const APPLICATION_NAME: &str = "enterprise-app";
 const REMOTE_CLUSTER: &str = "kind-ferriscd-workload";
 /// The remote cluster's kubeconfig context (`kind` names it `ferriscd-workload`).
 const REMOTE_CONTEXT: &str = "kind-ferriscd-workload";
-/// The `Lease` the failover test uses. Deliberately the **per-shard** name (`T13.3`).
+/// The `Lease` the failover test uses. Deliberately the **per-shard** name.
 const LEASE_SHARD_ID: u32 = 0;
 /// Total shards the failover test's lease belongs to.
 const LEASE_TOTAL_SHARDS: u32 = 2;
@@ -134,10 +148,10 @@ const LEASE_TOTAL_SHARDS: u32 = 2;
 const CONFIGMAP_NAME: &str = "enterprise-settings";
 
 // ---------------------------------------------------------------------------
-// Case 1 — `AppProject` namespace/kind rejection (`T12.1`)
+// Case 1 — `AppProject` namespace/kind rejection
 // ---------------------------------------------------------------------------
 
-/// **`T12.1`/`T13.4`:** the project is the boundary. A destination namespace or a Kubernetes kind it
+/// The project is the boundary. A destination namespace or a Kubernetes kind it
 /// does not list is refused **before** anything is applied, and the refusal is a
 /// `PolicyViolation` — not a generic sync error an operator could mistake for a transient failure.
 #[tokio::test]
@@ -235,10 +249,10 @@ async fn an_application_outside_the_projects_namespaces_and_kinds_is_denied() {
 }
 
 // ---------------------------------------------------------------------------
-// Case 2 — ServiceAccount impersonation (`T12.2` + `T12.3`)
+// Case 2 — ServiceAccount impersonation
 // ---------------------------------------------------------------------------
 
-/// **`T12.3`/`T13.4`:** the tenant deploys as its own `ServiceAccount`, authorized through a
+/// The tenant deploys as its own `ServiceAccount`, authorized through a
 /// **group** `RoleBinding`, and is bounded by that `ServiceAccount`'s RBAC — never by the
 /// controller's.
 ///
@@ -306,10 +320,10 @@ async fn a_tenant_deploy_is_impersonated_and_bounded_by_the_api_server() {
 }
 
 // ---------------------------------------------------------------------------
-// Case 3 — remote `kind` cluster deploy and prune (`T13.1`)
+// Case 3 — remote `kind` cluster deploy and prune
 // ---------------------------------------------------------------------------
 
-/// **`T13.1`/`T13.4`:** a `Secret`-registered remote cluster is a real destination.
+/// A `Secret`-registered remote cluster is a real destination.
 ///
 /// The `Application` lives in the control-plane namespace (a control-plane-owned Application, so no
 /// remote impersonation is involved — see the trap-guard note in the module docs). The registry is
@@ -376,15 +390,15 @@ async fn an_application_deploys_to_and_is_pruned_from_a_remote_kind_cluster() {
 }
 
 // ---------------------------------------------------------------------------
-// Case 4 — 2-replica `Lease` failover (`T13.2`, per-shard leases from `T13.3`)
+// Case 4 — 2-replica `Lease` failover (with per-shard leases)
 // ---------------------------------------------------------------------------
 
-/// **`T13.2`/`T13.4`:** two replicas, one `Lease`, one leader — and a takeover within
+/// Two replicas, one `Lease`, one leader — and a takeover within
 /// `lease_duration + 2s`.
 ///
 /// # Deviation from the roadmap, and why it is bounded
 ///
-/// `T13.2` says "kill the leader (`SIGKILL`)". Both replicas live in this one process and the
+/// says "kill the leader (`SIGKILL`)". Both replicas live in this one process and the
 /// leader's renewing task is aborted instead, because every property the failover depends on is
 /// client-side: (a) the optimistic-concurrency write, (b) `renewTime` expiry and (c) the release
 /// path. Each runs here against the **real** API server with two independent `Api<Lease>` clients,
@@ -392,7 +406,7 @@ async fn an_application_deploys_to_and_is_pruned_from_a_remote_kind_cluster() {
 /// takeover must happen within `lease_duration + 2s` of the last renewal, which is the roadmap's own
 /// acceptance criterion.
 ///
-/// The `Lease` is the **per-shard** name `ferriscd-leader-shard-0` (`T13.3`): a sharded fleet elects
+/// The `Lease` is the **per-shard** name `ferriscd-leader-shard-0`: a sharded fleet elects
 /// one leader *per shard*, and this test pins that the name the elector writes is the shard's own —
 /// not the single-leader `ferriscd-controller-leader`, which would make only one shard ever run.
 #[tokio::test]
@@ -560,7 +574,7 @@ impl Fixture {
             )),
             RepoCacheConfig::new(&work_root),
         ));
-        // `T12.3`: one shared connector for every impersonated identity, as the binary builds it.
+        // One shared connector for every impersonated identity, as the binary builds it.
         let pool = Arc::new(ImpersonationPool::new(&kube_config).expect("impersonation pool"));
         assert_eq!(pool.connectors(), 1, "the pool owns exactly one connector");
         let clusters = Arc::new(ClusterManager::new(
@@ -823,7 +837,7 @@ spec:
     )
 }
 
-/// The restricted `ServiceAccount` and its **group** `RoleBinding` (finding H5).
+/// The restricted `ServiceAccount` and its **group** `RoleBinding`.
 ///
 /// The subject is `Group: system:serviceaccounts:enterprise-app`, which no request satisfies by user
 /// name alone: the `Impersonate-Group` headers are what make the binding apply.

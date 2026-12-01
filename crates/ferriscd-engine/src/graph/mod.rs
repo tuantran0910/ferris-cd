@@ -1,6 +1,20 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Dependency-aware ordering of desired resources.
 //!
-//! Phase 03 shipped a minimal four-tier sorter; **T08.1** grew it into the full twelve-tier
+//! Implements the twelve-tier
 //! Kubernetes priority order ([`order`]) with a deterministic `ResourceKey` tie-break, plus the
 //! prune order as the exact reverse of the apply order.
 //!
@@ -13,7 +27,7 @@
 //! ```
 //!
 //! Apply order and prune order are two views of one ordering, so a resource that had to exist
-//! first is deleted last. Phase 10 adds two pure consumers of that contract:
+//! first is deleted last. Two pure modules build on top of that contract:
 //!
 //! * [`waves`] — partitions the permanent desired set into ascending
 //!   `ferriscd.io/sync-wave` groups, applying [`order`] ordering inside each wave.

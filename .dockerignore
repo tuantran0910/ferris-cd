@@ -6,6 +6,7 @@
 .agents
 .commandcode
 .worktrees
+.playwright-mcp
 **/.DS_Store
 **/Thumbs.db
 
@@ -20,17 +21,18 @@ apps/ferriscd-web/coverage
 
 # Benchmarks, live test suites, examples, deployment manifests, and narrative docs
 benchmarks
+benchmark-results
 deploy
 examples
 tests
 docs/adr
 docs/benchmarks
+docs/brand
 docs/lessons
 docs/operations
-docs/roadmap
-docs/MASTER_PLAN.md
+docs/ARCHITECTURE.md
+docs/AUDIT.md
 docs/ROADMAP.md
-docs/REVIEW_LOG.md
 README.md
 CONTRIBUTING.md
 SECURITY.md

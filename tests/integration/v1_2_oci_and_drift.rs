@@ -1,7 +1,21 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v1.2` OCI-source test: a real Helm chart **and** a real Kustomize bundle are pushed to a
 //! real in-cluster `registry:2`, reconciled through `spec.source.oci`, and then driven through the
-//! three contract points `T18.4` adds to the live path — digest-pinned convergence, an idempotent
-//! second pass, and a rollback to the prior digest — plus the `T18.2` drift watcher healing an
+//! three contract points adds to the live path — digest-pinned convergence, an idempotent
+//! second pass, and a rollback to the prior digest — plus the drift watcher healing an
 //! out-of-band edit of a resource that came from an **OCI** source.
 //!
 //! # Safety gate
@@ -107,13 +121,13 @@ const HELM_CONFIG: &str = "application/vnd.cncf.helm.config.v1+json";
 const EMPTY_CONFIG: &str = "application/vnd.oci.empty.v1+json";
 /// Manifest media type this test writes (the engine also accepts the Docker spelling).
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
-/// `T18.2` acceptance criterion for a drift heal: well under the `600 s` requeue.
+/// Acceptance criterion for a drift heal: well under the `600 s` requeue.
 const DRIFT_SLA: Duration = Duration::from_secs(30);
 /// Budget for a first convergence (image pull + tag resolve + renderer subprocess).
 const STARTUP_BUDGET: Duration = Duration::from_secs(300);
 /// Budget for a pass that only re-applies an already-rendered revision.
 const CONVERGENCE_BUDGET: Duration = Duration::from_secs(180);
-/// The CRD this suite reads back and probes the admission of (`T18.3` schema).
+/// The CRD this suite reads back and probes the admission of (schema).
 const APPLICATION_CRD: &str = "applications.ferriscd.io";
 /// The CEL rule the installed `spec.source.oci` schema must carry — verbatim, because its exact
 /// optional-field spelling (`self.?tag`) is what decides whether an explicit `null` counts as
@@ -123,7 +137,7 @@ const OCI_REFERENCE_RULE: &str = "self.?tag.hasValue() || self.?digest.hasValue(
 const OCI_REFERENCE_MESSAGE: &str =
     "at least one of spec.source.oci.tag or spec.source.oci.digest must be specified";
 
-/// `T18.4`: an OCI-sourced `Application` converges on a digest, is idempotent on a second pass,
+/// An OCI-sourced `Application` converges on a digest, is idempotent on a second pass,
 /// heals drift, and rolls back to the prior digest — against a real `registry:2` on `kind`.
 #[test]
 #[ignore = "requires a live kind cluster (make kind-up), helm, kustomize and a registry:2 image"]
@@ -287,7 +301,7 @@ fn an_oci_application_converges_by_digest_stays_idempotent_heals_drift_and_rolls
 
     // --- 4. The drift watcher heals an out-of-band edit of an OCI-managed resource --------------
     //
-    // Prerequisite, and the reason `T18.2`'s own suite waits for it too: the watcher derives its
+    // Prerequisite, and the reason own suite waits for it too: the watcher derives its
     // watch set from `status.inventory` and re-plans on a `30 s` tick, so a patch issued before the
     // `ConfigMap` stream is streaming is simply not observed (a watch only sees changes after it
     // starts). Waiting on the gauge is the observable form of "the watcher is now watching".
@@ -306,7 +320,7 @@ fn an_oci_application_converges_by_digest_stays_idempotent_heals_drift_and_rolls
     );
 
     // `requeueAfterSeconds: 600` (see `apply_chart_application`) is the point: Model 1 would need
-    // ten minutes to notice, so a heal inside `DRIFT_SLA` can only come from the `T18.2` watcher —
+    // ten minutes to notice, so a heal inside `DRIFT_SLA` can only come from the watcher —
     // and that watcher has to map a `ConfigMap` back to an Application whose source is an OCI
     // artifact (`ferriscd.io/app-hash`), which no Git-only test can prove.
     patch_configmap_out_of_band(CHART_CONFIG_MAP);
@@ -322,7 +336,7 @@ fn an_oci_application_converges_by_digest_stays_idempotent_heals_drift_and_rolls
         || configmap_value(CHART_CONFIG_MAP).as_deref() == Some("1.0.0"),
     );
     println!(
-        "T18.4: out-of-band edit of an OCI-managed ConfigMap healed in {:?} (requeueAfterSeconds is \
+        "out-of-band edit of an OCI-managed ConfigMap healed in {:?} (requeueAfterSeconds is \
          600)",
         drift_start.elapsed()
     );
@@ -406,7 +420,7 @@ impl ControllerProcess {
     ///
     /// `--allow-local-repos` is what makes a plaintext `http://127.0.0.1:<port>` registry
     /// admissible at all (`OciUrlPolicy::AllowLocal`); `--enable-drift-watcher` with a `ConfigMap`
-    /// allow-list is the `T18.2` watcher step 4 depends on.
+    /// allow-list is the watcher step 4 depends on.
     fn start(metrics: SocketAddr) -> Self {
         let child = Command::new(env!("CARGO_BIN_EXE_ferriscd"))
             .args([
@@ -972,7 +986,7 @@ fn assert_installed_oci_schema() {
             rule["rule"].as_str() == Some(OCI_REFERENCE_RULE)
                 && rule["message"].as_str() == Some(OCI_REFERENCE_MESSAGE)
         }),
-        "the installed CRD does not carry the `T18.3` rule `{OCI_REFERENCE_RULE}` with its \
+        "the installed CRD does not carry the rule `{OCI_REFERENCE_RULE}` with its \
          documented message; installed rules: {rules:?}"
     );
 }
@@ -1054,7 +1068,7 @@ fn create_namespaces() {
 
 /// The `AppProject` the two `Application`s reference.
 ///
-/// `sourceRepos` lists the **exact** forwarded registry URLs, not `*`: the `T18.4` trap guard wants
+/// `sourceRepos` lists the **exact** forwarded registry URLs, not `*`: this test verifies
 /// `AppProjectPolicy::check_application` to run against `spec.source.oci.url` *before* any registry
 /// call, and a wildcard would let this test pass with a policy that never looked at the OCI URL.
 fn apply_project(base: &str) {
@@ -1065,7 +1079,7 @@ metadata:
   name: {PROJECT}
   namespace: {CONTROL_NAMESPACE}
 spec:
-  description: "OCI artifact e2e (T18.4)"
+  description: "OCI artifact e2e"
   sourceRepos:
     - {base}/{CHART_REPOSITORY}
     - {base}/{BUNDLE_REPOSITORY}

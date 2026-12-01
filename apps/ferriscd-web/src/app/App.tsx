@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, Suspense, useState } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
@@ -34,10 +48,10 @@ function AuthenticatedRoutes() {
   return (
     <ApiErrorBoundary onLogout={() => logout()}>
       <Routes>
-        {/* `T19.2` (finding `H2`): the IdP's registered redirect URI is the fixed
-            `/auth/callback`, so the exchange completes *here* and the operator is then sent back to
-            the page they started from (carried through the single-use PKCE transaction). The path
-            must be served by the static host exactly like any other deep link. */}
+        {/* The IdP's registered redirect URI is the fixed `/auth/callback`, so the exchange
+            completes *here* and the operator is then sent back to the page they started from
+            (carried through the single-use PKCE transaction). The path must be served by the
+            static host exactly like any other deep link. */}
         <Route
           path={SSO_CALLBACK_PATH}
           element={<Navigate to={postLoginPath ?? "/"} replace />}

@@ -1,13 +1,27 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Cluster-aware scope normalization.
 //!
 //! Offline normalization deliberately refuses to guess whether a custom resource is
-//! namespaced or cluster-scoped (review finding H1): only the API server — or the
+//! namespaced or cluster-scoped: only the API server — or the
 //! `CustomResourceDefinition` sitting in the same bundle — knows. This stage therefore runs
 //! immediately before diffing/applying and resolves every resource's scope in this order:
 //!
 //! 1. the [`DiscoveryCache`](crate::discovery::DiscoveryCache) snapshot,
 //! 2. a `CustomResourceDefinition` in the same bundle whose `spec.group` + `spec.names.kind`
-//!    match (the CRD + CR single-sync case, trap T6).
+//!    match (the CRD + CR single-sync case).
 //!
 //! Then:
 //!
@@ -105,7 +119,7 @@ pub enum ScopeError {
 /// Extracts the scoping information of every in-bundle `CustomResourceDefinition`.
 ///
 /// CRDs are applied before custom resources, so a CR whose CRD is in the same bundle
-/// resolves even when the CRD does not exist in the cluster yet (trap T6).
+/// resolves even when the CRD does not exist in the cluster yet.
 ///
 /// # Errors
 ///

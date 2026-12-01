@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -97,7 +111,7 @@ function callbackUrl(state: string, code = "the-code"): string {
   return `${SSO_CALLBACK_PATH}?code=${code}&state=${state}`;
 }
 
-describe("Web UI SSO / PKCE flow (T19.2)", () => {
+describe("Web UI SSO / PKCE flow", () => {
   beforeEach(() => {
     resetTokenMemoryCache();
     window.sessionStorage.clear();
@@ -188,7 +202,7 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
     expect(body.get("code_verifier")).toBe(verifier);
     expect(body.get("client_secret")).toBeNull();
 
-    // Trap guard: the token never touches localStorage/sessionStorage, and never the URL.
+    // The token never touches localStorage/sessionStorage, and never the URL.
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.getItem("ferriscd.auth.token")).toBeNull();
     const stored = Object.keys(window.sessionStorage).map((key) =>
@@ -353,7 +367,7 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
   });
 
   // -------------------------------------------------------------------------
-  // The optional server-side (BFF) cookie mode — finding `C1`
+  // The optional server-side (BFF) cookie mode
   // -------------------------------------------------------------------------
 
   /** The discovery document of a BFF-enabled server, plus `fetch` responses for the dashboard. */
@@ -382,7 +396,7 @@ describe("Web UI SSO / PKCE flow (T19.2)", () => {
   }
 
   /**
-   * **`T19.2` finding `C1`:** with `--oidc-bff-enabled` the browser holds *no* token — the credential
+   * Invariant: with `--oidc-bff-enabled` the browser holds *no* token — the credential
    * is an `HttpOnly` cookie set by `/api/v1/auth/callback`. Counting only an in-memory token left the
    * SPA on the sign-in screen forever after a successful sign-in.
    */

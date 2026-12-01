@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { Boxes, ExternalLink, FolderGit2, Layers, Server } from "lucide-react";
 import type { ApplicationSummary, SourceEntryView } from "../../../api/types";
 import { Badge } from "../../../ui/Badge";
@@ -14,12 +28,12 @@ function repositoryName(url: string): string {
   return segment.replace(/\.git$/, "");
 }
 
-/** The two source kinds the API reports (`SourceView.sourceType`, `T18.4`). */
+/** The two source kinds the API reports (`SourceView.sourceType`). */
 function isOciSource(app: ApplicationSummary): boolean {
   return app.source.sourceType === "oci";
 }
 
-/** Every declared source of a multi-source `Application` (`source.sources`, `T20.1`). */
+/** Every declared source of a multi-source `Application` (`source.sources`). */
 function declaredSources(app: ApplicationSummary): SourceEntryView[] {
   return app.source.sources ?? [];
 }
@@ -38,7 +52,7 @@ function sourceAlias(source: SourceEntryView, index: number): string {
 
 /**
  * What one declared source contributes: a renderer means it produces
- * manifests, no renderer means it is a values-only support source (`T20.1`).
+ * manifests, no renderer means it is a values-only support source.
  */
 function sourceRole(source: SourceEntryView): string {
   return source.renderer ? source.renderer : "values";
@@ -91,7 +105,7 @@ export function SourcePanel({ app }: { app: ApplicationSummary }) {
             {oci ? "OCI" : "Git"}
           </Badge>
           {/*
-            `T20.1`: a split chart + values layout has more than one repository.
+            A split chart + values layout has more than one repository.
             The badge states the count in words (never colour alone) and the
             rows below name each one, so "where do these values come from?" is
             answerable from this card.
@@ -149,7 +163,7 @@ export function SourcePanel({ app }: { app: ApplicationSummary }) {
             </dd>
           </div>
           {/*
-            `T18.4`: an OCI source reports the *tag it resolves* and the
+            An OCI source reports the *tag it resolves* and the
             *digest it pinned* separately — those are different facts, and
             "Target Revision" (which collapses them into one string) would hide
             the pin. A Git source keeps the row it always had.

@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { Layers, Server } from "lucide-react";
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -38,9 +52,9 @@ const EMPTY_ROLLUP: ClusterRollup = {
 };
 
 /**
- * `/clusters` — the cluster registry this identity may deploy to (`T17.3`).
+ * `/clusters` — the cluster registry this identity may deploy to.
  *
- * `GET /api/v1/clusters` is already **project-scoped** (`T17.1`): the server answers `in-cluster`
+ * `GET /api/v1/clusters` is already **project-scoped**: the server answers `in-cluster`
  * plus only the remote clusters permitted by an `AppProject` the caller can see, so this page must
  * not (and cannot) reveal a cluster that belongs to another tenant. It adds the part the API does
  * not know: a health/sync rollup computed from the caller's own visible applications, so an operator

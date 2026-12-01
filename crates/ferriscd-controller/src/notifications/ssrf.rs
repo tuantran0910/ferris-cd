@@ -1,4 +1,18 @@
-//! SSRF egress guard for notification destinations (`T19.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! SSRF egress guard for notification destinations.
 //!
 //! A notification destination is attacker-influenced in a way no other FerrisCD egress is: the
 //! `Application` annotation names the *recipient*, and a tenant who can write that annotation picks
@@ -6,7 +20,7 @@
 //! to whatever URL a `Secret` holds hands the control-plane pod's network identity — its cloud
 //! metadata credentials included — to whoever can create a channel `Secret`.
 //!
-//! The guard is layered so that **one** mistake is never enough (the `T19.4` trap guard):
+//! The guard is layered so that **one** mistake is never enough:
 //!
 //! 1. [`ValidatedWebhookUrl::parse`] refuses anything but `https://`, refuses embedded
 //!    `user:pass@` credentials, refuses loopback/metadata host names, and refuses a literal IP that
@@ -20,7 +34,7 @@
 //! 4. IPv4-mapped (`::ffff:169.254.169.254`) and IPv4-compatible (`::169.254.169.254`) IPv6 forms are
 //!    canonicalised to IPv4 before classification — a check on the raw IPv6 text is the classic
 //!    bypass — and so is the NAT64 well-known prefix (`64:ff9b::a9fe:a9fe`).
-//! 5. Non-routable space is refused as well (finding **R1-N4**), because an address nobody owns is
+//! 5. Non-routable space is refused as well, because an address nobody owns is
 //!    either a rebinding trick or a misconfiguration: TEST-NET (`192.0.2.0/24`, `198.51.100.0/24`,
 //!    `203.0.113.0/24`), benchmarking (`198.18.0.0/15`), IETF assignments (`192.0.0.0/24`),
 //!    6to4-relay anycast (`192.88.99.0/24`), `240.0.0.0/4`, IPv6 documentation (`2001:db8::/32`),
@@ -345,7 +359,7 @@ mod tests {
             ("https://0.0.0.0/hook", BlockReason::Unspecified),
             ("https://224.0.0.1/hook", BlockReason::Multicast),
             ("https://255.255.255.255/hook", BlockReason::Broadcast),
-            // Finding R1-N4: non-routable space nobody owns is never a receiver.
+            // Non-routable space nobody owns is never a receiver.
             ("https://192.0.2.10/hook", BlockReason::Reserved),
             ("https://198.51.100.10/hook", BlockReason::Reserved),
             ("https://203.0.113.10/hook", BlockReason::Reserved),
@@ -410,7 +424,7 @@ mod tests {
         assert!(defaulted.raw().starts_with("https://"));
     }
 
-    /// **Trap guard:** the operator allowlist unlocks RFC 1918 receivers and nothing else, and a
+    /// The operator allowlist unlocks RFC 1918 receivers and nothing else, and a
     /// `/{0}` entry is refused instead of disabling the guard.
     #[test]
     fn the_allowlist_unlocks_private_receivers_only() {
@@ -492,7 +506,7 @@ mod tests {
 
     /// **A redirect is refused, and the guard is not the place that proves it.**
     ///
-    /// (Finding **R1-H2**.) This used to be a standalone test asserting that a handful of hard-coded
+    /// This used to be a standalone test asserting that a handful of hard-coded
     /// `Location` values are refused by [`ValidatedWebhookUrl::parse`] — which is vacuous: those URLs
     /// are refused as *destinations*, and the parse never sees a redirect. The real behaviour is
     /// pinned where it happens, by `worker::tests::a_redirect_is_never_followed` (the worker refuses

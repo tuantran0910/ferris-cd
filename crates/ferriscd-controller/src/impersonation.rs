@@ -1,4 +1,18 @@
-//! Pooled `ServiceAccount` impersonation (`T12.3`, finding H5, trap T12).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Pooled `ServiceAccount` impersonation.
 //!
 //! An `Application` that sets `spec.serviceAccountName` must be deployed **as that
 //! ServiceAccount**, not as the controller's own (privileged) identity. Kubernetes exposes that
@@ -29,7 +43,7 @@
 //!
 //! ## Limits (documented, not hidden)
 //!
-//! * One pool per [`kube::Config`] — i.e. one per cluster. Remote clusters (`T13.1`) will hold
+//! * One pool per [`kube::Config`] — i.e. one per cluster. Remote clusters will hold
 //!   their own [`ImpersonationPool`], so each destination cluster keeps its own connector.
 //! * The pool's shared connector is built from the controller's `kube::Config`, so the
 //!   controller's credential is used to *authenticate* the request and then delegate to the
@@ -80,7 +94,7 @@ pub const IMPERSONATE_GROUP_HEADER: HeaderName = HeaderName::from_static("impers
 /// A uid selects a principal by object identity rather than by name, which is a different (and
 /// re-creatable) authorization subject. The pool only ever selects a ServiceAccount by name, so a
 /// pre-existing `Impersonate-Uid` (a kubeconfig `headers:` entry, another middleware) is stripped
-/// instead of being allowed to ride along (finding M-5).
+/// instead of being allowed to ride along.
 pub const IMPERSONATE_UID_HEADER: HeaderName = HeaderName::from_static("impersonate-uid");
 
 /// Prefix of Kubernetes' extra-attribute impersonation headers (`Impersonate-Extra-<key>`).
@@ -96,7 +110,7 @@ pub const GROUP_SERVICE_ACCOUNTS: &str = "system:serviceaccounts";
 /// Group every authenticated principal belongs to.
 pub const GROUP_AUTHENTICATED: &str = "system:authenticated";
 
-/// The one group that must never be injected: it bypasses authorization entirely (trap T12).
+/// The one group that must never be injected: it bypasses authorization entirely.
 pub const FORBIDDEN_GROUP: &str = "system:masters";
 
 /// Prefix of the user name Kubernetes uses for a `ServiceAccount`.
@@ -118,7 +132,7 @@ const MAX_IMPERSONATED_NAME_LEN: usize = 512;
 ///
 /// The cache key — `(destination namespace, ServiceAccount)` — is tenant-influenced, so an
 /// unbounded map would let a tenant that cycles `spec.serviceAccountName` values grow the
-/// controller's memory without limit (finding M2). A real deployment uses a handful of tenant
+/// controller's memory without limit. A real deployment uses a handful of tenant
 /// identities, so the cap is small; a miss rebuilds one middleware stack over the **same**
 /// shared connector, which is cheap and leaks nothing.
 pub const MAX_CACHED_IDENTITIES: usize = 64;
@@ -229,7 +243,7 @@ impl Impersonation {
     /// Builds the identity of `service_account` **in the destination namespace**.
     ///
     /// The `ServiceAccount` always resolves in `spec.destination.namespace` — never in the
-    /// `Application`'s own namespace (ADR-007): a tenant `Application` in `team-a` that deploys
+    /// `Application`'s own namespace: a tenant `Application` in `team-a` that deploys
     /// into `payments` impersonates `system:serviceaccount:payments:<name>`, which is exactly the
     /// account (and the RBAC) its workloads run with.
     ///
@@ -495,7 +509,7 @@ where
         headers.remove(IMPERSONATE_GROUP_HEADER);
         // The same applies to the principal-selection headers this layer never sets: a uid or an
         // extra attribute of *another* principal would otherwise be authorized alongside the
-        // ServiceAccount we chose (finding M-5).
+        // ServiceAccount we chose.
         let foreign: Vec<HeaderName> = headers
             .keys()
             .filter(|name| is_foreign_impersonation_header(name))
@@ -658,7 +672,7 @@ impl ImpersonationPool {
         }
         let client = (self.build)(impersonation)?;
         self.builds.fetch_add(1, Ordering::SeqCst);
-        // Finding M2: the key is tenant-influenced, so the cache must not grow without bound.
+        // The key is tenant-influenced, so the cache must not grow without bound.
         while cache.order.len() >= MAX_CACHED_IDENTITIES {
             let Some(evicted) = cache.order.pop_front() else {
                 break;
@@ -701,7 +715,7 @@ impl ImpersonationPool {
     /// How many HTTP/TLS connectors this pool owns.
     ///
     /// Always exactly one: it is built in `Self::new` and every impersonated client clones the
-    /// shared handle instead of opening its own (trap T12 / finding H5).
+    /// shared handle instead of opening its own.
     #[must_use]
     pub fn connectors(&self) -> usize {
         1
@@ -713,7 +727,7 @@ impl ImpersonationPool {
 pub enum ClusterIdentity {
     /// The controller's own credential: no impersonation headers.
     Controller,
-    /// A tenant `ServiceAccount`, resolved in the destination namespace (`T12.3`).
+    /// A tenant `ServiceAccount`, resolved in the destination namespace.
     ServiceAccount(Impersonation),
 }
 
@@ -731,7 +745,7 @@ impl fmt::Display for ClusterIdentity {
 /// The sync pipeline builds one of these per pass: either over its own seams
 /// (`Self::controller`, the controller identity) or over an impersonated [`Client`]
 /// ([`Self::impersonated`]). Both hold `Arc`s, so building one is two atomic increments — the
-/// non-impersonated path is byte-for-byte the behaviour it had before `T12.3`.
+/// non-impersonated path preserves the default controller behaviour byte-for-byte.
 #[derive(Clone)]
 pub struct ClusterAccess {
     identity: ClusterIdentity,
@@ -819,7 +833,7 @@ impl ClusterAccess {
     }
 }
 
-/// Builds the cluster access of an impersonated `Application` (`T12.3`).
+/// Builds the cluster access of an impersonated `Application`.
 ///
 /// The pipeline holds one of these and consults it **after** the `AppProject` policy has
 /// authorized the destination: the policy decides *whether* this `ServiceAccount` may be used,
@@ -831,7 +845,7 @@ pub trait ImpersonationSource: Send + Sync + 'static {
     ///
     /// [`ReconcileError::Impersonation`] when the identity cannot be used. Implementations must
     /// **cache** their clients: building a transport per call would leak a connection pool per
-    /// reconcile (trap T12).
+    /// reconcile.
     fn access_for(&self, impersonation: &Impersonation) -> Result<ClusterAccess, ReconcileError>;
 }
 
@@ -943,7 +957,7 @@ mod tests {
         assert_eq!(headers.len(), 1, "no other header is injected here");
     }
 
-    /// Trap T12 / finding H5: `system:masters` bypasses authorization, so it must never be
+    /// `system:masters` bypasses authorization, so it must never be
     /// injectable — and the ServiceAccount constructor must never produce it.
     #[test]
     fn system_masters_is_never_impersonated() {
@@ -999,7 +1013,7 @@ mod tests {
     #[test]
     fn the_service_account_resolves_in_the_destination_namespace() {
         // A tenant Application in `team-a` deploying into `payments` impersonates the account in
-        // `payments` (ADR-007): that is the account its workloads actually run as.
+        // `payments`: that is the account its workloads actually run as.
         let mut app = application(Some("deployer"));
         app.metadata.namespace = Some("team-a".to_owned());
         app.spec.destination.namespace = "payments".to_owned();
@@ -1137,7 +1151,7 @@ mod tests {
             HeaderValue::from_static(FORBIDDEN_GROUP),
         );
         // ... and it selected the principal by uid *and* extra attributes, neither of which this
-        // layer ever sets: both must be stripped, not passed through (finding M-5).
+        // layer ever sets: both must be stripped, not passed through.
         request.headers_mut().insert(
             IMPERSONATE_UID_HEADER,
             HeaderValue::from_static("3f2a1c9e-0000-4000-8000-000000000000"),
@@ -1200,7 +1214,7 @@ mod tests {
     // The pool
     // ---------------------------------------------------------------------
 
-    /// **Trap T12 / finding H5:** the pool owns ONE connector and builds ONE client per identity,
+    /// **Pool invariant:** the pool owns ONE connector and builds ONE client per identity,
     /// so reconciling (however often) never opens a new TLS pool.
     #[tokio::test]
     async fn the_pool_reuses_one_connector_for_every_identity() {
@@ -1247,7 +1261,7 @@ mod tests {
     }
 
     /// The cache key is tenant-influenced (`spec.destination.namespace`/`spec.serviceAccountName`),
-    /// so it must not grow without bound (finding M2). Eviction drops the *client*, never the one
+    /// so it must not grow without bound. Eviction drops the *client*, never the one
     /// shared connector.
     #[tokio::test]
     async fn the_identity_cache_is_bounded_and_evicts_the_oldest_entry() {

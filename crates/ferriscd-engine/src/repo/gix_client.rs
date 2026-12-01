@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `gix`-backed implementation of [`super::GitClient`].
 //!
 //! All `gix` types stay private to this module so the engine API remains
@@ -930,7 +944,7 @@ fn resolve_matched_ref(
 ///
 /// The fetch always uses [`gix::remote::fetch::Shallow::NoChange`]: a shared mirror must never
 /// accumulate `.git/shallow` boundaries, which would suppress the very historical ancestors the
-/// mirror exists to cache. One full-history fetch therefore preserves every T02.2 observable
+/// mirror exists to cache. One full-history fetch therefore preserves every observable
 /// behavior (branch/tag/HEAD resolution, historical-SHA resolution, annotated-tag peeling) while
 /// trading a single full download for many cheap local materializations.
 fn ensure_object_fetched(
@@ -966,7 +980,7 @@ fn ensure_object_fetched(
 /// branches/tags/HEAD.
 ///
 /// The broad fetch brings every advertised reachable commit, so historical SHAs normally resolve
-/// with one fetch. The targeted second attempt preserves the T02.2 "unadvertised SHA" path for
+/// with one fetch. The targeted second attempt preserves the "unadvertised SHA" path for
 /// servers that honor `uploadpack.allowReachableSHA1InWant`; when the server refuses it, the
 /// caller's [`verify_local_commit`] reports a terminal [`RepoError::RevisionNotFound`].
 fn fetch_object_into_mirror(
@@ -1745,7 +1759,7 @@ mod tests {
         }
     }
 
-    /// T02.7 verification: three commits from one repository perform exactly one mirror
+    /// Verification: three commits from one repository perform exactly one mirror
     /// initialization and exactly one remote fetch, then reuse the mirror for the remaining two.
     #[tokio::test]
     async fn three_commits_from_one_url_use_exactly_one_mirror_initialization_and_fetch() {
@@ -1804,7 +1818,7 @@ mod tests {
         );
     }
 
-    /// T02.7 verification: a failed mirror update never deletes a usable existing mirror.
+    /// Verification: a failed mirror update never deletes a usable existing mirror.
     #[tokio::test]
     async fn failed_mirror_update_leaves_existing_mirror_usable() {
         let fx = build_fixture();
@@ -1875,7 +1889,7 @@ mod tests {
         );
     }
 
-    /// T02.7 reclamation, exercised end-to-end through [`GixGitClient`].
+    /// reclamation, exercised end-to-end through [`GixGitClient`].
     #[tokio::test]
     async fn collect_mirror_garbage_removes_an_unused_mirror() {
         let fx = build_fixture();
@@ -2686,7 +2700,7 @@ mod tests {
             "dropping RepoCheckout must delete checked-out directory"
         );
         // The temporary checkout directory is gone; the only thing left under `work_root` is the
-        // persistent mirror layout (T02.7), which survives by design.
+        // persistent mirror layout, which survives by design.
         let remaining: Vec<String> = std::fs::read_dir(custom_work_root.path())
             .expect("read work_root")
             .map(|entry| {
@@ -2910,7 +2924,7 @@ mod tests {
         }
     }
 
-    /// **`T12.4` security boundary:** a plaintext `http://` remote can never carry `Secret`-backed
+    /// **Security boundary:** a plaintext `http://` remote can never carry `Secret`-backed
     /// credentials, because the URL policy refuses it under **both** policies — before a transport
     /// exists — and `gix` itself refuses to put credentials on the wire in clear text. Without this
     /// the whole credential path would have a silent plaintext downgrade.

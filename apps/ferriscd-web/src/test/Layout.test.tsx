@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -33,7 +47,7 @@ function renderShell(initialEntry = "/") {
   );
 }
 
-describe("Layout accessibility (T17.3)", () => {
+describe("Layout accessibility", () => {
   beforeEach(() => {
     resetTokenMemoryCache();
     window.sessionStorage.clear();
@@ -128,7 +142,7 @@ describe("Layout accessibility (T17.3)", () => {
     }
   });
 
-  it("offers the fleet overview as a primary destination (T20.5)", () => {
+  it("offers the fleet overview as a primary destination", () => {
     renderShell("/overview");
 
     const nav = screen.getByRole("navigation", { name: "Primary" });

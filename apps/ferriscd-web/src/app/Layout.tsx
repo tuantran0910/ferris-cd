@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   FolderGit2,
   Gauge,
@@ -33,7 +47,7 @@ import {
 
 const NAV_ITEMS = [
   { to: "/", label: "Applications", icon: Layers, end: true },
-  // `T20.5`: the fleet-wide rollup. It sits next to Applications (not inside it) because it answers
+  // The fleet-wide rollup. It sits next to Applications (not inside it) because it answers
   // a different question — "how is the fleet doing" rather than "what does this application do" —
   // and it is scoped by the same RBAC filter as the list it aggregates.
   { to: "/overview", label: "Overview", icon: Gauge, end: true },
@@ -50,7 +64,7 @@ const NAV_ITEMS = [
  * the same element instance — the list must not animate, scroll or remount every
  * time an operator types in the search box.
  *
- * Accessibility (`T17.3`, WCAG 2.2 AA):
+ * Accessibility (WCAG 2.2 AA):
  * - the **first** focusable element is a "Skip to main content" link, visible on focus, pointing at
  *   `<main id="main-content">`, so keyboard users never have to tab through the header to reach a
  *   dashboard;
@@ -220,7 +234,7 @@ export function Layout() {
         </div>
       </header>
 
-      {/* `T19.2`: a warning *before* the token expires, while the operator still has a session — the
+      {/* Warn *before* the token expires, while the operator still has a session — the
           one-click re-authenticate keeps the current route, so nothing in progress is lost. */}
       {sessionStatus === "expiring" && (
         <div

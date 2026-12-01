@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `ferriscd` CLI binary entrypoint.
 
 mod client;
@@ -13,7 +27,7 @@ pub const EXIT_OK: u8 = 0;
 pub const EXIT_ERROR: u8 = 1;
 /// Exit code for "the application is out of sync" (`ferriscd app diff`), so CI can gate on it.
 pub const EXIT_OUT_OF_SYNC: u8 = 2;
-/// Exit code for "a policy rule refuses this bundle" (`ferriscd app diff`, `T20.2`).
+/// Exit code for "a policy rule refuses this bundle" (`ferriscd app diff`).
 ///
 /// Distinct from [`EXIT_OUT_OF_SYNC`] so a CI pipeline can branch on a policy refusal separately;
 /// the value is defined next to the command that returns it
@@ -33,20 +47,15 @@ enum Commands {
     Apply(commands::apply::ApplyArgs),
     /// Apply a single Kubernetes YAML manifest via Server-Side Apply.
     ApplyFile(commands::apply_file::ApplyFileArgs),
-    /// Export or restore a secret-free disaster-recovery bundle (`T20.4`).
+    /// Export or restore a secret-free disaster-recovery bundle.
     Backup(commands::backup::BackupArgs),
     /// Generate or verify the committed FerrisCD CustomResourceDefinition manifests.
     Crd(commands::crd::CrdArgs),
     /// Run the Kubernetes controller (watch `Application` CRs and sync them).
-    ///
-    /// Boxed for the same reason as `Server`: the `T18.4` OCI registry flags otherwise make this
-    /// variant large enough for `clippy::large_enum_variant`, and `clap` accepts a boxed subcommand
-    /// payload.
+    // Boxed to keep enum variant sizes balanced (`clap` accepts boxed subcommand payloads).
     Controller(Box<commands::controller::ControllerArgs>),
     /// Run the controller **and** the in-process REST API/webhook server in one process.
-    ///
-    /// Boxed because `ServerArgs` (with the `T19.1` OIDC flags) otherwise makes this enum large enough
-    /// for `clippy::large_enum_variant`; `clap` accepts a boxed subcommand payload.
+    // Boxed to keep enum variant sizes balanced (`clap` accepts boxed subcommand payloads).
     Server(Box<commands::server::ServerArgs>),
     /// Store the API server URL and a Kubernetes bearer token (`~/.config/ferriscd/config.json`).
     Login(commands::login::LoginArgs),

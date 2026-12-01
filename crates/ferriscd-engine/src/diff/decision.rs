@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The pure sync decision gate: should this reconcile apply anything at all?
 //!
 //! `v0.2` applied the whole desired set on every pass, which is neither idempotent nor cheap.
@@ -15,7 +29,7 @@
 //! drift made `selfHeal: true` execute on every reconcile forever; it is now terminal (see
 //! [`DiffSummary::has_ownership_conflicts`]) and keeps `status.sync.status` at `OutOfSync`.
 //!
-//! # Finding H7: `spec` edits that produce no commit
+//! #: `spec` edits that produce no commit
 //!
 //! `selfHeal: false` historically compared only `commit_sha`, so editing
 //! `spec.source.git.path` (a different directory in the *same* commit) never triggered a sync
@@ -45,7 +59,7 @@ pub enum SkipReason {
     SelfHealDisabled,
     /// Self-healing is enabled and nothing drifted: live state already matches Git.
     AlreadySynced,
-    /// The `AppProject`'s deployment-governance window blocks this sync right now (`T17.4`).
+    /// The `AppProject`'s deployment-governance window blocks this sync right now.
     ///
     /// A window is a *governance* refusal, not a policy violation: drift is still computed and
     /// reported (`OutOfSync`), the controller still keeps `Ready=True` (`reason=SyncWindowActive`),
@@ -87,7 +101,7 @@ impl fmt::Display for SkipReason {
 pub enum SyncTrigger {
     /// A manual operation was requested (`ferriscd.io/operation`, CLI, API).
     Manual,
-    /// The resolved commit SHA or the `spec.source`/`spec.destination` hash changed (finding H7).
+    /// The resolved commit SHA or the `spec.source`/`spec.destination` hash changed.
     SourceChanged,
     /// The source is unchanged but live state drifted (`OutOfSync`/`Missing`).
     ///
@@ -241,10 +255,10 @@ pub fn source_spec_hash(spec: &ApplicationSpec) -> Result<String, SourceSpecHash
     let mut root: BTreeMap<&str, Value> = BTreeMap::new();
     root.insert("destination", destination);
     root.insert("source", source);
-    // `T20.1`: a multi-source `Application` additionally hashes its `spec.sources` list, so editing
+    // A multi-source `Application` additionally hashes its `spec.sources` list, so editing
     // a values repository's `targetRevision`/`path`/`tag` (or reordering the list) triggers a sync
     // under `selfHeal: false` even before the source list resolves to different revisions. The key is
-    // **absent** for a single-source `Application`, which keeps every pre-`T20.1` spec hash — and
+    // **absent** for a single-source `Application`, which keeps every single-source spec hash — and
     // therefore every stored `status.sync.lastSyncedSpecHash` — byte-identical across the upgrade.
     if !spec.sources.is_empty() {
         let sources = serde_json::to_value(&spec.sources).map_err(|err| SourceSpecHashError {
@@ -271,7 +285,7 @@ fn last_synced(app: &Application) -> (Option<&str>, Option<&str>) {
     )
 }
 
-/// The deployed governance verdict on *when* this pass may sync (`T17.4`).
+/// The deployed governance verdict on *when* this pass may sync.
 ///
 /// The engine's window evaluation
 /// ([`SyncWindowVerdict`](crate::policy::sync_windows::SyncWindowVerdict)) is reduced to this
@@ -334,7 +348,7 @@ impl fmt::Display for SyncWindowGate {
 /// The order of the checks is the specification, not an implementation detail:
 ///
 /// 1. a `Deny` sync window blocks the pass — including a manual one, unless every blocking window
-///    sets `manualSync: true` (`T17.4`),
+///    sets `manualSync: true`,
 /// 2. a manual operation always executes (it bypasses every sync *policy*),
 /// 3. `automated: None` never executes automatically,
 /// 4. `selfHeal: false` executes **only** on a source change (revision or spec hash),
@@ -342,7 +356,7 @@ impl fmt::Display for SyncWindowGate {
 ///    orphan.
 ///
 /// `manual_op` is the caller's verdict on `ferriscd.io/operation`/CLI/API requests; this
-/// function never reads annotations itself (that is the controller's job in `T07.5`). `window` is
+/// function never reads annotations itself (that is the controller's job). `window` is
 /// the caller's verdict on `AppProject.spec.syncWindows`, evaluated at the caller's `now`: this
 /// function never reads a clock, so a blocked pass is reproducible in a unit test.
 #[must_use]
@@ -354,7 +368,7 @@ pub fn should_sync(
     manual_op: bool,
     window: SyncWindowGate,
 ) -> SyncDecision {
-    // `T17.4` trap guard: a blocked window wins over *everything*, including a manual request,
+    // A blocked window wins over *everything*, including a manual request,
     // unless the project explicitly opted that window into manual override. Automated triggers are
     // never overridden (`window.allows_manual()` is only consulted together with `manual_op`).
     if window.is_denied() && !(manual_op && window.allows_manual()) {
@@ -375,7 +389,7 @@ pub fn should_sync(
         return SyncDecision::Skip(SkipReason::AutomatedDisabled);
     };
 
-    // Finding H7: a `spec.source`/`spec.destination` edit with an unchanged commit SHA must
+    // A `spec.source`/`spec.destination` edit with an unchanged commit SHA must
     // still be synced, so the pair (revision, spec hash) is compared, not just the revision.
     let (last_revision, last_spec_hash) = last_synced(app);
     let source_changed =
@@ -413,7 +427,7 @@ mod tests {
     use crate::diff::types::{DiffStatus, ResourceDiff};
     use crate::manifest::ResourceKey;
 
-    /// Every pre-`T17.4` test exercises the gate with **no** sync window: the shim keeps those
+    /// Baseline tests exercise the gate with **no** sync window: this shim keeps those
     /// truth tables unchanged, and the window cases call `super::should_sync` explicitly.
     fn should_sync(
         app: &Application,
@@ -674,7 +688,7 @@ mod tests {
         );
     }
 
-    /// Finding M4: an ownership conflict must not make `selfHeal: true` execute forever.
+    /// An ownership conflict must not make `selfHeal: true` execute forever.
     ///
     /// The object belongs to another `Application`, so no apply can resolve it; the gate skips
     /// (the conflict is still reported in `status`, which stays `OutOfSync`).
@@ -718,7 +732,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // source_spec_hash (finding H7)
+    // source_spec_hash
     // ------------------------------------------------------------------
 
     /// The headline H7 case: editing `spec.source.git.path` produces no new commit, so the
@@ -768,7 +782,7 @@ mod tests {
         assert_ne!(before_hash, after_hash);
     }
 
-    /// **`T18.4` acceptance criterion.** Editing `spec.source.oci.tag`, `.digest`, or `.path`
+    /// **Acceptance criterion.** Editing `spec.source.oci.tag`, `.digest`, or `.path`
     /// changes `source_spec_hash`, so under `selfHeal: false` the pass executes even though the
     /// resolved digest is unchanged (the tag→digest resolution is *not* what the gate keys on).
     #[test]
@@ -991,7 +1005,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Sync windows (T17.4)
+    // Sync windows
     // ------------------------------------------------------------------
 
     /// A blocked window stops **every** automated trigger, whatever the drift verdict is.

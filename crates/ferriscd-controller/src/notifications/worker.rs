@@ -1,11 +1,25 @@
-//! The delivery worker: channel resolution, SSRF validation, bounded retries (`T19.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The delivery worker: channel resolution, SSRF validation, bounded retries.
 //!
 //! # Why delivery is a separate task
 //!
 //! Everything in this module can block on the network. It runs on its own Tokio task fed by a
 //! bounded channel (`try_send`, capacity `DEFAULT_QUEUE_CAPACITY`), so:
 //!
-//! * a hung Slack endpoint delays the *notifications*, never a reconcile pass (the `T19.4`
+//! * a hung Slack endpoint delays the *notifications*, never a reconcile pass (the
 //!   non-functional requirement), and
 //! * the memory cost of a slow receiver is capped by the channel, and each delivery is capped by
 //!   [`DEFAULT_REQUEST_TIMEOUT`] and [`DEFAULT_MAX_ATTEMPTS`].
@@ -302,7 +316,7 @@ impl ChannelSource for SecretChannelSource {
 
 /// One HTTP POST the transport must perform.
 ///
-/// `Debug` is hand-written (finding **R1-M4**): the URL may carry a replayable webhook token in its
+/// `Debug` is hand-written: the URL may carry a replayable webhook token in its
 /// path or query string, and a header *value* may carry the bearer credential or the HMAC, so only
 /// the redacted destination, the header **names** and the body's size are printable.
 #[derive(Clone, PartialEq, Eq)]
@@ -399,7 +413,7 @@ pub trait NotificationTransport: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<DeliveryResponse, TransportError>>;
 }
 
-/// The redirect policy a [`TransportConfig`] maps to (`T19.4` trap guard).
+/// The redirect policy a [`TransportConfig`] maps to.
 ///
 /// `reqwest::redirect::Policy` is opaque and implements neither `Debug` nor `PartialEq`, so the
 /// mapping "`max_redirects == 0` means `Policy::none()`" cannot be asserted through it. This small
@@ -410,7 +424,7 @@ pub trait NotificationTransport: Send + Sync + 'static {
 pub enum RedirectPolicy {
     /// Never follow a redirect (`reqwest::redirect::Policy::none()`).
     None,
-    /// Follow at most this many redirects (never used in production: the SSRF trap guard).
+    /// Follow at most this many redirects (never used in production: SSRF protection forbids redirects).
     Limited(usize),
 }
 
@@ -440,7 +454,7 @@ impl RedirectPolicy {
     }
 }
 
-/// What [`ReqwestTransport::build`] configured the production client with (finding **R1-H2**).
+/// What [`ReqwestTransport::build`] configured the production client with.
 ///
 /// `reqwest::Client` exposes no accessor for its own builder state, so the settings are recorded
 /// here: that is what makes "the client really is HTTPS-only, proxy-free, redirect-free and pinned
@@ -541,7 +555,7 @@ impl ReqwestTransport {
         let mut builder = reqwest::Client::builder()
             .https_only(config.https_only)
             .timeout(config.timeout)
-            // `T19.4` trap guard: a redirect is the classic SSRF bypass, so none is followed. The
+            // A redirect is the classic SSRF bypass, so none is followed. The
             // worker independently refuses every 3xx, so the guard does not depend on this one line.
             .redirect(config.redirect_policy().to_reqwest());
         if config.proxy_disabled {
@@ -561,7 +575,7 @@ impl ReqwestTransport {
         Ok(Self { client, config })
     }
 
-    /// The configuration this transport's client was built with (finding **R1-H2**).
+    /// The configuration this transport's client was built with.
     #[must_use]
     pub fn config(&self) -> &TransportConfig {
         &self.config
@@ -702,7 +716,7 @@ impl DeliveryOutcome {
 
 /// The bounded delivery worker.
 ///
-/// # Concurrency (finding R1-M3)
+/// # Concurrency
 ///
 /// The worker keeps at most [`DEFAULT_DELIVERY_CONCURRENCY`] deliveries in flight, each on its own
 /// task: a destination that takes the full 5 s timeout cannot make every *other* `Application`'s
@@ -710,7 +724,7 @@ impl DeliveryOutcome {
 /// The bound is what keeps the memory and socket cost of a burst predictable, and the bounded queue
 /// in front of it is what keeps a pathological receiver from delaying a reconcile.
 ///
-/// # Failure isolation (finding R1-M2)
+/// # Failure isolation
 ///
 /// Each delivery is run under `catch_unwind` and each task's join result is inspected: a panic in a
 /// template, an adapter or a transport (including a third-party one) is logged as an error and
@@ -729,7 +743,7 @@ pub struct NotificationWorker {
     concurrency: usize,
 }
 
-/// The delivery policy, shared by every in-flight delivery (`T19.4`).
+/// The delivery policy, shared by every in-flight delivery.
 pub struct DeliveryEngine {
     channels: Arc<dyn ChannelSource>,
     transport: Arc<dyn NotificationTransport>,
@@ -741,7 +755,7 @@ pub struct DeliveryEngine {
     retry_base_delay: Duration,
 }
 
-/// How many deliveries one worker performs concurrently (`T19.4` finding R1-M3).
+/// How many deliveries one worker performs concurrently.
 pub const DEFAULT_DELIVERY_CONCURRENCY: usize = 4;
 
 impl fmt::Debug for NotificationWorker {
@@ -923,7 +937,7 @@ impl DeliveryEngine {
             };
         let request = {
             let mut request = DeliveryRequest::from(&delivery);
-            // Finding R1-N6: post to the URL the guard *validated* (normalised scheme/host/port), not to
+            // Post to the URL the guard *validated* (normalised scheme/host/port), not to
             // the raw `Secret` value, so the bytes on the wire and the bytes that were checked cannot
             // diverge (a `https://Example.COM:443/x` in a `Secret` must not become a different
             // request than the one the guard admitted).
@@ -987,7 +1001,7 @@ impl DeliveryEngine {
     /// Backoff for the attempt that just failed: `base * 2^attempt`, jittered, saturating.
     ///
     /// The nominal delay is scaled into `[50 %, 100 %]` by a value derived from the job's
-    /// deduplication key (finding **R1-N2**). Without jitter, a fleet-wide outage that fails 200
+    /// deduplication key. Without jitter, a fleet-wide outage that fails 200
     /// Applications in the same reconcile wave retries them in lockstep and turns one thundering herd
     /// into three; deriving the jitter from the key keeps it **deterministic per delivery** (a retry
     /// test is still exact, and a retried job keeps its own schedule) while decorrelating different
@@ -1011,13 +1025,13 @@ impl DeliveryEngine {
 impl NotificationWorker {
     /// Runs until `cancel` is cancelled or the queue is closed.
     ///
-    /// The `select!` is **biased** towards the cancel token (finding **R1-M5**): once shutdown starts,
+    /// The `select!` is **biased** towards the cancel token: once shutdown starts,
     /// a job that is already queued can no longer win the race against the cancellation, so "cancel
     /// stops the worker" is a deterministic statement and not a coin flip against `recv()`.
     ///
     /// Each accepted job runs on its own task under a concurrency permit, so one slow receiver
-    /// cannot delay another `Application`'s alert (finding **R1-M3**), and a panic inside one delivery
-    /// is caught and logged instead of killing the loop (finding **R1-M2**).
+    /// cannot delay another `Application`'s alert, and a panic inside one delivery
+    /// is caught and logged instead of killing the loop.
     ///
     /// When the token is cancelled, jobs still in the queue are **not** delivered (they are logged as
     /// dropped and are not counted in `ferriscd_notifications_total`: nothing was attempted, so there
@@ -1055,7 +1069,7 @@ impl NotificationWorker {
                 let namespace = job.namespace.clone();
                 let name = job.name.clone();
                 let service = job.service;
-                // Finding R1-M2: one panicking delivery must not take the subsystem down. The panic is
+                // One panicking delivery must not take the subsystem down. The panic is
                 // logged (never re-raised) and counted as a failure so it is visible in the metric.
                 let outcome = match AssertUnwindSafe(engine.deliver(&job)).catch_unwind().await {
                     Ok(outcome) => outcome,
@@ -1108,7 +1122,7 @@ impl NotificationWorker {
     }
 }
 
-/// Logs the join result of one delivery task (`T19.4` finding **R1-M2**).
+/// Logs the join result of one delivery task.
 ///
 /// A task that panicked *outside* the `catch_unwind` (or that was aborted at shutdown) reaches this
 /// function as a `JoinError`; swallowing it is how a silently dead delivery disappears from the
@@ -1159,11 +1173,10 @@ impl NotificationWorkerHandle {
 
     /// Cancels the worker and awaits it with a bounded deadline.
     ///
-    /// What actually happens to a queued notification at shutdown (finding **R1-N5** — this used to
-    /// claim the drops were counted, which they are not): the cancellation wins against `recv()`
-    /// (the loop is biased), so jobs still in the queue are **not** attempted. They are logged as
-    /// dropped and leave no `ferriscd_notifications_total` sample at all, because nothing was
-    /// attempted and an `outcome` label would be a lie. Deliveries already in flight are awaited
+    /// What actually happens to a queued notification at shutdown: cancellation wins against
+    /// `recv()` (the loop is biased), so jobs still in the queue are **not** attempted. They are
+    /// logged as dropped and leave no `ferriscd_notifications_total` sample at all, because nothing
+    /// was attempted and an `outcome` label would be a lie. Deliveries already in flight are awaited
     /// within [`Self::DRAIN_DEADLINE`]; a delivery that outlives the deadline is lost (and logged),
     /// because a stopping process must not hang on a receiver that stopped answering.
     pub async fn shutdown(self) {
@@ -1174,7 +1187,7 @@ impl NotificationWorkerHandle {
         };
         match tokio::time::timeout(Self::DRAIN_DEADLINE, task).await {
             Ok(Ok(())) => {}
-            // `T19.4` finding R1-M2: a join error (a panic that escaped the per-delivery guard, or a
+            // A join error (a panic that escaped the per-delivery guard, or a
             // cancelled task) was previously discarded, so a dead worker looked healthy.
             Ok(Err(err)) => tracing::error!(
                 error = %err,
@@ -1333,7 +1346,7 @@ mod tests {
         .expect("a valid channel")
     }
 
-    /// A channel under an explicit name, so two recipients can be told apart (finding R1-M3's
+    /// A channel under an explicit name, so two recipients can be told apart ('s
     /// concurrency test delivers to a `slow` and a `fast` channel).
     fn named_channel(name: &str, service: NotificationService, url: &str) -> NotificationChannel {
         NotificationChannel::new(
@@ -1450,7 +1463,7 @@ mod tests {
         );
         let slept = sleeper.slept.lock().expect("sleeper lock").clone();
         assert_eq!(slept.len(), 2, "one sleep between each pair of attempts");
-        // Finding R1-N2: the delay is the nominal exponential backoff scaled into `[50 %, 100 %]` by a
+        // The delay is the nominal exponential backoff scaled into `[50 %, 100 %]` by a
         // value derived from the job's deduplication key, so a fleet-wide outage does not retry in
         // lockstep. The nominal doubling is what the bounds pin.
         assert!(
@@ -1493,7 +1506,7 @@ mod tests {
         assert!(!request.body.contains(SIGNING_KEY));
     }
 
-    /// **Finding R1-N1:** the roadmap's "max 3 exponential-backoff retries" is implemented as three
+    /// The roadmap's "max 3 exponential-backoff retries" is implemented as three
     /// *attempts* (one try plus two retries); the interpretation is pinned here so it cannot drift.
     #[test]
     fn the_attempt_ceiling_is_documented_as_attempts_not_retries() {
@@ -1514,7 +1527,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-N2:** the jitter is a pure function of the job's deduplication key, so a retry is
+    /// The jitter is a pure function of the job's deduplication key, so a retry is
     /// reproducible while two different `Application`s do not share a schedule.
     #[test]
     fn the_backoff_jitter_is_deterministic_per_delivery_and_bounded() {
@@ -1592,7 +1605,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard:** a redirect is refused, not followed, and not retried — even when it points at
+    /// A redirect is refused, not followed, and not retried — even when it points at
     /// an address the egress guard would block anyway.
     #[tokio::test]
     async fn a_redirect_is_never_followed() {
@@ -1893,7 +1906,7 @@ mod tests {
     }
 
     /// The worker finishes the queue when the **sender closes** (which is what the old
-    /// `the_spawned_worker_drains_queued_jobs_and_stops_on_cancel` actually asserted — finding R1-M5
+    /// `the_spawned_worker_drains_queued_jobs_and_stops_on_cancel` actually asserted
     /// kept the name honest).
     #[tokio::test]
     async fn the_worker_finishes_queued_jobs_when_the_sender_closes() {
@@ -1926,7 +1939,7 @@ mod tests {
         handle.shutdown().await;
     }
 
-    /// **Finding R1-M5:** `shutdown` (a cancel) is *not* a drain. The loop is biased towards the cancel
+    /// `shutdown` (a cancel) is *not* a drain. The loop is biased towards the cancel
     /// token, so a queued job is dropped deterministically instead of racing `recv()` — and the drop
     /// is reported as a log, never as an `outcome` sample (nothing was attempted).
     #[tokio::test]
@@ -1971,7 +1984,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-M3:** a slow destination does not block another `Application`'s alert.
+    /// A slow destination does not block another `Application`'s alert.
     ///
     /// The worker used to deliver strictly serially, so one receiver that used its whole 5 s timeout
     /// delayed *every* other notification by 5 s. The gate is released by the test, never by a sleep.
@@ -2046,7 +2059,7 @@ mod tests {
         handle.shutdown().await;
     }
 
-    /// **Finding R1-M2:** a panicking delivery is logged, counted and survived — the worker keeps
+    /// A panicking delivery is logged, counted and survived — the worker keeps
     /// delivering the next job (a `catch_unwind` per delivery).
     #[tokio::test]
     async fn a_panicking_delivery_does_not_stop_the_worker() {
@@ -2118,7 +2131,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-N6:** the request goes to the URL the egress guard *validated*, not to the raw
+    /// The request goes to the URL the egress guard *validated*, not to the raw
     /// `Secret` value, so the bytes on the wire are the bytes that were checked.
     #[tokio::test]
     async fn the_request_uses_the_validated_url() {
@@ -2147,7 +2160,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-H2:** the production client's configuration is *assertable*, and a plaintext
+    /// The production client's configuration is *assertable*, and a plaintext
     /// destination is refused by the client itself (offline: no DNS, no socket).
     #[tokio::test]
     async fn the_production_transport_refuses_plaintext_and_follows_no_redirects() {
@@ -2223,7 +2236,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-M4:** neither request type prints its URL, a header value, or the body.
+    /// Neither request type prints its URL, a header value, or the body.
     #[test]
     fn delivery_debug_output_redacts_the_url_and_the_header_values() {
         let delivery = adapters::build_delivery(
@@ -2281,7 +2294,7 @@ q7PFAe8SsEwj++RxElO/iire8uhCfK2ILhqj9CJd0UvFPSPD/N3Hws3g9TKQnaPo\n\
 SwDxNuBq\n\
 -----END CERTIFICATE-----\n";
 
-    /// **Finding P19-H1 (the `--notifications-ca-file` half):** the operator's PEM bundle is loaded and
+    /// The operator's PEM bundle is loaded and
     /// **added** to the client's roots — verification, hostname/IP checks, HTTPS-only and the SSRF
     /// resolver are all untouched — and every failure mode (missing, empty, not PEM) fails closed at
     /// startup instead of silently falling back to "no extra trust".

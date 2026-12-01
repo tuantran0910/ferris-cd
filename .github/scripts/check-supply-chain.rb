@@ -1,7 +1,21 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
-# Supply-chain policy checks for FerrisCD (`T17.5`).
+# Copyright 2026 FerrisCD Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Supply-chain policy checks for FerrisCD.
 #
 # Shared by `.github/workflows/ci.yml` (every PR) and
 # `.github/workflows/security-audit.yml` (weekly cron) so the enforced policy and the
@@ -34,7 +48,7 @@ action_files = Dir.glob(".github/actions/**/action.{yml,yaml}").sort
   end
 end
 
-# 2. The T17.5 Trap Guard: sign by immutable digest only, never a mutable tag or key.
+# 2. Sign by immutable digest only, never a mutable tag or long-lived key.
 #    Shell line continuations are joined first so cosmetic reformatting cannot bypass the checks.
 release = ".github/workflows/release.yml"
 ([release] + action_files).select { |file| File.file?(file) }.each do |file|

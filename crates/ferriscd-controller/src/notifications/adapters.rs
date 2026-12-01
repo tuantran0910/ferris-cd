@@ -1,4 +1,18 @@
-//! Delivery adapters: one payload per service, plus the generic-webhook HMAC (`T19.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Delivery adapters: one payload per service, plus the generic-webhook HMAC.
 //!
 //! | Service | Body | Credential |
 //! |---|---|---|
@@ -50,7 +64,7 @@ pub const MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 
 /// One HTTP request the worker may send: a validated URL, headers, and a bounded JSON body.
 ///
-/// `Debug` is hand-written (finding **R1-M4**): a `#[derive(Debug)]` here would print the raw
+/// `Debug` is hand-written: a `#[derive(Debug)]` here would print the raw
 /// destination URL — whose path or query string *is* the Slack/Teams webhook token — and every
 /// header **value**, one of which is the Slack bearer token and another the HMAC. Only the redacted
 /// URL, the header names and the body's size are printable.
@@ -832,7 +846,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-M4:** `Delivery`'s hand-written `Debug` prints the **redacted** destination, the
+    /// `Delivery`'s hand-written `Debug` prints the **redacted** destination, the
     /// header *names* and the body's size — never the URL path/query (a Slack/Teams webhook token
     /// lives there), never a header value (the HMAC and the Slack bearer token are header values),
     /// and never the body (it repeats the `Application`'s condition message).

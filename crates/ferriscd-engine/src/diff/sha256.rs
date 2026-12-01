@@ -1,8 +1,22 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Dependency-free SHA-256 (FIPS 180-4), used for diff fingerprints and webhook HMACs.
 //!
 //! # Why hand-rolled
 //!
-//! No SHA-256 implementation exists in `Cargo.lock` (`sha2` is absent) and Phase 07 does not add
+//! Self-contained SHA-256 implementation kept inline so `ferriscd-engine` does not add
 //! crates — unlike `jsonptr`, which was already in the lock as a `json-patch` dependency and so
 //! cost nothing to use directly. Hand-rolling a hash is normally the wrong call, and it is
 //! acceptable here because every use is either a **non-authenticated fingerprint** or a MAC whose
@@ -11,8 +25,8 @@
 //! * Secret value redaction (`redact`), so a diff can prove *whether* a value changed
 //!   without exposing it,
 //! * `source_spec_hash` (`decision`), so an `Application.spec` edit that produces no new
-//!   commit still triggers a sync (finding H7), and
-//! * the `T14.2` GitHub `X-Hub-Signature-256` HMAC, which [`digest`] backs
+//!   commit still triggers a sync, and
+//! * the GitHub `X-Hub-Signature-256` HMAC, which [`digest`] backs
 //!   ([`crate::diff::sha256`] is the *only* SHA-256 in the workspace, so `ferriscd-server` builds
 //!   its HMAC on top of it instead of adding a second hash implementation).
 //!
@@ -115,7 +129,7 @@ const HEX: [u8; 16] = *b"0123456789abcdef";
 
 /// Computes the SHA-256 digest of `message`.
 ///
-/// Public because it is the workspace's only SHA-256: `ferriscd-server` builds its `T14.2`
+/// Public because it is the workspace's only SHA-256: `ferriscd-server` builds its
 /// `X-Hub-Signature-256` HMAC on top of it rather than linking a second hash implementation.
 /// Treat it as a primitive, not as an authentication API — see the module docs.
 #[must_use]

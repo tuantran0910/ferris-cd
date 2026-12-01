@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The REST API: routes, handlers, and the DTOs the OpenAPI contract freezes.
 //!
 //! Four route groups, deliberately disjoint (see [`crate::auth`]):
@@ -5,12 +19,12 @@
 //! ```text
 //! public      GET  /healthz
 //!             GET  /readyz
-//!             GET  /api/v1/auth/config             (T19.1 sign-in discovery)
-//! sessions    GET  /api/v1/auth/login              (T19.2 BFF; 404 unless --oidc-bff-enabled)
+//!             GET /api/v1/auth/config (sign-in discovery)
+//! sessions GET /api/v1/auth/login (BFF; 404 unless --oidc-bff-enabled)
 //!             GET  /api/v1/auth/callback           (state cookie must match the query parameter)
 //!             POST /api/v1/auth/logout             (CSRF double-submit required)
-//! webhooks    POST /api/v1/webhooks/github         (HMAC-authenticated, T14.2)
-//!             POST /api/v1/webhooks/gitlab         (token-authenticated, T14.2)
+//! webhooks POST /api/v1/webhooks/github (HMAC-authenticated)
+//!             POST /api/v1/webhooks/gitlab (token-authenticated)
 //! protected   GET  /api/v1/applications
 //!             GET  /api/v1/applications/stream
 //!             GET  /api/v1/applications/{ns}/{name}
@@ -28,18 +42,18 @@
 //! Every handler is a thin adapter over a [`crate::state`] seam and does exactly three things:
 //! read, call one seam, map the result. Nothing is cached, nothing is persisted, and no handler
 //! mutates an `Application` except `sync`/`rollback`, which patch one annotation so the **controller**
-//! performs the work (finding C9: the API never re-implements the engine, and never stores state to
+//! performs the work (the API never re-implements the engine, and never stores state to
 //! avoid doing so).
 //!
 //! `ferriscd.io/operation` is a **single slot** that the controller consumes once a pass has settled
 //! (`{"sync":{}}` after a manual sync, `{"rollback":{"id":N}}` after the rollback is applied). The
 //! operation handlers therefore work with a *pending* request rather than refusing one: a repeated
 //! sync is an idempotent `202`, a rollback supersedes whatever is there, and only an unconsumed
-//! rollback followed by a sync is a `409` (finding `P14-C1`).
+//! rollback followed by a sync is a `409`.
 //!
 //! Every failure — including a rejected body — is the one `{"error":{"code","message"}}` shape
 //! ([`crate::error`]); the handlers take `Bytes` and parse it themselves so an oversized body is the
-//! documented `413` and a malformed one never echoes what was sent (finding `P14-M1`).
+//! documented `413` and a malformed one never echoes what was sent.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -94,8 +108,8 @@ pub const MAX_GRAPH_NODES: usize = 500;
 /// Workload kinds whose children are discovered through `metadata.ownerReferences`.
 ///
 /// Nothing else is traversed: a `Service`/`ConfigMap` has no owned pods, and wandering through
-/// arbitrary owner references would turn one request into a cluster-wide walk (ADR-004 forbids
-/// background informers; this keeps the *on-demand* read equally narrow).
+/// arbitrary owner references would turn one request into a cluster-wide walk (on-demand scoped
+/// reconciliation forbids background informers; this keeps the *on-demand* read equally narrow).
 const TRAVERSABLE_KINDS: [&str; 3] = ["Deployment", "StatefulSet", "DaemonSet"];
 
 /// Kinds whose children are traversed one more level (`ReplicaSet -> Pod`).
@@ -158,12 +172,12 @@ pub struct ApplicationSummary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub observed_generation: Option<i64>,
     /// `metadata.labels["ferriscd.io/applicationset"]`: the `ApplicationSet` that generated this
-    /// `Application` (`T19.3`). Absent for a hand-authored one, which is what the web UI badges on.
+    /// `Application`. Absent for a hand-authored one, which is what the web UI badges on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub applicationset: Option<String>,
 }
 
-/// The `sourceType` value assumed for a payload that predates the field (`T18.4`).
+/// The `sourceType` value assumed for a payload that predates the field.
 ///
 /// A `v1.1` server only serves Git sources, so `git` is the honest default rather than an error
 /// that would make an upgraded CLI unusable against a not-yet-upgraded control plane.
@@ -173,11 +187,11 @@ fn git_source_type() -> String {
 
 /// `spec.source` summary.
 ///
-/// `T18.4` added the source **kind** and, for an OCI artifact, its `tag` and pinned `digest`. The
+/// Carries the source **kind** and, for an OCI artifact, its `tag` and pinned `digest`. These
 /// fields are additive: a Git `Application` keeps `sourceType: "git"` with no `tag`/`digest` key at
 /// all, so an existing client sees exactly the payload it saw before.
 ///
-/// **Client/server skew (finding M6).** `sourceType` is *new*, so a `v1.1` server does not send it.
+/// **Client/server skew.** `sourceType` is *new*, so a `v1.1` server does not send it.
 /// Deserializing therefore defaults to `"git"` (the only source kind that version could serve)
 /// instead of failing the whole response, while the **response** schema keeps the field required
 /// (`#[schema(required = true)]`) — a `v1.2` server always fills it in, and the generated
@@ -208,23 +222,23 @@ pub struct SourceView {
     pub digest: Option<String>,
     /// Selected renderer (`auto`, `plainYaml`, `kustomize`, `helm`).
     pub renderer: String,
-    /// Whether the `Application` declares `spec.sources` (`T20.1`).
+    /// Whether the `Application` declares `spec.sources`.
     ///
     /// A single-source `Application` omits the key entirely and `sources` below is empty, so its
     /// payload stays byte-identical to the `v1.1` one. It defaults to `false` when absent, which
     /// covers both an older server's payload and that omitted-key case.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub multi_source: bool,
-    /// Every declared source, in declaration order (`T20.1`).
+    /// Every declared source, in declaration order.
     ///
     /// `source` above always describes the **rendered** source (the first entry that contributes
-    /// manifests), so a pre-`T20.1` client keeps working; this list is what carries the values
+    /// manifests), so older single-source clients keep working; this list is what carries the values
     /// repository and its alias. Empty for a single-source `Application`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<SourceEntryView>,
 }
 
-/// One `spec.sources` entry (`T20.1`).
+/// One `spec.sources` entry.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceEntryView {
@@ -278,7 +292,7 @@ pub struct SyncView {
     /// When that settled sync happened (RFC 3339).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_synced_at: Option<String>,
-    /// Resolved revision of every declared source, in declaration order (`T20.1`).
+    /// Resolved revision of every declared source, in declaration order.
     ///
     /// Empty for a single-source `Application`, whose one revision is `revision` above.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -327,7 +341,7 @@ pub struct HistoryView {
     pub revision: Option<String>,
     /// When it was deployed (RFC 3339).
     pub deployed_at: String,
-    /// Per-source revisions of that deployment (`T20.1`); empty for a single-source deployment.
+    /// Per-source revisions of that deployment; empty for a single-source deployment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub revisions: Vec<String>,
 }
@@ -364,7 +378,7 @@ pub struct ApplicationDetailView {
     /// The running operation, when one is recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub operation: Option<OperationView>,
-    /// The `AppProject` sync-window verdict for this `Application` right now (`T17.4`).
+    /// The `AppProject` sync-window verdict for this `Application` right now.
     ///
     /// Absent when the project configures no window: a project without governance windows adds
     /// nothing to the payload. (`ApplicationDetailView` has no `rename_all`, so the wire name is
@@ -495,7 +509,7 @@ pub struct DiffSummaryView {
     pub field_conflicts: usize,
 }
 
-/// One pre-sync policy gate violation (`T20.2`).
+/// One pre-sync policy gate violation.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyViolationView {
@@ -530,7 +544,7 @@ pub struct DiffView {
     /// One entry per resource in `desired ∪ status.inventory`.
     #[serde(default)]
     pub resources: Vec<DiffResourceView>,
-    /// Pre-sync policy gate violations (`T20.2`), blockings and advisories alike.
+    /// Pre-sync policy gate violations, blockings and advisories alike.
     ///
     /// Empty when no rule is in force or every rule passed. `wouldSync` is `false` whenever one of
     /// these is `Enforce`: the payload *shows* a refused bundle rather than hiding it behind an
@@ -609,9 +623,9 @@ pub struct ProjectView {
     /// `spec.allowedServiceAccounts`.
     #[serde(default)]
     pub allowed_service_accounts: Vec<String>,
-    /// `spec.syncWindows`, each with its state at the moment of the response (`T17.4`).
+    /// `spec.syncWindows`, each with its state at the moment of the response.
     ///
-    /// Empty (and omitted) for a project that configures no window, so the pre-`T17.4` payload is
+    /// Empty (and omitted) for a project that configures no window, so the baseline payload is
     /// byte-identical for every such project.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sync_windows: Vec<ProjectSyncWindowView>,
@@ -620,7 +634,7 @@ pub struct ProjectView {
     pub next_sync_window_transition: Option<String>,
 }
 
-/// One `spec.syncWindows[]` entry with its state at the moment of the response (`T17.4`).
+/// One `spec.syncWindows[]` entry with its state at the moment of the response.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSyncWindowView {
@@ -659,7 +673,7 @@ pub struct ProjectSyncWindowView {
     pub error: Option<String>,
 }
 
-/// The sync-window verdict for one `Application` right now (`T17.4`).
+/// The sync-window verdict for one `Application` right now.
 ///
 /// The UI needs this to explain a blocked `POST .../sync` *before* the operator clicks: a window is
 /// a time-based refusal, and "nothing happened" is indistinguishable from a controller stall
@@ -667,7 +681,7 @@ pub struct ProjectSyncWindowView {
 /// (`manualSync: true` on every blocking window).
 ///
 /// A blocked manual sync is **deferred, not rejected**: the controller pauses the requested
-/// operation and runs it when the window lifts, without asking again (finding N-c), so the modal
+/// operation and runs it when the window lifts, without asking again, so the modal
 /// tells the operator *when* it will happen rather than to come back and click twice.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -703,7 +717,7 @@ pub struct ClusterView {
     pub in_cluster: bool,
 }
 
-/// `GET /api/v1/applicationsets` body (`T19.3`).
+/// `GET /api/v1/applicationsets` body.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ApplicationSetListView {
     /// Every `ApplicationSet` of the control-plane namespace.
@@ -742,7 +756,7 @@ pub struct ApplicationSetView {
     pub ready: Option<String>,
 }
 
-/// `GET /api/v1/applications/{namespace}/{name}/events` body (`T17.3`).
+/// `GET /api/v1/applications/{namespace}/{name}/events` body.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ApplicationEventListView {
     /// The latest events, newest first, at most 50.
@@ -780,11 +794,11 @@ pub struct ApplicationEventView {
     pub first_observed_at: Option<String>,
 }
 
-/// `GET /api/v1/auth/config` body (`T19.1`).
+/// `GET /api/v1/auth/config` body.
 ///
 /// Served from the **public** group: the SPA and `ferriscd login --oidc` must learn how to
 /// authenticate before they have a token, so this carries only what a stranger may know — the auth
-/// mode, the issuer, the public client id and the scopes (`T19.2` consumes it).
+/// mode, the issuer, the public client id, and the OIDC scopes.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthConfigView {
@@ -792,7 +806,7 @@ pub struct AuthConfigView {
     pub auth_mode: String,
     /// The configured OIDC issuer. **Absent** when OIDC is disabled; never `null`.
     //
-    // Finding `N4`: the field is absent — never `null` — when OIDC is off, so the published schema
+    // The field is absent — never `null` — when OIDC is off, so the published schema
     // says "an optional string" instead of `string | null`, a third state the server cannot produce.
     // `value_type` keeps the Rust field an `Option` (serde still omits it) while the schema is a
     // plain optional string.
@@ -801,18 +815,18 @@ pub struct AuthConfigView {
     pub issuer: Option<String>,
     /// The configured OAuth client id. **Absent** when OIDC is disabled; never `null`.
     //
-    // Absent, never `null`, exactly like `issuer` (finding `N4`).
+    // Absent, never `null`, exactly like `issuer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = String)]
     pub client_id: Option<String>,
     /// The scopes the client should request from the IdP. Always present (`[]` when OIDC is off).
     //
-    // Finding `N4`: the handler always emits this field, so the contract marks it **required**
+    // The handler always emits this field, so the contract marks it **required**
     // (`scopes: string[]`, not `scopes?: string[]`). That is why there is no `#[serde(default)]`
     // here: the attribute would mark the field optional in the published schema while every
     // response carries it.
     pub scopes: Vec<String>,
-    /// Whether the optional server-side (BFF cookie) session mode is enabled (`T19.2`).
+    /// Whether the optional server-side (BFF cookie) session mode is enabled.
     pub bff_enabled: bool,
 }
 
@@ -824,11 +838,11 @@ pub struct AuthConfigView {
 ///
 /// The body limit is installed **once, on the outermost router**, so it applies before any
 /// extractor runs — including the webhook handlers, which is what makes an oversized delivery a
-/// `413` instead of a parse of a 300 MiB body (`T14.2`).
+/// `413` instead of a parse of a 300 MiB body.
 pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/api/v1/applications", get(list_applications))
-        // `T17.3`: the SSE feed is a **fixed** path, registered before the parameterised routes so
+        // The SSE feed is a **fixed** path, registered before the parameterised routes so
         // `stream` can never be read as an `Application` namespace.
         .route("/api/v1/applications/stream", get(stream_applications))
         .route(
@@ -856,12 +870,12 @@ pub fn router(state: AppState) -> Router {
             post(rollback_application),
         )
         .route("/api/v1/projects", get(list_projects))
-        // `T19.3`: the read-only `ApplicationSet` view. Generation itself is opt-in in the
+        // The read-only `ApplicationSet` view. Generation itself is opt-in in the
         // controller; the API only reports what exists.
         .route("/api/v1/applicationsets", get(list_applicationsets))
         .route("/api/v1/clusters", get(list_clusters))
         .route("/api/v1/openapi.json", get(openapi_document))
-        // The `T14.3` seam: one layer installed on the group before it is merged. `axum`'s
+        // The seam: one layer installed on the group before it is merged. `axum`'s
         // `route_layer` covers only the routes registered **above** it — add new protected routes
         // before this call, never after. Handlers also extract `Extension<AuthenticatedIdentity>`,
         // so a route that somehow lost the layer fails closed (500) rather than answering.
@@ -869,7 +883,7 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             auth::authenticate,
         ))
-        // `T19.2`: when the optional BFF session cookie flow is on, every mutating request that
+        // When the optional BFF session cookie flow is on, every mutating request that
         // carries that cookie must echo the double-submit CSRF header. Installed on the same route
         // group (and after the routes, like the auth layer) so a new protected POST cannot silently
         // lose it.
@@ -881,12 +895,12 @@ pub fn router(state: AppState) -> Router {
     let public = Router::new()
         .route("/healthz", get(healthz))
         .route("/readyz", get(readyz))
-        // `T19.1`: the sign-in discovery endpoint. It must be reachable **before** a caller has a
+        // The sign-in discovery endpoint. It must be reachable **before** a caller has a
         // credential (that is its whole purpose), so it is registered here, in the public group, and
         // never behind the middleware above.
         .route("/api/v1/auth/config", get(auth_config));
 
-    // `T19.2`: the optional BFF routes. Always registered so the OpenAPI document is honest about
+    // The optional BFF routes. Always registered so the OpenAPI document is honest about
     // them; each answers `404` when the server was not started with `--oidc-bff-enabled`. `logout`
     // sits in this group deliberately: it must be reachable with an expired/absent session cookie so
     // a stuck browser can always clear it, and the CSRF layer is installed on the group.
@@ -909,7 +923,7 @@ pub fn router(state: AppState) -> Router {
         .merge(auth_sessions)
         .merge(webhooks)
         .layer(DefaultBodyLimit::max(state.webhooks.max_body_bytes()))
-        // `T17.2`: outermost correlation layer so every protected handler, 401 auth rejection,
+        // Outermost correlation layer so every protected handler, 401 auth rejection,
         // and webhook delivery receives a sanitized `X-Request-Id` and echoes it on the response.
         .layer(middleware::from_fn(audit::request_id_middleware))
         .with_state(state)
@@ -934,7 +948,7 @@ pub async fn healthz() -> Json<HealthResponse> {
 
 /// Readiness probe: `503` until the control plane's startup gates (`Application` watches,
 /// `ClusterManager` initial `Secret` seed, and initial `ferriscd-rbac-cm` load) have all completed
-/// `InitDone` (`T17.1`).
+/// `InitDone`.
 #[utoipa::path(
     get,
     path = "/readyz",
@@ -950,7 +964,7 @@ pub async fn readyz(State(state): State<AppState>) -> axum::response::Response {
 
     if state.readiness.is_ready() {
         // The probe evaluation itself (`is_ready`/`reason`) allocates zero heap memory; this branch
-        // only wraps a static body (`T17.1` non-functional requirement).
+        // only wraps a static body (non-functional requirement).
         (
             StatusCode::OK,
             [(
@@ -976,8 +990,8 @@ pub async fn readyz(State(state): State<AppState>) -> axum::response::Response {
 // Handlers: authentication discovery
 // ---------------------------------------------------------------------------
 
-/// Publishes how a caller can authenticate, so the Web UI and the CLI can pick a sign-in flow
-/// (`T19.1`; `T19.2` consumes it with PKCE).
+/// Publishes how a caller can authenticate so the Web UI and CLI can pick a sign-in flow
+/// (including OIDC PKCE or BFF).
 ///
 /// Unauthenticated by design: a client cannot present a credential for a flow it does not know yet.
 /// The payload is therefore the *public* half of the configuration only — no CA bundle, no client
@@ -990,7 +1004,7 @@ pub async fn readyz(State(state): State<AppState>) -> axum::response::Response {
     responses((status = 200, description = "The authentication configuration", body = AuthConfigView)),
 )]
 pub async fn auth_config(State(state): State<AppState>) -> Json<AuthConfigView> {
-    // Finding `N4a`: `authMode` is a promise. Publishing `oidc` with no issuer and no client id
+    // `authMode` is a promise. Publishing `oidc` with no issuer and no client id
     // tells every Web UI and CLI to start a sign-in flow that cannot complete, so an `AppState`
     // built as `with_auth(AuthPolicy::Oidc)` without the matching `with_auth_config` is a builder
     // bug. The binary cannot produce it (`--oidc-issuer`/`--oidc-client-id` are required and the
@@ -1017,7 +1031,7 @@ pub async fn auth_config(State(state): State<AppState>) -> Json<AuthConfigView> 
 
 /// Lists every `Application` this control plane watches, filtered to the caller's projects.
 ///
-/// **The filter is the authorization** (`T14.4` trap guard): an application in a project the caller
+/// **The filter is the authorization**: an application in a project the caller
 /// has no grant on is simply absent — the same answer a control plane that does not manage it would
 /// give — so a tenant cannot learn about another tenant's applications by listing them, and the
 /// response never reports how many were filtered out.
@@ -1059,7 +1073,7 @@ pub async fn list_applications(
 ///
 /// [`ApiError::NotFound`] when it does not exist (or lives outside the watched namespaces) **and**
 /// when the caller has no grant on its project: the two answers are byte-identical, so a `404` can
-/// never be used to discover that an application exists (trap guard).
+/// never be used to discover that an application exists.
 /// [`ApiError::Forbidden`] only when the caller can already see the application but lacks `get`.
 #[utoipa::path(
     get,
@@ -1101,15 +1115,15 @@ pub async fn get_application(
         Action::Get,
         "read",
     )?;
-    // `T17.4`: the sync-window verdict the modal explains.
+    // The sync-window verdict the modal explains.
     //
-    // Finding M4: the project is a *different* object from the `Application`, so the caller's grant
+    // The project is a *different* object from the `Application`, so the caller's grant
     // on the `Application` is not a grant on the project's `spec.syncWindows` — the verdict is only
     // derived from a project this actor may see, and is omitted (not guessed) otherwise. A project
     // that cannot be read is logged rather than silently answering "no windows", which would
     // tell every caller that their change freeze does not exist.
     //
-    // Finding M-4: the project is resolved by name (`ProjectCatalog::get`), the one object this
+    // The project is resolved by name (`ProjectCatalog::get`), the one object this
     // page needs, instead of listing the whole catalogue per request. Every "not resolvable" answer
     // — absent, or invisible to this actor — still yields no verdict at all.
     let now = Timestamp::now();
@@ -1129,7 +1143,7 @@ pub async fn get_application(
     Ok(Json(application_detail(&app, project.as_ref(), now)))
 }
 
-/// Reads the live resource graph of an `Application` (`T14.1`).
+/// Reads the live resource graph of an `Application`.
 ///
 /// The inventory is read on demand from the destination cluster (never from an informer), and
 /// `Deployment`/`StatefulSet`/`DaemonSet` children are discovered by one namespace-scoped
@@ -1139,7 +1153,7 @@ pub async fn get_application(
 /// hardcoded namespace is traversed where the object actually lives. The response is capped at
 /// [`MAX_GRAPH_NODES`].
 ///
-/// # Exact cost of one request (finding `P14-H2`, `P14-M5`)
+/// # Exact cost of one request
 ///
 /// Let `I` be `len(status.inventory)` and `N` the number of traversable nodes reached:
 ///
@@ -1306,13 +1320,13 @@ pub async fn get_resources(
     }))
 }
 
-/// Reads the Kubernetes `Event`s that regard an `Application` (`T17.3`).
+/// Reads the Kubernetes `Event`s that regard an `Application`.
 ///
 /// This is the timeline an operator reads during an incident: `Normal`/`Warning` `events.k8s.io/v1`
 /// events emitted by the controller for this `Application` (`SyncSucceeded`, `SyncFailed`,
 /// `ResourcePruned`, ...), newest first, bounded to [`MAX_APPLICATION_EVENTS`].
 ///
-/// # Scope (trap guard)
+/// # Scope
 ///
 /// The read is *always* narrowed twice, in [`crate::state::EventSource`]'s implementation:
 /// `Api::<Event>::namespaced(app.namespace)` and `field_selector("regarding.uid=<app uid>")`. There is
@@ -1376,14 +1390,14 @@ pub async fn get_application_events(
     Ok(Json(event_list_view(events)))
 }
 
-/// The SSE dashboard feed (`T17.3`): `text/event-stream` of RBAC-filtered `Application` snapshots.
+/// The SSE dashboard feed: `text/event-stream` of RBAC-filtered `Application` snapshots.
 ///
 /// Each `applications` frame is the same `ApplicationListView` body `GET /api/v1/applications`
 /// answers, re-read from the live RBAC store and filtered to the projects **this caller** may see
 /// before it is written to the socket: a snapshot can therefore never carry another tenant's
 /// application, and a policy change takes effect on the next frame without reconnecting.
 ///
-/// # Authentication (trap guard)
+/// # Authentication
 ///
 /// The credentials come from the ordinary `Authorization: Bearer` header, exactly like every other
 /// protected route: this route is authenticated by the shared middleware, and the handler reads no
@@ -1556,7 +1570,7 @@ fn event_view(event: ApplicationEvent) -> ApplicationEventView {
         name: event.name,
         type_: event.event_type,
         reason: ferriscd_controller::events::sanitize_note(&event.reason),
-        // The controller's own redactor (`T15.2`): URL credentials and embedded secret payloads are
+        // The controller's own redactor: URL credentials and embedded secret payloads are
         // masked, and the message is capped at the `events.k8s.io/v1` 1 KiB limit.
         message: ferriscd_controller::events::sanitize_note(&event.note),
         action: event
@@ -1573,7 +1587,7 @@ fn event_view(event: ApplicationEvent) -> ApplicationEventView {
     }
 }
 
-/// Computes the live, Secret-redacted diff of an `Application` (`T14.1`).
+/// Computes the live, Secret-redacted diff of an `Application`.
 ///
 /// This runs the **controller's own** read-only pipeline prefix in-process (shared `RepoCache`,
 /// renderer cache, `ClusterManager`, `DiscoveryCache`, SSA `dryRun=All`), so the payload cannot
@@ -1649,13 +1663,13 @@ pub async fn get_diff(
     }))
 }
 
-/// Requests a manual sync (`T14.1`).
+/// Requests a manual sync.
 ///
 /// The API does **not** sync anything: it patches `ferriscd.io/operation` to `{"sync":{}}`, which the
 /// composite watch predicate turns into a reconcile and the sync decision gate honours as a manual
 /// operation. Responds `202 Accepted` — "the controller will act on this" — never `200`.
 ///
-/// # The annotation is consumed (finding `P14-C1`)
+/// # The annotation is consumed
 ///
 /// A manual sync is a **one-shot** request: once a pass has settled, the controller clears
 /// `{"sync":{}}` itself, because `manual_operation()` reads that annotation and leaving it behind
@@ -1678,7 +1692,7 @@ pub async fn get_diff(
 /// * `422` for a body asking for something `v1.0` cannot honour (`revision`, `prune`, `dryRun`):
 ///   silently ignoring it would report a sync that did not happen the way it was requested.
 /// * `404` when the `Application` does not exist **or** the caller has no grant on its project
-///   (identical answers), `403` when it is visible but `sync` is not granted (`T14.4`).
+///   (identical answers), `403` when it is visible but `sync` is not granted.
 #[utoipa::path(
     post,
     path = "/api/v1/applications/{namespace}/{name}/sync",
@@ -1751,7 +1765,7 @@ pub async fn sync_application(
     request_operation(&state, &identity, req_id, fp, &app, operation).await
 }
 
-/// Requests a rollback to a history entry (`T14.1`).
+/// Requests a rollback to a history entry.
 ///
 /// The `Application` must already have `status.history` (a rollback of something never deployed is
 /// not a rollback). The API patches `{"rollback":{"id":N}}`; the controller pins the commit, disables
@@ -1760,7 +1774,7 @@ pub async fn sync_application(
 ///
 /// A rollback **supersedes** whatever is in the single `ferriscd.io/operation` slot — a pending
 /// manual sync, or an earlier rollback that has not been picked up yet. The operator asked for a
-/// specific commit most recently, and the annotation cannot carry two requests (finding `P14-C1`).
+/// specific commit most recently, and the annotation cannot carry two requests.
 ///
 /// # Errors
 ///
@@ -1769,7 +1783,7 @@ pub async fn sync_application(
 /// * `413` for a body over the router's limit, `400` for a body that is not the expected JSON.
 /// * `422` when `status.history` has no entry with that id.
 /// * `404` when the `Application` does not exist **or** the caller has no grant on its project
-///   (identical answers), `403` when it is visible but `rollback` is not granted (`T14.4`).
+///   (identical answers), `403` when it is visible but `rollback` is not granted.
 #[utoipa::path(
     post,
     path = "/api/v1/applications/{namespace}/{name}/rollback",
@@ -2081,7 +2095,7 @@ fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ApiError> {
 
 /// Lists every `AppProject` of the control-plane namespace the caller may see.
 ///
-/// Filtered like the application list (`T14.4`): a project the caller holds no grant on is absent,
+/// Filtered like the application list: a project the caller holds no grant on is absent,
 /// so the project catalogue is not a directory of other tenants either.
 ///
 /// # Errors
@@ -2118,7 +2132,7 @@ pub async fn list_projects(
     }))
 }
 
-/// Lists `ApplicationSet` objects (`T19.3`).
+/// Lists `ApplicationSet` objects.
 ///
 /// Read-only: generation happens in the opt-in controller loop, never in an API request. A caller
 /// sees an `ApplicationSet` only when at least one `AppProject` visible to them
@@ -2155,7 +2169,7 @@ pub async fn list_applicationsets(
     }))
 }
 
-/// Lists addressable clusters visible to the caller's authorized `AppProject`s (`T13.1`, `T17.1`).
+/// Lists addressable clusters visible to the caller's authorized `AppProject`s.
 ///
 /// An authenticated caller sees `in-cluster` or a registered remote cluster only when at least one
 /// `AppProject` visible to them (`actor.can_see(project)`) allows that cluster in
@@ -2216,16 +2230,16 @@ pub async fn list_clusters(
     Ok(Json(ClusterListView { items }))
 }
 
-/// Serves the OpenAPI 3.1 document (`T14.1`).
+/// Serves the OpenAPI 3.1 document.
 ///
 /// The same document is exported to `docs/api/openapi.json` by `ferriscd server openapi`, and the
-/// TypeScript web UI is generated from it (`T16.1`), so the served and the committed contract are
+/// TypeScript web UI is generated from it, so the served and the committed contract are
 /// one artifact (a test fails if they drift).
 ///
 /// # Errors
 ///
 /// [`ApiError::Backend`] if the document cannot be serialized. Answering `200 null` would hand the
-/// UI an "empty but valid" contract instead (finding `P14-M3`).
+/// UI an "empty but valid" contract instead.
 #[utoipa::path(
     get,
     path = "/api/v1/openapi.json",
@@ -2263,13 +2277,13 @@ async fn require_application(
         .ok_or_else(|| ApiError::not_found("Application", namespace, name))
 }
 
-/// The `T14.4` gate for one `Application`, applied **before** any work is done for it.
+/// The gate for one `Application`, applied **before** any work is done for it.
 ///
 /// One rule, in one place, so every handler answers consistently:
 ///
 /// * **no grant at all** on the application's project → the *identical* `404` body a nonexistent
 ///   application gets. A caller who cannot see an application must not be able to tell it apart from
-///   one that does not exist, whichever endpoint they probe (trap guard).
+///   one that does not exist, whichever endpoint they probe.
 /// * **a grant, but not this action** → `403`. This is not an existence leak: the caller can already
 ///   read the application (or the list that contains it), so they already know it exists.
 /// * otherwise → proceed.
@@ -2395,7 +2409,7 @@ fn child_generator_label(generator: &ferriscd_crd::MatrixChildGenerator) -> &'st
 /// Maps an `Application` to its list representation.
 fn application_summary(app: &Application) -> ApplicationSummary {
     let status = app.status.as_ref();
-    // `T20.1`: the source the `source` view describes. A multi-source `Application` prefers the
+    // The source the `source` view describes. A multi-source `Application` prefers the
     // first entry that declares a renderer (the chart), mirroring the controller's composition rule;
     // a `v1.0` `Application` reports its `spec.source` exactly as before.
     let rendered_source = app
@@ -2415,10 +2429,10 @@ fn application_summary(app: &Application) -> ApplicationSummary {
         name: app.name_any(),
         project: app.spec.project.clone(),
         source: SourceView {
-            // `T18.4`: an OCI source reports `oci`, and its tag/digest, through the same view — the
+            // An OCI source reports `oci`, and its tag/digest, through the same view — the
             // URL goes through the same redaction rule either way.
             //
-            // `T20.1`: for a multi-source `Application` this view describes the **rendered** source
+            // For a multi-source `Application` this view describes the **rendered** source
             // (the first entry that contributes manifests), so a client that knows nothing about
             // `spec.sources` still shows the chart that produced the bundle. Every source, values
             // repositories included, is listed in `sources` below.
@@ -2650,7 +2664,7 @@ fn windows_view(project: &AppProject, now: Timestamp) -> WindowsView {
     }
 }
 
-/// The `T17.4` verdict for one `Application`, from its project's windows.
+/// The verdict for one `Application`, from its project's windows.
 ///
 /// `None` when the project has no windows (nothing to explain) or is not in the catalogue (the
 /// reconcile path already reports a missing project as a terminal policy denial — inventing a
@@ -2829,7 +2843,7 @@ mod tests {
         );
     }
 
-    /// **Finding M6.** A `v1.1` server's `SourceView` payload — no `sourceType` key at all —
+    /// A `v1.1` server's `SourceView` payload — no `sourceType` key at all —
     /// deserializes into a Git source instead of failing the whole response, while the **schema**
     /// keeps `sourceType` required (a `v1.2` server always sends it, and the generated TypeScript
     /// client depends on it being present).

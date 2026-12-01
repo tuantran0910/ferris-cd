@@ -1,4 +1,18 @@
-//! Live `v2.0` multi-source test (`T20.1`): a Helm chart from a real **OCI registry** is rendered
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live `v2.0` multi-source test: a Helm chart from a real **OCI registry** is rendered
 //! with `values.yaml` from a **different, local Git repository**, addressed through the `$values/`
 //! alias.
 //!
@@ -39,7 +53,7 @@
 //!    chart revision provably cannot move) and `selfHeal: false`, committing a new `values.yaml`
 //!    must move `status.sync.revisions[1]`, move the composite revision, and re-apply the rendered
 //!    `ConfigMap` — and `status.sync.revision` must stay a digest while doing it.
-//! 5. **The installed CRD enforces the `T20.1` rules.** The spec-level CEL rules are read back from
+//! 5. **The installed CRD enforces the rules.** The spec-level CEL rules are read back from
 //!    the API server and exercised with `--dry-run=server`: `source` + `sources` is refused, 17
 //!    entries are refused, and both a `v1.0` single-source object and a two-entry multi-source
 //!    object are admitted (so the refusal cannot be an unrelated schema complaint).
@@ -82,12 +96,12 @@ const VALUE_KEY: &str = "tag";
 /// The chart's own default for {@link VALUE_KEY}: what would be deployed if `$values/...` did not
 /// resolve, which is exactly the failure this test must catch.
 const CHART_DEFAULT: &str = "chart-default";
-/// CEL rule (`T20.1`) the installed `spec` schema must carry, verbatim.
+/// CEL rule the installed `spec` schema must carry, verbatim.
 const SOURCE_DECLARATION_RULE: &str = "(has(self.source) && self.source != null && !(self.?sources.hasValue() && size(self.sources) > 0)) || (!(has(self.source) && self.source != null) && self.?sources.hasValue() && size(self.sources) > 0)";
 /// Message the API server returns when `source` **and** `sources` are both set.
 const SOURCE_DECLARATION_MESSAGE: &str =
     "exactly one of spec.source or spec.sources must be specified";
-/// CEL rule (`T20.1`) capping `spec.sources` at 16 entries.
+/// CEL rule capping `spec.sources` at 16 entries.
 const SOURCES_LIMIT_RULE: &str = "!self.?sources.hasValue() || size(self.sources) <= 16";
 /// Message the API server returns for a 17-entry `spec.sources`.
 const SOURCES_LIMIT_MESSAGE: &str = "spec.sources must contain at most 16 entries";
@@ -107,7 +121,7 @@ const CONVERGENCE_BUDGET: Duration = Duration::from_secs(180);
 /// every 15 s, so a heal that needs ten minutes (or a manual operation) would fail here.
 const RESYNC_BUDGET: Duration = Duration::from_secs(180);
 
-/// `T20.1`: one `Application` renders an OCI Helm chart with values from a separate Git repository.
+/// One `Application` renders an OCI Helm chart with values from a separate Git repository.
 #[test]
 #[ignore = "requires a live kind cluster (make kind-up), helm, git and a registry:2 image"]
 fn a_multi_source_application_renders_a_chart_with_values_from_a_git_repository() {
@@ -789,7 +803,7 @@ fn assert_binary(binary: &str, args: &[&str]) {
     );
 }
 
-/// Installs the committed CRDs and proves the **installed** schema is the `T20.1` one.
+/// Installs the committed CRDs and proves the **installed** schema is the one.
 fn install_crds() {
     // `CARGO_MANIFEST_DIR` is the manifest of the *test target's* package: this file is
     // `#[path]`-included from `crates/ferriscd-cli/tests/v2_0_multi_source.rs`, so `../..` is the
@@ -877,7 +891,7 @@ fn assert_installed_multi_source_schema() {
                 .iter()
                 .any(|installed| installed["rule"].as_str() == Some(rule)
                     && installed["message"].as_str() == Some(message)),
-            "the installed CRD does not carry the `T20.1` rule `{rule}` with its documented \
+            "the installed CRD does not carry the rule `{rule}` with its documented \
              message; installed rules: {rules:?}"
         );
     }
@@ -993,7 +1007,7 @@ fn create_namespaces() {
 /// The `AppProject` the `Application` references.
 ///
 /// `sourceRepos` lists the **exact** source URLs (the forwarded registry and the values repository)
-/// rather than `*`: `T20.1` requires `check_application` to authorize every declared source before
+/// rather than `*`: requires `check_application` to authorize every declared source before
 /// anything is fetched, and a wildcard would let this test pass with a policy that never looked.
 fn apply_project(base: &str, values_url: &str) {
     apply_stdin(&format!(
@@ -1003,7 +1017,7 @@ metadata:
   name: {PROJECT}
   namespace: {CONTROL_NAMESPACE}
 spec:
-  description: "multi-source chart + values e2e (T20.1)"
+  description: "multi-source chart + values e2e"
   sourceRepos:
     - {base}/{CHART_REPOSITORY}
     - {values_url}

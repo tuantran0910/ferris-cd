@@ -1,4 +1,18 @@
-//! Live `v0.3` end-to-end test: workload **health** on a real `kind` cluster (Phase 09).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live end-to-end test: workload **health** on a real `kind` cluster.
 //!
 //! # Safety gate
 //!
@@ -9,7 +23,7 @@
 //!
 //! # What this pins
 //!
-//! 1. **`Synced` is not `Healthy`** (`T09.5` trap guard). A `Deployment` whose image tag does not
+//! 1. **`Synced` is not `Healthy`**. A `Deployment` whose image tag does not
 //!    exist stays `status.sync.status = Synced` (Git and the cluster agree on the spec) while
 //!    `status.health.status` moves `Progressing` (the pass that created the object has not observed
 //!    it yet) and then `Degraded` (`ProgressDeadlineExceeded`).
@@ -109,7 +123,7 @@ fn health_reports_degraded_for_a_bad_image_and_healthy_after_the_fix() {
         status_jsonpath("{.status.sync.status}"),
         "Synced",
         "Git and the cluster agree on the spec, so the sync status must never be Degraded's \
-         business (T09.5): status was {}",
+         business: status was {}",
         status_jsonpath("{.status}")
     );
     assert!(
@@ -170,7 +184,7 @@ fn health_reports_degraded_for_a_bad_image_and_healthy_after_the_fix() {
 
     // The adaptive requeue is the observable half of "poll fast while converging": once settled the
     // controller is allowed to wait `requeueAfterSeconds`, so a later pass must still be Healthy
-    // (a flapping verdict would break every wave that waits for it in Phase 10).
+    // (a flapping verdict would break every sync wave waiting on it).
     let generation = bump_requeue_seconds_and_get_generation();
     wait_for(
         Duration::from_secs(300),
@@ -218,7 +232,7 @@ impl ClusterCleanup {
             TARGET_NAMESPACE,
             "--ignore-not-found=true",
             // Blocking delete: a namespace left `Terminating` by an earlier run races the next
-            // create with `AlreadyExists`/`Forbidden` (finding M2).
+            // create with `AlreadyExists`/`Forbidden`.
             "--timeout=120s",
         ]);
     }
@@ -332,7 +346,7 @@ fn install_crds() {
     );
 }
 
-/// Applies the shipped `default` `AppProject` (`T12.1`).
+/// Applies the shipped `default` `AppProject`.
 ///
 /// Every `Application` is validated against the project it references and a missing project is a
 /// terminal denial, so the live suite has to install the same manifest an operator applies.

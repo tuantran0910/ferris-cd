@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Deterministic, zero-network [`GitClient`] test harness.
 //!
 //! Every phase after 02 (rendering, diffing, sync planning, rollback, health) needs Git
@@ -166,7 +180,7 @@ struct FakeState {
     checkout_log: Vec<String>,
     /// Credential kind (`anonymous`, `http-token`, …) of every call, in call order.
     ///
-    /// `T12.4` asserts through this that the credentials the pipeline resolved actually reached
+    /// asserts through this that the credentials the pipeline resolved actually reached
     /// the Git client, instead of the hardcoded `Anonymous` of the `v0.2` code. Only the *kind*
     /// is recorded (never a value): the fake is a test double, and a log of secret material is
     /// exactly what the real client must never produce.

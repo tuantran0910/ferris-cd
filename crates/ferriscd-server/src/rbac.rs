@@ -1,4 +1,18 @@
-//! Project-scoped authorization (`T14.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Project-scoped authorization.
 //!
 //! Authentication ([`crate::auth`]) answers *who* is calling; this module answers *what they may do*
 //! and *what they may see*, from one declarative policy:
@@ -335,7 +349,7 @@ impl RbacPolicy {
     }
 
     /// Parses the `policy.yaml` document of `ferriscd-rbac-cm` under FerrisCD's guarded YAML
-    /// parser (`ferriscd_engine::manifest::parse_document`, `T17.1`).
+    /// parser (`ferriscd_engine::manifest::parse_document`).
     ///
     /// Rejects duplicate keys and billion-laughs alias bombs without quoting any policy content
     /// (user names, group names, or project names) in error messages.
@@ -451,7 +465,7 @@ impl RbacPolicy {
     }
 }
 
-/// One `ferriscd-rbac-cm` ConfigMap change delivered to [`RbacPolicyStore::apply_event`] (`T17.1`).
+/// One `ferriscd-rbac-cm` ConfigMap change delivered to [`RbacPolicyStore::apply_event`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RbacConfigMapEvent {
     /// The `ferriscd-rbac-cm` ConfigMap exists with `data["policy.yaml"]` (or `None` if the key is
@@ -461,7 +475,7 @@ pub enum RbacConfigMapEvent {
     Deleted,
 }
 
-/// Live-reloading, snapshot-based store for the active [`RbacPolicy`] (`T17.1`).
+/// Live-reloading, snapshot-based store for the active [`RbacPolicy`].
 ///
 /// Reads on the HTTP request hot path take an `O(1)` cloned `Arc<RbacPolicy>` snapshot so
 /// concurrent requests never contend on parsing or validation. Live updates from the namespaced
@@ -538,7 +552,7 @@ impl RbacPolicyStore {
         self.snapshot().is_empty()
     }
 
-    /// Applies one `ferriscd-rbac-cm` ConfigMap event according to `T17.1` fail-safe/fail-closed
+    /// Applies one `ferriscd-rbac-cm` ConfigMap event according to fail-safe/fail-closed
     /// rules and returns the reload outcome for Prometheus metrics.
     pub fn apply_event(&self, event: RbacConfigMapEvent) -> RbacReloadOutcome {
         match event {
@@ -963,7 +977,7 @@ rules:
         );
     }
 
-    /// `T17.1`: `RbacPolicy::parse` runs through `ferriscd_engine::manifest::parse_document`,
+    /// `RbacPolicy::parse` runs through `ferriscd_engine::manifest::parse_document`,
     /// rejecting duplicate keys and billion-laughs alias bombs without echoing user or group names.
     #[test]
     fn guarded_parser_rejects_duplicate_keys_and_alias_bombs_without_leaking_names() {
@@ -1007,7 +1021,7 @@ rules: *e
         );
     }
 
-    /// `T17.1`: `RbacPolicyStore::apply_event` swaps valid updates atomically, retains the last
+    /// `RbacPolicyStore::apply_event` swaps valid updates atomically, retains the last
     /// known-good policy on malformed updates or missing keys, and transitions immediately to
     /// default-deny when `ferriscd-rbac-cm` is deleted.
     #[test]

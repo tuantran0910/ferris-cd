@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   createContext,
   useCallback,
@@ -139,7 +153,7 @@ export function AuthProvider({
   const [baseUrl, setBaseUrl] = useState<string>(() => getStoredBaseUrl());
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [authConfig, setAuthConfig] = useState<AuthConfigView>(FALLBACK_AUTH_CONFIG);
-  // `T19.2`: the SSO access token lives here and nowhere else — no `localStorage`, no
+  // The SSO access token lives here and nowhere else — no `localStorage`, no
   // `sessionStorage`, no URL. A hard refresh therefore signs the operator out, which is the
   // documented trade-off of the in-memory mode (the BFF mode exists for deployments that need more).
   const [ssoSession, setSsoSession] = useState<SsoSession | null>(null);

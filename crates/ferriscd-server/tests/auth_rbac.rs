@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 #![allow(clippy::expect_used, clippy::unwrap_used)]
-//! HTTP-level tests for API authentication (`T14.3`) and project-scoped authorization (`T14.4`).
+//! HTTP-level tests for API authentication and project-scoped authorization.
 //!
 //! Everything runs in-process with `tower::ServiceExt::oneshot`: the *real* router, the *real*
 //! middleware chain, the *real* RBAC matcher and the *real* diff/list DTOs, with only the cluster
@@ -419,17 +433,17 @@ const PROTECTED: [&str; 8] = [
     "/api/v1/applications/ferriscd-system/payments-api/resources",
     "/api/v1/applications/ferriscd-system/payments-api/diff",
     "/api/v1/projects",
-    // `T19.3`: the read-only `ApplicationSet` view is protected exactly like the rest.
+    // The read-only `ApplicationSet` view is protected exactly like the rest.
     "/api/v1/applicationsets",
     "/api/v1/clusters",
     "/api/v1/openapi.json",
 ];
 
 // ---------------------------------------------------------------------------
-// T14.3 — TokenReview authentication
+// TokenReview authentication
 // ---------------------------------------------------------------------------
 
-/// **`T14.3` verification:** every protected route is default-deny — a request with no bearer token
+/// **Verification:** every protected route is default-deny — a request with no bearer token
 /// is `401` in the crate's error shape, with the standard `WWW-Authenticate` challenge.
 #[tokio::test]
 async fn a_missing_token_is_a_401_on_every_protected_route() {
@@ -459,7 +473,7 @@ async fn a_missing_token_is_a_401_on_every_protected_route() {
     }
 }
 
-/// **`T14.3` verification:** an invalid token is `401` — and the answer is *identical* to the
+/// **Verification:** an invalid token is `401` — and the answer is *identical* to the
 /// missing-token answer, so a caller cannot tell "no credential" from "bad credential".
 #[tokio::test]
 async fn an_invalid_token_is_a_401_and_never_reveals_the_token() {
@@ -515,8 +529,8 @@ async fn an_invalid_token_is_a_401_and_never_reveals_the_token() {
     );
 }
 
-/// **`T14.3` verification:** a valid identity from the `TokenReview` fake reaches the handler and is
-/// authorized by its own Kubernetes groups (`T14.4`), i.e. the middleware really resolves and
+/// **Verification:** a valid identity from the `TokenReview` fake reaches the handler and is
+/// authorized by its own Kubernetes groups, i.e. the middleware really resolves and
 /// attaches the identity rather than letting the request through anonymously.
 #[tokio::test]
 async fn a_valid_token_resolves_the_identity_and_authorizes_by_group() {
@@ -554,7 +568,7 @@ async fn a_valid_token_resolves_the_identity_and_authorizes_by_group() {
     assert_eq!(body["application"]["project"], "payments");
 }
 
-/// **`T14.3` verification:** a completed `TokenReview` is cached for 30 s per token, so a polling
+/// **Verification:** a completed `TokenReview` is cached for 30 s per token, so a polling
 /// client costs one review, and a second token costs its own.
 #[tokio::test]
 async fn a_successful_review_is_cached_for_every_later_request() {
@@ -615,7 +629,7 @@ async fn a_cache_that_is_disabled_reviews_every_request() {
     assert_eq!(tokens.reviews().len(), 3);
 }
 
-/// **`T14.3` verification:** a `TokenReview` that *errors* (API server unreachable, RBAC missing) is
+/// **Verification:** a `TokenReview` that *errors* (API server unreachable, RBAC missing) is
 /// a `401`. Failing closed is the whole point of an authentication middleware.
 #[tokio::test]
 async fn a_failed_token_review_refuses_the_request() {
@@ -633,7 +647,7 @@ async fn a_failed_token_review_refuses_the_request() {
     );
 }
 
-/// **`T14.3` verification:** the route groups stay disjoint. Probes carry no credential, a webhook
+/// **Verification:** the route groups stay disjoint. Probes carry no credential, a webhook
 /// authenticates with its own secret, and only `/api/v1/*` needs a bearer token — so enabling
 /// authentication cannot lock out a kubelet probe or a Git server.
 #[tokio::test]
@@ -681,7 +695,7 @@ async fn the_probes_and_webhooks_are_outside_bearer_authentication() {
 }
 
 /// `deny-all` refuses without even looking at the credential, and `pass-through` is the documented
-/// development escape (anonymous identity, unrestricted in `T14.4`).
+/// development escape (anonymous identity, unrestricted).
 #[tokio::test]
 async fn deny_all_and_pass_through_are_the_two_documented_extremes() {
     let locked = state_with(
@@ -717,10 +731,10 @@ async fn deny_all_and_pass_through_are_the_two_documented_extremes() {
 }
 
 // ---------------------------------------------------------------------------
-// T14.4 — project-scoped RBAC
+// Project-scoped RBAC
 // ---------------------------------------------------------------------------
 
-/// **`T14.4` verification:** a read-only identity may `get` and `diff`, and is refused (`403`) when
+/// **Verification:** a read-only identity may `get` and `diff`, and is refused (`403`) when
 /// it tries to `sync` or `roll back`. Nothing is written when it is refused.
 #[tokio::test]
 async fn a_read_only_identity_can_read_but_never_mutate() {
@@ -786,9 +800,9 @@ async fn a_read_only_identity_can_read_but_never_mutate() {
     );
 }
 
-/// **`T14.4` verification:** a tenant cannot see another tenant's applications, in the list or by
+/// **Verification:** a tenant cannot see another tenant's applications, in the list or by
 /// name — and the by-name answer is byte-identical to the answer for an application that does not
-/// exist at all (trap guard).
+/// exist at all.
 #[tokio::test]
 async fn tenant_a_cannot_see_tenant_b_in_a_list_or_by_name() {
     let state = state();
@@ -875,7 +889,7 @@ async fn tenant_a_cannot_see_tenant_b_in_a_list_or_by_name() {
     assert_eq!(projects, vec!["tenant-a"], "{body}");
 }
 
-/// **`T14.4` verification:** the group rule is what authorizes — the username alone is not enough,
+/// **Verification:** the group rule is what authorizes — the username alone is not enough,
 /// and a user in no group gets nothing.
 #[tokio::test]
 async fn group_matching_is_what_authorizes() {
@@ -905,7 +919,7 @@ async fn group_matching_is_what_authorizes() {
     assert_eq!(body["items"].as_array().expect("items").len(), 0, "{body}");
 }
 
-/// **`T14.4` verification:** an `admin` rule grants every action on every project.
+/// **Verification:** an `admin` rule grants every action on every project.
 #[tokio::test]
 async fn an_admin_rule_can_do_everything_everywhere() {
     let operations = Arc::new(Operations::default());
@@ -951,7 +965,7 @@ async fn an_admin_rule_can_do_everything_everywhere() {
     assert_eq!(operations.requests.lock().expect("state").len(), 2);
 }
 
-/// **`T14.4` verification (trap guard):** a policy that could not be loaded leaves the API denying
+/// **Verification:** a policy that could not be loaded leaves the API denying
 /// every authenticated caller — the *only* safe direction. The binary's fallback is
 /// [`ferriscd_server::kube::fallback_to_deny_all`]; a malformed ConfigMap document is exactly the
 /// input that reaches it.
@@ -1036,7 +1050,7 @@ rules:
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// `T17.1`: `/readyz` returns `503 Service Unavailable` with a secret-free reason until all three
+/// `/readyz` returns `503 Service Unavailable` with a secret-free reason until all three
 /// control-plane readiness gates (`Application` watches, `ClusterManager` seed, and initial RBAC
 /// policy load) signal `InitDone`.
 #[tokio::test]
@@ -1085,7 +1099,7 @@ async fn readyz_flips_503_to_200_strictly_after_all_three_init_done_gates() {
     assert!(body.get("reason").is_none(), "{body}");
 }
 
-/// `T17.1`: live `RbacPolicyStore` updates take effect immediately on the running router without
+/// Live `RbacPolicyStore` updates take effect immediately on the running router without
 /// restart; invalid updates retain the last known-good policy; ConfigMap deletion fails closed.
 #[tokio::test]
 async fn live_rbac_reload_transitions_403_to_200_and_deletion_fails_closed() {
@@ -1161,7 +1175,7 @@ rules:
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// `T17.1` trap guard: `GET /api/v1/clusters` hides clusters belonging exclusively to another
+/// `GET /api/v1/clusters` hides clusters belonging exclusively to another
 /// tenant's `AppProject`, while wildcard `*` and `PassThrough` still see the full registry.
 #[tokio::test]
 async fn list_clusters_hides_cross_tenant_clusters() {

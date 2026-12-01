@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v1.1` control-plane test: watch-backed `/readyz`, live `ferriscd-rbac-cm` hot-reload
-//! (`<= 2 s` without pod restart), malformed-update retention, and fail-closed deletion (`T17.1`).
+//! (`<= 2 s` without pod restart), malformed-update retention, and fail-closed deletion.
 //!
 //! # Safety gate
 //!
@@ -35,10 +49,10 @@ const APPLICATION: &str = "payments-api";
 
 /// How long `ferriscd server` may take to reach `/readyz == 200` on startup.
 const STARTUP_BUDGET: Duration = Duration::from_secs(120);
-/// `T17.1` SLA: live edits and deletions of `ferriscd-rbac-cm` must take effect in `<= 2 s`.
+/// SLA: live edits and deletions of `ferriscd-rbac-cm` must take effect in `<= 2 s`.
 const LIVE_RELOAD_SLA: Duration = Duration::from_secs(2);
 
-/// `T17.1`: `/readyz` flips to `200` after startup `InitDone`, live `ferriscd-rbac-cm` edits apply
+/// `/readyz` flips to `200` after startup `InitDone`, live `ferriscd-rbac-cm` edits apply
 /// in `<= 2 s` without restarting `ferriscd server`, malformed edits retain last known-good, and
 /// deleting `ferriscd-rbac-cm` fails closed in `<= 2 s`.
 #[test]

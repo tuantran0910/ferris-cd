@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `kube_runtime::Controller` wiring: namespace scope, bounded concurrency, the composite
 //! watch predicate, and the retry/backoff error policy.
 //!
@@ -6,7 +20,7 @@
 //! * The controller watches **only** the control-plane namespace (`ferriscd-system` by default).
 //!   Cluster-wide `Application` watches would turn every agent into a
 //!   cluster-scoped informer and would break multi-tenant isolation.
-//! * That default is widened only explicitly (`T12.2`, ADR-007): `--application-namespaces`
+//! * That default is widened only explicitly: `--application-namespaces`
 //!   accepts a comma-separated list or `*`, and every tenant `Application` it exposes must carry
 //!   its own `serviceAccountName` and be authorized by `AppProject.spec.sourceNamespaces`
 //!   ([`ferriscd_engine::policy::AppProjectPolicy`]). The control-plane namespace is never dropped.
@@ -14,7 +28,7 @@
 //!   ([`crate::predicate`]), which is what makes a `/status`-only write cost zero
 //!   reconciles. `Controller::for_stream` is the only kube 5.1 API that accepts a
 //!   pre-filtered stream, hence the `unstable-runtime` feature on `kube`.
-//! * **One `Controller` per watched namespace** (finding C1). Kube has no "watch these N
+//! * **One `Controller` per watched namespace**. Kube has no "watch these N
 //!   namespaces" API, but a `reflector::Store` has exactly one writer and a watcher emits
 //!   `Init`/`InitApply`/`InitDone` on every (re)connect — `InitDone` *replaces* the store's
 //!   whole content. Merging N namespaced watchers into one store therefore lets the last
@@ -70,7 +84,7 @@ pub const DEFAULT_DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Environment variable overriding the watched namespace.
 pub const NAMESPACE_ENV: &str = "FERRISCD_NAMESPACE";
 
-/// Environment variable overriding `--application-namespaces` (`T12.2`).
+/// Environment variable overriding `--application-namespaces`.
 ///
 /// Accepts a comma-separated namespace list or `*`; unset means "the control-plane namespace
 /// only", which is the safe default.
@@ -102,22 +116,22 @@ pub struct ControllerConfig {
     /// Namespace whose `Application` objects this controller owns.
     ///
     /// This is also the control-plane namespace: `AppProject` objects are read from here and a
-    /// tenant `Application` must carry its own `serviceAccountName` (ADR-007).
+    /// tenant `Application` must carry its own `serviceAccountName`.
     pub namespace: String,
-    /// Which namespaces may host `Application` objects (`T12.2`); the safe default is the
+    /// Which namespaces may host `Application` objects; the safe default is the
     /// control-plane namespace only.
     pub application_namespaces: ApplicationNamespaces,
     /// Maximum number of concurrent reconciles.
     pub concurrency: u16,
     /// How long in-flight reconciles may run after a shutdown signal.
     pub drain_timeout: Duration,
-    /// Deterministic sharding (`T13.3`): when set, this replica queues only its own shard.
+    /// Deterministic sharding: when set, this replica queues only its own shard.
     ///
     /// `None` (the default) reconciles every `Application` in the watched namespaces: the
     /// pre-Phase-13 behaviour, unchanged. The filter runs on the watch stream, before the
     /// controller schedules work — see [`build_controllers`].
     pub shard: Option<Sharding>,
-    /// Opt-in drift watcher (`T18.2`).
+    /// Opt-in drift watcher.
     ///
     /// Disabled by default. When enabled, every scope's `Controller` additionally reconciles on a
     /// bounded drift-trigger channel ([`crate::drift_watcher`]); the triggers themselves come from
@@ -147,7 +161,7 @@ impl ControllerConfig {
         self
     }
 
-    /// Widens the watched namespaces (`T12.2`, builder style).
+    /// Widens the watched namespaces (builder style).
     ///
     /// The control-plane namespace stays watched regardless; a tenant namespace only becomes
     /// reconcilable together with a project-authorized `serviceAccountName`.
@@ -171,7 +185,7 @@ impl ControllerConfig {
         self
     }
 
-    /// Restricts this replica to `shard` (`T13.3`, builder style).
+    /// Restricts this replica to `shard` (builder style).
     ///
     /// The shard is validated at construction ([`Sharding::new`]), so an out-of-range index can
     /// never reach the watch filter and silently reconcile nothing.
@@ -181,7 +195,7 @@ impl ControllerConfig {
         self
     }
 
-    /// Opts into the drift watcher (`T18.2`, builder style).
+    /// Opts into the drift watcher (builder style).
     #[must_use]
     pub fn with_drift_watcher(mut self, drift_watcher: DriftWatcherConfig) -> Self {
         self.drift_watcher = drift_watcher;
@@ -387,7 +401,7 @@ pub fn error_policy(
 
 /// One `Controller` for one watched scope, with its **own** store, reader and watch backoff.
 ///
-/// Finding C1: a `reflector::Store` accepts exactly one writer, and `InitDone` *swaps* that
+/// A `reflector::Store` accepts exactly one writer, and `InitDone` *swaps* that
 /// writer's buffer into the store — i.e. it replaces the object set. Merging N namespaced
 /// watchers into one store makes the last `InitDone` truncate the other namespaces, after which
 /// the controller drops every reconcile for the vanished objects with `ObjectNotFound`. One
@@ -444,14 +458,14 @@ pub enum ReadinessError {
 }
 
 /// The reconciled scopes of one controller process: **one `Controller` and one store per
-/// watched namespace** (finding C1).
+/// watched namespace**.
 ///
 /// Every scope shares the [`ReconcileContext`] (pipeline, status writer, per-object backoff) but
 /// nothing else: reconciling a tenant `Application` must behave identically wherever it lives,
 /// while the watchers must not be able to corrupt each other's view of the cluster.
 pub struct ApplicationControllers {
     controllers: Vec<NamespacedController>,
-    /// `T18.2`: the bounded drift-trigger channel of every scope. `None` unless the opt-in drift
+    /// The bounded drift-trigger channel of every scope. `None` unless the opt-in drift
     /// watcher is enabled, so a `v1.0` deployment allocates nothing.
     drift: Option<DriftTriggerChannels>,
 }
@@ -510,7 +524,7 @@ impl ApplicationControllers {
             .collect()
     }
 
-    /// Every scope's private store, in [`Self::labels`] order (`T18.2`).
+    /// Every scope's private store, in [`Self::labels`] order.
     ///
     /// The drift watcher derives its watch set and its `app-hash` index from exactly these stores,
     /// so it never issues an `Application` list of its own (no cluster-wide informer).
@@ -531,7 +545,7 @@ impl ApplicationControllers {
     /// Waits until **every** scope's store has completed its first list.
     ///
     /// Returns the number of objects each scope reflected, in [`Self::labels`] order. Readiness is
-    /// all-or-nothing on purpose (finding C1): declaring the controller ready after *one* namespace
+    /// all-or-nothing on purpose: declaring the controller ready after *one* namespace
     /// listed would hide a namespace whose watch is broken. The future is `'static` and borrows
     /// nothing, so it can be awaited concurrently with the very controller streams that populate
     /// the stores — a store only becomes ready *because* its stream is being polled.
@@ -559,7 +573,7 @@ impl ApplicationControllers {
     /// Turns every controller into its `run` stream, all of which are driven by [`run`].
     ///
     /// `stop` is the **only** shutdown input: a `SIGTERM` cancels it in the single-replica path,
-    /// and a lost leader lease cancels it in the `T13.2` path, so both stop the set identically.
+    /// and a lost leader lease cancels it in the leader-election path, so both stop the set identically.
     fn into_run_streams(
         self,
         ctx: Arc<ReconcileContext>,
@@ -590,9 +604,9 @@ type ControllerRunItem = Result<
     kube::runtime::controller::Error<ControllerError, watcher::Error>,
 >;
 
-/// Whether a run-stream item is "this object is no longer in the local store" (finding N-1).
+/// Whether a run-stream item is "this object is no longer in the local store".
 ///
-/// A drift trigger (`T18.2`) names an `Application` by `ObjectRef`, so it can outlive the object:
+/// A drift trigger names an `Application` by `ObjectRef`, so it can outlive the object:
 /// the `Application` was deleted (or moved out of this scope) between the metadata event and the
 /// dequeue. kube's `ObjectNotFound` is a **no-op** — nothing was scheduled, nothing failed, and the
 /// drift that mattered is the one a still-present `Application` gets — so it is logged at `debug`
@@ -603,7 +617,7 @@ fn is_object_not_found(
     matches!(error, kube::runtime::controller::Error::ObjectNotFound(_))
 }
 
-/// Reports one run-stream item, at the level it deserves (finding N-1).
+/// Reports one run-stream item, at the level it deserves.
 ///
 /// Extracted from the drive loop so the `debug`-vs-`warn` split is assertable: an
 /// `ObjectNotFound` is a no-op (debug), every other stream error is a real problem (warn).
@@ -653,12 +667,12 @@ fn scope_api(client: &Client, namespace: Option<&str>) -> Api<Application> {
 /// Wires one watcher into a **private** store and returns the pre-filtered applied-object stream
 /// together with that store's reader.
 ///
-/// This is the single construction site for a scope's store (finding C1): the reflector, its
+/// This is the single construction site for a scope's store: the reflector, its
 /// `default_backoff` and the composite predicate are created here and nowhere else, so "one
 /// writer per store" holds by construction. Tests substitute a scripted event stream to prove
 /// that an `Init`/`InitDone` in one scope cannot remove another scope's objects.
 ///
-/// `shard` adds the `T13.3` filter **on the stream**, i.e. before the controller enqueues anything:
+/// `shard` adds the filter **on the stream**, i.e. before the controller enqueues anything:
 /// an `Application` owned by another shard is dropped here and costs no reconcile, no queue slot and
 /// no `/status` patch. It sits inside the same chain as the composite predicate
 /// ([`crate::predicate`]) rather than in the reconciler, because a post-queue filter would still
@@ -680,11 +694,11 @@ where
     let shard_predicate = shard.map(shard_predicate);
     let stream = events
         // Per-scope reconnect backoff: a namespace whose watch keeps failing backs off on its own
-        // schedule instead of starving every other namespace (finding C1).
+        // schedule instead of starving every other namespace.
         .default_backoff()
         .reflect(writer)
         .applied_objects()
-        // `T13.3`: drop other shards' work before it can be queued.
+        // Drop other shards' work before it can be queued.
         .filter(move |item| {
             std::future::ready(
                 shard_predicate
@@ -712,16 +726,16 @@ fn drift_trigger_stream(
     })
 }
 
-/// Builds **one `Controller` per watched namespace** for the configured scope (finding C1).
+/// Builds **one `Controller` per watched namespace** for the configured scope.
 ///
 /// The returned controllers are not yet running: [`run`] drives their `run` streams and waits for
 /// every store to be ready before declaring readiness.
 ///
-/// `config.shard` (`T13.3`) reaches every scope: an `Application` is filtered by its own
+/// `config.shard` reaches every scope: an `Application` is filtered by its own
 /// `(namespace, name)`, so the shard boundary is independent of which namespace scope the watch
 /// covers — including the cluster-wide `*` scope.
 ///
-/// `config.drift_watcher` (`T18.2`) additionally wires one bounded
+/// `config.drift_watcher` additionally wires one bounded
 /// `mpsc::channel::<ObjectRef<Application>>` per scope into `Controller::reconcile_on`, so a
 /// metadata-watch hit schedules exactly the `Application` it concerns — through the same store,
 /// queue, concurrency limit and backoff as every other trigger. Disabled (the default), no channel
@@ -730,7 +744,7 @@ fn drift_trigger_stream(
 pub fn build_controllers(client: Client, config: &ControllerConfig) -> ApplicationControllers {
     let scopes: Vec<Option<String>> = match config.watched_namespaces() {
         Some(namespaces) => namespaces.into_iter().map(Some).collect(),
-        // `*`: one cluster-wide controller. The per-`Application` `AppProject` guard (`T12.2`) is
+        // `*`: one cluster-wide controller. The per-`Application` `AppProject` guard is
         // what makes this safe: scope alone never authorizes a tenant `Application`.
         None => vec![None],
     };
@@ -781,7 +795,7 @@ fn spawn_shutdown_listener(stop: CancellationToken) {
 
 /// Runs every per-namespace controller until `SIGINT`/`SIGTERM`, draining in-flight reconciles.
 ///
-/// This is the single-replica behaviour (and the `T13.2` standby's *non*-leader behaviour): no
+/// This is the single-replica behaviour (and the standby's *non*-leader behaviour): no
 /// `Lease` is involved, so exactly one replica must run.
 ///
 /// # Errors
@@ -799,7 +813,7 @@ pub async fn run(
     run_until_with_readiness(client, config, ctx, stop, None, None).await
 }
 
-/// Runs the controller set for **one leader term** (`T13.2`).
+/// Runs the controller set for **one leader term**.
 ///
 /// `token` is cancelled when the leader lease is lost (or when the process is asked to stop while
 /// leading), and the set then drains exactly like a `SIGTERM`. The caller owns the standby loop:
@@ -818,7 +832,7 @@ pub async fn run_as_leader(
 }
 
 /// Same as [`run_as_leader`], additionally signalling [`ControlPlaneReadiness::mark_controllers_ready`](crate::ControlPlaneReadiness::mark_controllers_ready)
-/// once every watched `Application` reflector store completes `InitDone` (`T17.1`).
+/// once every watched `Application` reflector store completes `InitDone`.
 ///
 /// # Errors
 ///
@@ -835,7 +849,7 @@ pub async fn run_as_leader_with_readiness(
 }
 
 /// Same as [`run_as_leader_with_readiness`], additionally starting the opt-in drift watcher
-/// (`T18.2`) for the duration of the term.
+/// for the duration of the term.
 ///
 /// `drift` carries the collaborators the watcher needs but the controller set does not own (the
 /// cluster registry, the self-echo cache and the metric registry). It is `None` for a caller that
@@ -911,7 +925,7 @@ async fn run_until_with_readiness(
             );
             None
         }
-        // Finding M5: the *symmetric* case. A runtime was built (the flag was on when `prepare`
+        // The *symmetric* case. A runtime was built (the flag was on when `prepare`
         // ran) but the term's config says disabled, which can only be a wiring bug. Saying so is
         // what makes the pair of warnings complete: neither half of the switch can silently
         // disagree with the other.
@@ -954,8 +968,8 @@ async fn run_until_with_readiness(
                 Err(err) => {
                     // Stream errors do not terminate the controller; surface and continue.
                     //
-                    // Finding N-1: an `ObjectNotFound` is not an error at all — the run stream (or a
-                    // `T18.2` drift trigger) named an `Application` that has since left the store.
+                    // An `ObjectNotFound` is not an error at all — the run stream (or a
+                    // drift trigger) named an `Application` that has since left the store.
                     // It is the normal shape of "the object was deleted while the reconcile was
                     // queued", so it is logged at `debug` and its backoff entry is dropped.
                     handle_run_stream_error(&err, ctx.backoff(), ctx.pipeline());
@@ -989,7 +1003,7 @@ async fn run_until_with_readiness(
     // streams are polled. The pump is what ends the work, exactly as before (a graceful shutdown
     // stops every controller, so every stream ends).
     //
-    // `T18.2`: the drift supervisor exits on the same cancellation signal and joins its watches.
+    // The drift supervisor exits on the same cancellation signal and joins its watches.
     let watch_stop = stop.clone();
     let work = async move {
         let drift = async move {
@@ -1242,7 +1256,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // Finding C1: one controller (and one private store) per namespace
+    // One controller (and one private store) per namespace
     // ---------------------------------------------------------------------
 
     /// A `kube::Client` over a service that never dials out: enough to build the watchers, whose
@@ -1285,7 +1299,7 @@ mod tests {
         app
     }
 
-    /// **Finding C1 (structural):** the construction produces one controller — and therefore one
+    /// The construction produces one controller — and therefore one
     /// store, reader and watch backoff — per watched namespace, never a shared writer.
     #[tokio::test]
     async fn one_controller_and_one_store_per_watched_namespace() {
@@ -1375,7 +1389,7 @@ mod tests {
         );
     }
 
-    /// **Finding C1 (behavioural):** an `Init`/`InitDone` in one scope cannot remove another
+    /// An `Init`/`InitDone` in one scope cannot remove another
     /// scope's objects, because the two scopes do not share a store.
     ///
     /// The bug this pins: with a single merged store, scope A's `InitDone` *swaps* its buffer into
@@ -1413,7 +1427,7 @@ mod tests {
         assert_eq!(
             store_b.len(),
             1,
-            "scope B's object must survive a restart of scope A's watcher (finding C1)"
+            "scope B's object must survive a restart of scope A's watcher"
         );
         assert!(
             store_b
@@ -1438,7 +1452,7 @@ mod tests {
             .expect("every shard must hold at least one of the first 1000 names")
     }
 
-    /// **`T13.3` wiring:** the shard filter runs on the watch stream, so another shard's
+    /// **Wiring:** the shard filter runs on the watch stream, so another shard's
     /// `Application` is never handed to the controller — no reconcile, no queue slot, no backoff —
     /// while the store still reflects it (readiness must not depend on how many shards exist).
     ///
@@ -1509,7 +1523,7 @@ mod tests {
         );
     }
 
-    /// **Finding C1 (end to end):** two namespaces, one `Application` each — both are reconciled,
+    /// Two namespaces, one `Application` each — both are reconciled,
     /// from their own controller, over their own store.
     #[tokio::test]
     async fn every_scope_reconciles_the_applications_it_watches() {
@@ -1569,7 +1583,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // T18.2: the drift-trigger wiring
+    // The drift-trigger wiring
     // ---------------------------------------------------------------------
 
     /// Disabled (the default) wires nothing: no channel, no `reconcile_on`, no allocation.
@@ -1599,7 +1613,7 @@ mod tests {
         );
     }
 
-    /// **T18.2 wiring (behavioural):** a reference pushed into a scope's drift channel reconciles
+    /// **Wiring (behavioural):** a reference pushed into a scope's drift channel reconciles
     /// exactly that `Application`, through the controller's own store and queue.
     ///
     /// The reconciler never returns `await_change` for the first pass here: it counts. The first
@@ -1682,7 +1696,7 @@ mod tests {
         }
     }
 
-    /// **Finding M5:** cancelling the leader token must end **every** namespace scope's run
+    /// Cancelling the leader token must end **every** namespace scope's run
     /// stream, not one of them.
     ///
     /// The bug this pins: a shared `tokio::sync::Notify` plus `notify_one` wakes exactly one
@@ -1766,7 +1780,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // T18.2 (finding N-1): a trigger that outlives its Application
+    // A trigger that outlives its Application
     // ---------------------------------------------------------------------
 
     /// A `Box<ObjectRef<DynamicObject>>`, the payload kube puts in `Error::ObjectNotFound`.
@@ -1797,8 +1811,8 @@ mod tests {
         ]
     }
 
-    /// **Finding N-1:** only `ObjectNotFound` is "nothing to reconcile". It is the normal result of
-    /// a `T18.2` drift trigger naming an `Application` that has since been deleted, so it must not be
+    /// Only `ObjectNotFound` is "nothing to reconcile". It is the normal result of
+    /// a drift trigger naming an `Application` that has since been deleted, so it must not be
     /// classified as a failure — every other run-stream variant is one.
     #[test]
     fn only_object_not_found_is_a_no_op_run_stream_error() {
@@ -1827,7 +1841,7 @@ mod tests {
         );
     }
 
-    /// **Finding N-1 (the level, not just the predicate):** an `ObjectNotFound` is logged at
+    /// An `ObjectNotFound` is logged at
     /// `debug`, while every other run-stream error is logged at `warn`.
     ///
     /// Pins the split that [`log_run_stream_error`] performs: reverting the branch to `warn!` (the

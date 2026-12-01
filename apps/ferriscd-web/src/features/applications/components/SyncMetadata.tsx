@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { GitBranch } from "lucide-react";
 import type { ApplicationSummary } from "../../../api/types";
 import { Card } from "../../../ui/Card";
@@ -13,7 +27,7 @@ import { formatTimestamp, shortRevision } from "../../../utils/format";
  * missing link never hides data.
  */
 export function SyncMetadata({ app }: { app: ApplicationSummary }) {
-  // `T20.1`: a multi-source pass reports one revision per declared source.
+  // A multi-source pass reports one revision per declared source.
   // They are shown next to the composite revision above, because the whole
   // point of the list is answering "did the values repository move?" — a
   // question the composite digest alone cannot answer.
@@ -22,7 +36,7 @@ export function SyncMetadata({ app }: { app: ApplicationSummary }) {
   // The block is gated on the *data*, not on the badge: a multi-source
   // application that has never synced (or whose spec has not been reconciled
   // yet) has no revisions to show, and rendering an empty `Source Revisions`
-  // heading would look like a controller bug (finding N2).
+  // heading would look like a controller bug.
   const showPerSource = perSource.length > 0;
 
   return (

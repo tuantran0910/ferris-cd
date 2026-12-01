@@ -1,4 +1,18 @@
-//! Optional server-side (BFF) OIDC session flow (`T19.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Optional server-side (BFF) OIDC session flow.
 //!
 //! The SPA mode [`crate::auth::AuthPolicy::Oidc`] is paired with by `apps/ferriscd-web`'s own
 //! Authorization Code + PKCE flow: the browser holds a short-lived token in memory and sends it as a
@@ -54,7 +68,7 @@
 //!
 //! A note on `nonce`: it is generated per transaction and sent in the authorization request, but the
 //! ID token is deliberately **not** trusted here — the cookie carries only the access token, which the
-//! very next API request hands to the [`crate::auth::TokenAuthenticator`] (`T19.1`), where `iss`,
+//! very next API request hands to the [`crate::auth::TokenAuthenticator`], where `iss`,
 //! `aud`, `exp`, `nbf` and the signature are checked against the IdP's JWKS. A nonce that this server
 //! never verifies would be security theatre, so the ID token is not parsed at all rather than parsed
 //! and believed.
@@ -1572,7 +1586,7 @@ pub struct CallbackQuery {
     pub error: Option<String>,
 }
 
-/// `GET /api/v1/auth/login` — starts the BFF flow (`T19.2`).
+/// `GET /api/v1/auth/login` — starts the BFF flow.
 ///
 /// Answers `302` to the IdP's authorization endpoint with a fresh `state`, `nonce` and `S256`
 /// challenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this
@@ -1691,7 +1705,7 @@ pub async fn login(
     response
 }
 
-/// `GET /api/v1/auth/callback` — completes the BFF flow (`T19.2`).
+/// `GET /api/v1/auth/callback` — completes the BFF flow.
 ///
 /// Validates that `state` is **this browser's** (the [`STATE_COOKIE_NAME`] cookie must equal the query
 /// parameter, compared in constant time), consumes the one-shot transaction, exchanges the code with
@@ -1757,7 +1771,7 @@ async fn complete_callback(
         return Err(BffError::InvalidRequest);
     };
     let query_state = query_state.trim().to_owned();
-    // `H1`: the `state` must be the one *this browser* was given. Missing or mismatched is a refusal
+    // The `state` must be the one *this browser* was given. Missing or mismatched is a refusal
     // *before* the exchange — otherwise an attacker who starts a sign-in of their own could hand a
     // victim a callback URL that signs the victim into the attacker's account (login CSRF / account
     // swap). Compared in constant time so the cookie value is not probeable byte by byte.
@@ -1809,7 +1823,7 @@ async fn complete_callback(
     Ok(response)
 }
 
-/// `POST /api/v1/auth/logout` — clears the BFF session (`T19.2`).
+/// `POST /api/v1/auth/logout` — clears the BFF session.
 ///
 /// Requires the double-submit CSRF header (see [`csrf`]) for a *usable* session: a cross-site page
 /// must not be able to sign an operator out. A request the browser labels cross-site is refused
@@ -1851,7 +1865,7 @@ pub async fn logout(State(state): State<AppState>) -> Response {
     response
 }
 
-/// The double-submit CSRF middleware for mutating API routes (`T19.2`).
+/// The double-submit CSRF middleware for mutating API routes.
 ///
 /// It only engages for a request that actually carries the BFF session cookie: a `Bearer`-credential
 /// request (the CLI, CI) cannot be forged by a cross-site page, so demanding a CSRF header from it

@@ -6,15 +6,16 @@ anything:
 | Path | What it is |
 |---|---|
 | `crds/applications.ferriscd.io.yaml` | `Application` CRD (`ferriscd.io/v1alpha1`) |
-| `crds/appprojects.ferriscd.io.yaml` | `AppProject` CRD — the multi-tenancy boundary (`T12.1`) |
-| `crds/applicationsets.ferriscd.io.yaml` | `ApplicationSet` CRD — opt-in fleet generation (`T19.3`, `--enable-applicationsets`) |
+| `crds/appprojects.ferriscd.io.yaml` | `AppProject` CRD — the multi-tenancy boundary |
+| `crds/applicationsets.ferriscd.io.yaml` | `ApplicationSet` CRD — opt-in fleet generation (`--enable-applicationsets`) |
 | `manifests/default-project.yaml` | the permissive single-tenant `default` project every `Application` falls back to |
 | `kind-config.yaml` | local development cluster definition (`make kind-up`) |
 
-Both CRDs must be installed. A cluster that does not serve `AppProject` cannot reconcile
-anything: project lookups are **never** treated as permissive, and the failure names
-`deploy/crds/appprojects.ferriscd.io.yaml` instead of pretending the project is missing
-(finding M3).
+All three CRDs should be installed (`applications` and `appprojects` are required for every
+deployment; `applicationsets` is required when `--enable-applicationsets` is enabled). A cluster
+that does not serve `AppProject` cannot reconcile anything: project lookups are **never** treated
+as permissive, and the failure names `deploy/crds/appprojects.ferriscd.io.yaml` instead of
+pretending the project is missing.
 
 ### Kubernetes version floor: `>= 1.29`
 
@@ -37,7 +38,7 @@ kubectl get crd applications.ferriscd.io -o jsonpath='{.spec.versions[0].schema.
 
 ---
 
-## Pre-sync policy rules (`T20.2`): `ConfigMap/ferriscd-policies-cm`
+## Pre-sync policy rules: `ConfigMap/ferriscd-policies-cm`
 
 Manifest invariants (`privileged: true`, an unapproved registry, a missing cost-center label) are
 enforced **before** anything is applied or pruned. Two additive sources are in force, and the union
@@ -136,7 +137,7 @@ metadata:
   name: ferriscd-policy-rules
   namespace: ferriscd-system          # the control-plane namespace, never a tenant one
 rules:
-  # --- Pre-sync policy rules (`T20.2`): one `get` per reconcile, no watch ------------
+  # --- Pre-sync policy rules: one `get` per reconcile, no watch ----------------------
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get"]
@@ -166,7 +167,7 @@ remains sufficient if those workload verbs move to the impersonated tenant ident
 ## Controller `ClusterRole`
 
 The controller authenticates as its own ServiceAccount. Everything below is required by the
-code that ships today (Phases 06–12); the last block is only needed once you turn
+default control-plane deployment; the last block is only needed once you turn
 Apps-in-any-namespace on.
 
 ```yaml
@@ -191,7 +192,7 @@ rules:
     resources: ["appprojects"]
     verbs: ["get"]
 
-  # --- Kubernetes Events (`T15.2`) --------------------------------------------------
+  # --- Kubernetes Events ------------------------------------------------------------
   # Rate-limited `Normal SyncSucceeded`, `Normal ResourcePruned` and `Warning SyncFailed`
   # events attached to each `Application` (`kubectl describe application`).
   - apiGroups: ["events.k8s.io"]
@@ -204,7 +205,7 @@ rules:
   # section below forbids. Enumerate the GroupKinds your Applications actually declare and
   # extend the list as you add kinds.
   #
-  # With impersonation on (`T12.3`), the workload verbs are used *by the impersonated tenant
+  # With impersonation enabled, the workload verbs are used *by the impersonated tenant
   # ServiceAccount*, not by this ClusterRole: the rules below therefore only have to cover the
   # Applications that keep the controller's identity (the control-plane ones). Grant each tenant
   # ServiceAccount its own, narrower `Role` in its destination namespace.
@@ -233,7 +234,7 @@ rules:
     verbs: ["get", "list", "watch", "create", "patch", "update", "delete"]
 
 
-  # --- Apps-in-any-namespace + ServiceAccount impersonation (`T12.2`, `T12.3`) ------
+  # --- Apps-in-any-namespace + ServiceAccount impersonation -------------------------
   # Kubernetes derives ServiceAccount groups, so group RoleBindings still apply.
   # It checks `system:serviceaccount:<ns>:<name>` against `serviceaccounts`
   # in the destination namespace; no `users` or `groups` impersonation is needed.
@@ -256,7 +257,7 @@ rules:
 >    destination namespace the project allows, to the controller's `ServiceAccount` — never a
 >    `ClusterRole` rule, and never `clusterRole`-wide `get`.
 
-### Repository credential Secrets (`T12.4`) — namespaced, never cluster-wide
+### Repository credential Secrets — namespaced, never cluster-wide
 
 Git credentials (HTTPS tokens/basic auth and SSH deploy keys) live in `Secret`s labeled
 `ferriscd.io/secret-type=repository` **in the control-plane namespace only**. The controller holds a
@@ -337,7 +338,7 @@ Credential values never reach the logs or `Application.status`: the `Secret` nam
 credential *kind* are logged, the values are not, and repository URLs are quoted through the shared
 redaction helper (`https://robot:***@host/...`).
 
-### Remote clusters (`T13.1`) — Secret-registered, namespaced, TLS-verified
+### Remote clusters — Secret-registered, namespaced, TLS-verified
 
 A cluster an operator registers with a `Secret` is a *destination*: an `Application` names it in
 `spec.destination.cluster`, and the controller applies, diffs, prunes and cascades **over that
@@ -358,7 +359,7 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch"]
-  # `T13.2`: the leader-election Lease lives in the same namespace.
+  # The leader-election Lease lives in the same namespace.
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "create", "update"]
@@ -429,14 +430,14 @@ remote credential is never asked to write a FerrisCD CR the remote cluster may n
 
 If the cluster `Secret` is deleted while an `Application` with `ferriscd.io/cascade-delete: "true"`
 is terminating, there is nothing left to delete with: the finalizer is **released with a warning**
-(`reason=CleanupSkipped`) rather than wedging the object in `Terminating` (finding C5). Recreate the
+(`reason=CleanupSkipped`) rather than wedging the object in `Terminating`. Recreate the
 `Secret` (with the same name and a working credential) and the cascade runs on the next reconcile if
 the object has not been deleted yet.
 
 `spec.destination.cluster` is still checked against `AppProject.spec.destinations` **before** the
 registry is consulted, so a tenant cannot use an `Application` to probe which clusters exist.
 
-### OIDC / SSO sign-in (`T19.1`) — optional private CA Secret
+### OIDC / SSO sign-in — optional private CA Secret
 
 `ferriscd server` can authenticate the protected API with corporate IdP tokens instead of (or as well
 as) Kubernetes `ServiceAccount` tokens:
@@ -520,7 +521,7 @@ data:
   repository credentials (see the namespaced `Role`/`RoleBinding` above), and this `Secret` is read
   under that same namespaced grant — never cluster-wide.
 
-#### Registering the redirect URI (`T19.2`)
+#### Registering the redirect URI
 
 Both sign-in modes are OAuth 2.1 **public clients** (Authorization Code + PKCE `S256`, no client
 secret), so each needs exactly **one** redirect URI registered at the IdP. Register these exact
@@ -566,7 +567,7 @@ server:
     redirectUri: https://ferriscd.example.com/api/v1/auth/callback
 ```
 
-##### One sign-in at a time per browser (`T19.2`)
+##### One sign-in at a time per browser
 
 The BFF flow binds each pending sign-in to the browser that started it with a **single-valued**
 `__Host-ferriscd_oidc_state` cookie, so a browser profile holds at most one pending sign-in:
@@ -582,9 +583,9 @@ The BFF flow binds each pending sign-in to the browser that started it with a **
 
 This is a deliberate trade: a per-tab `state` store would need either a cookie per transaction or a
 server-side tab identifier, and the single-use cookie is what makes login CSRF / account swap
-impossible (see `docs/REVIEW_LOG.md`, `T19.2` finding `H1`).
+impossible by binding the callback strictly to the browser that initiated the sign-in.
 
-##### CSRF and cross-site sign-out (`T19.2`)
+##### CSRF and cross-site sign-out
 
 Cookie mode adds two browser-side defences, and both leave one residual worth knowing about:
 
@@ -611,7 +612,7 @@ Cookie mode adds two browser-side defences, and both leave one residual worth kn
   can clear cookies that were already dead — a restart click, nothing signed in, no code exchanged.
   Host the control plane on its own registrable domain if sibling subdomains are not trusted.
 
-##### Cookie mode has no "am I signed in?" probe (`T19.2`)
+##### Cookie mode has no "am I signed in?" probe
 
 A BFF deployment holds the credential in an `HttpOnly` cookie the SPA cannot read, and the server
 exposes no session probe on purpose: `GET /api/v1/auth/login` starts a flow, `POST /api/v1/auth/logout`
@@ -625,7 +626,7 @@ sign-in screen. That flash of the authenticated shell is the trade for keeping t
 one place (an `HttpOnly` cookie, never JavaScript memory or `localStorage`). SPA in-memory mode does
 not have it — it can read the token's `exp` and show the re-auth banner before it expires.
 
-### HA: `Lease` leader election (`T13.2`) — opt-in
+### HA: `Lease` leader election — opt-in
 
 By default the controller runs as a single replica: run exactly one. Two replicas without leader
 election both reconcile the same objects (double applies, racing prunes).
@@ -657,7 +658,7 @@ ferriscd controller --leader-election   --leader-election-lease-name ferriscd-co
 The lease needs no extra `ClusterRole` rule: it is namespaced in `ferriscd-system`, so the
 `ferriscd-cluster-registry` `Role` above covers it.
 
-### Sharding: deterministic `Application` partitioning (`T13.3`) — opt-in
+### Sharding: deterministic `Application` partitioning — opt-in
 
 Leader election keeps every replica but one **idle**. At large scale that single active leader is the
 bottleneck. `--shard-id`/`--total-shards` partition the `Application`s instead: replica `i` of `N`
@@ -745,7 +746,7 @@ Operational notes:
   before starting the other. The same applies to changing `--total-shards`/`--shard-id` on a running
   fleet.
 
-### Prometheus metrics (`T15.1`) — its **own** port, low cardinality
+### Prometheus metrics — its **own** port, low cardinality
 
 `ferriscd` serves `GET /metrics` on a **dedicated internal listener**. That listener is never on the API/webhook port:
 `ferriscd server` refuses a `--metrics-addr` on the `--api-addr` port (any address), and the API router
@@ -811,7 +812,7 @@ Operational notes:
 * `--metrics-addr` reaches the controller through `ferriscd server` too (the controller flags are
   flattened into `ferriscd server`), so both entrypoints expose the same surface.
 
-### OpenTelemetry OTLP tracing & Kubernetes Events (`T15.2`)
+### OpenTelemetry OTLP tracing & Kubernetes Events
 
 * **OpenTelemetry OTLP traces (opt-in):** set `OTEL_EXPORTER_OTLP_ENDPOINT` (e.g.
   `http://otel-collector.monitoring:4318`) and optionally `OTEL_SERVICE_NAME` (default
@@ -830,7 +831,7 @@ Operational notes:
   `apiGroups: ["events.k8s.io"], resources: ["events"], verbs: ["create", "patch", "get", "list"]` (included in
   the `ClusterRole` above).
 
-### Ownership labels for the opt-in drift watcher (`T18.1`)
+### Ownership labels for the opt-in drift watcher
 
 Under Model 1 a `DriftWatcher` (opt-in, `--enable-drift-watcher`) can only be *label*-scoped: the
 Kubernetes API server cannot filter a watch on annotations. `--enable-drift-watcher`
@@ -841,7 +842,7 @@ labels onto every **non-hook** managed resource, alongside the existing
 | Label | Value | Why |
 |---|---|---|
 | `ferriscd.io/managed-by` | `ferriscd` | the server-side selector (`ferriscd.io/managed-by=ferriscd`) so unmanaged objects never cross the wire |
-| `ferriscd.io/app-hash` | 16 lowercase hex characters | first 16 hex chars (64 bits) of `SHA-256("<app-namespace>/<app-name>")` — identifies the owning `Application` without a 253-character name overflowing the **63-character** label-value limit, and without `ns-a/app` colliding with `ns-b/app` (Finding M5) |
+| `ferriscd.io/app-hash` | 16 lowercase hex characters | first 16 hex chars (64 bits) of `SHA-256("<app-namespace>/<app-name>")` — identifies the owning `Application` without a 253-character name overflowing the **63-character** label-value limit, and without `ns-a/app` colliding with `ns-b/app` |
 
 Operational notes:
 
@@ -863,14 +864,14 @@ Operational notes:
   though its lifetime belongs to its `ferriscd.io/hook-delete-policy`.
 * **No extra RBAC is needed for the labels themselves** — they ride on objects the controller
   already applies. The metadata *watch* needs its own read grant; see
-  [Opt-in drift watcher (`T18.2`)](#opt-in-drift-watcher-t182) below.
+  [Opt-in drift watcher](#opt-in-drift-watcher) below.
 * **Cluster lifecycle is broadcast internally.** `ClusterManager` publishes `Added`, `Rebuilt` and
   `Removed` events on a bounded (64) channel for `ferriscd.io/secret-type=cluster` secrets —
   including a cluster whose `Secret` vanished while the watch was reconnecting, which Kubernetes
   never reports as a delete. A subscriber that falls behind is told so (`Lagged`) and resynchronises
   against the registry's live name set; the registry never waits for a consumer.
 
-### `ApplicationSet` controller (`T19.3`) — opt-in, namespaced grants
+### `ApplicationSet` controller — opt-in, namespaced grants
 
 `--enable-applicationsets` (`FERRISCD_ENABLE_APPLICATIONSETS`, default `false`) starts an
 independent loop that turns `ApplicationSet` objects (`ferriscd.io/v1alpha1`, `kubectl get appset`)
@@ -972,11 +973,11 @@ Operational notes:
   and orphans them) or remove the finalizer by hand
   (`kubectl patch applicationset <name> --type=merge -p '{"metadata":{"finalizers":null}}'`).
 * **Changes are event-driven, not timer-driven.** A cluster registration appearing/changing/
-  disappearing (`T18.1` broadcast) or a generated `Application` being created/edited/deleted
+  disappearing (cluster-manager broadcast) or a generated `Application` being created/edited/deleted
   re-runs the pass immediately; `spec.requeueAfterSeconds` (default 180) and the 10-minute re-list
   are backstops, not the reaction time.
 
-### Opt-in drift watcher (`T18.2`)
+### Opt-in drift watcher
 
 Under Model 1 an out-of-band `kubectl edit` / `kubectl delete` is noticed on the next periodic
 reconcile (`spec.requeueAfterSeconds`, default `180s`). `--enable-drift-watcher`
@@ -987,7 +988,7 @@ Model 1 keeps running underneath, so the watcher is a latency optimisation, neve
 
 | Flag / env | Default | Meaning |
 |---|---|---|
-| `--enable-drift-watcher` / `FERRISCD_ENABLE_DRIFT_WATCHER` | `false` | turns the watcher (and the `T18.1` ownership labels it selects on) on |
+| `--enable-drift-watcher` / `FERRISCD_ENABLE_DRIFT_WATCHER` | `false` | turns the watcher (and the ownership labels it selects on) on |
 | `--drift-watcher-kinds` / `FERRISCD_DRIFT_WATCHER_KINDS` | empty (all) | comma-separated allow-list of `Kind` or `group/Kind`; `/Kind` restricts to the core group |
 
 Operational notes:
@@ -1036,16 +1037,16 @@ Operational notes:
 
 ### Multi-tenancy RBAC matrix
 
-| Controller verb (`T12.2`/`T12.3`) | Why | Scope |
+| Controller verb | Why | Scope |
 |---|---|---|
 | `applications` `get`, `list`, `watch` | one `Controller`/watcher/store per `--application-namespaces` entry (a merged store would let one namespace's `InitDone` truncate the others) | one entry per tenant namespace; **cluster-wide** when the flag is `*` |
-| `applications` `patch` | the rollback path removes `spec.syncPolicy.automated` and consumes `ferriscd.io/operation` (`T10.5`) | the tenant namespaces |
-| `applications/status` `patch`, `update` | always-update-status: `/status` is patched on success **and** failure (trap T3) | the tenant namespaces |
-| `applications/finalizers` `update` | the finalizer helper adds/removes `ferriscd.io/finalizer` **on the object it was handed**, which lives in the tenant namespace (`T12.2`) | the tenant namespaces |
-| `applications` `get`, `patch` on a *deleting* object | a cascade cleanup re-reads the project and the tracked objects before deleting anything (finding H1) | the tenant namespaces |
-| `appprojects` `get` | one scoped read per reconcile, from the control-plane namespace (`T12.1`) | the control-plane namespace |
+| `applications` `patch` | the rollback path removes `spec.syncPolicy.automated` and consumes `ferriscd.io/operation` | the tenant namespaces |
+| `applications/status` `patch`, `update` | always-update-status: `/status` is patched on success **and** failure | the tenant namespaces |
+| `applications/finalizers` `update` | the finalizer helper adds/removes `ferriscd.io/finalizer` **on the object it was handed**, which lives in the tenant namespace | the tenant namespaces |
+| `applications` `get`, `patch` on a *deleting* object | a cascade cleanup re-reads the project and the tracked objects before deleting anything | the tenant namespaces |
+| `appprojects` `get` | one scoped read per reconcile, from the control-plane namespace | the control-plane namespace |
 | `serviceaccounts` `impersonate` | Kubernetes checks the impersonated `system:serviceaccount:<ns>:<name>` against this resource | the destination namespaces |
-| `secrets` `get`, `list`, `watch` | repository credential `Secret`s (`T12.4`); granted through a namespaced `Role`/`RoleBinding`, **never** a `ClusterRole` rule | the control-plane namespace only |
+| `secrets` `get`, `list`, `watch` | repository credential `Secret`s; granted through a namespaced `Role`/`RoleBinding`, **never** a `ClusterRole` rule | the control-plane namespace only |
 | workload verbs | the actual applies/diffs/prunes, now executed as the tenant's ServiceAccount | whatever the project's `destinations` allow |
 
 Notes that matter operationally:
@@ -1059,7 +1060,7 @@ Notes that matter operationally:
 * **The project allow-lists remain the boundary.** Impersonation narrows what a tenant *can* do;
   it does not authorize anything. An empty `spec.destinations`, `spec.sourceNamespaces`,
   `spec.allowedServiceAccounts`, or `spec.clusterResourceWhitelist` permits nothing
-  (finding M2). Only `namespaceResourceWhitelist` is "empty means everything", matching Argo CD.
+  Only `namespaceResourceWhitelist` is "empty means everything", matching Argo CD.
 * **The live resource graph uses the same AppProject and workload identity.** The application's
   ServiceAccount needs `get` on inventory resources, plus `list` on ReplicaSets and Pods in each
   authorized workload namespace to show discovered children.
@@ -1074,10 +1075,10 @@ Notes that matter operationally:
   the cause. Restore the authorized configuration or annotate with
   `ferriscd.io/force-delete: "true"` to release the finalizer **without pruning** and clean up
   the managed resources manually.
-* **Remote clusters (`T13.1`)** need the same `impersonate` rules on their own credentials; each
+* **Remote clusters** need the same `impersonate` rules on their own credentials; each
   cluster has its own pool that builds one connector and reuses it for every ServiceAccount (no
-  connector per reconcile, trap T12 / finding H5). At most 64 impersonated clients are cached per
-  cluster (finding M2): the cache key is `(destination namespace, ServiceAccount)`, so it is
+  connector per reconcile). At most 64 impersonated clients are cached per
+  cluster: the cache key is `(destination namespace, ServiceAccount)`, so it is
   bounded rather than tenant-controlled, and a miss rebuilds a middleware stack over the same
   connector.
 * **Repository credentials are controller-side only.** They are read from `ferriscd-system` under

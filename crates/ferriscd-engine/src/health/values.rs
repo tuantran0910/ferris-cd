@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Total (never-panicking) accessors over a live object's raw JSON payload.
 //!
 //! A health evaluator reads *whatever the cluster reported*, which is not a typed Kubernetes
@@ -35,7 +49,7 @@ pub(crate) fn int(object: &DynamicObject, path: &[&str]) -> Option<i64> {
 
 /// Returns the integer at `path`, accepting **both** a JSON number and a decimal string.
 ///
-/// The `T20.3` finding H3 case: `observedGeneration` is an `int64` in the typed API, but a
+/// The case: `observedGeneration` is an `int64` in the typed API, but a
 /// controller that writes its status through an unstructured object can publish it as a string —
 /// Argo Rollouts does exactly that, so `"observedGeneration": "3"` is what a real `Rollout` carries.
 /// Reading only the numeric form made the stale-generation guard silently dead: `None` reads as
@@ -128,7 +142,7 @@ pub(crate) fn conditions(object: &DynamicObject) -> Vec<ConditionView<'_>> {
 }
 
 /// Reads a **nested** conditions array (a Gateway API `HTTPRoute`'s `status.parents[].conditions`,
-/// `T20.3`) into the same total view the top-level accessor produces.
+/// ) into the same total view the top-level accessor produces.
 ///
 /// One parser for both shapes: the staleness/`True`/`False` rules are what a health verdict is made
 /// of, and having two of them would let the nested one drift from the tested top-level one.
@@ -252,7 +266,7 @@ mod tests {
         assert_eq!(bare.describe(), "Ready");
     }
 
-    /// `T20.3` finding H3: `observedGeneration` is published as a **string** by controllers that
+    /// `observedGeneration` is published as a **string** by controllers that
     /// write their status through an unstructured object (Argo Rollouts), so reading only the numeric
     /// form silently disabled the stale-generation guard.
     #[test]

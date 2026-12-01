@@ -137,7 +137,7 @@ spec:
                 description: |-
                   Where the desired manifests come from and how they are rendered.
 
-                  `T20.1` relaxed this from a required [`SourceSpec`] to `Option<SourceSpec>` so a
+                  relaxed this from a required [`SourceSpec`] to `Option<SourceSpec>` so a
                   multi-source `Application` can declare [`Self::sources`] instead. The two are **mutually
                   exclusive**, enforced by the injected CEL rule ([`crate::generate::SOURCE_DECLARATION_RULE`])
                   and by [`Self::validate`] with identical verdicts. Everything a `v1.0` client writes is
@@ -269,7 +269,7 @@ spec:
                     (!(has(self.git) && self.git != null) && has(self.oci) && self.oci != null)
               sources:
                 description: |-
-                  Additional sources for a split chart/values layout (`T20.1`).
+                  Additional sources for a split chart/values layout.
 
                   Each entry is an independent Git repository or OCI artifact. An entry that declares a
                   `renderer` contributes manifests; one that does not is a **values-only** source that can be
@@ -279,7 +279,7 @@ spec:
                   checkouts or overflow the `etcd` object limit with per-source revisions.
                 items:
                   description: |-
-                    One entry of `spec.sources` (`T20.1`).
+                    One entry of `spec.sources`.
 
                     Carries exactly one of `git`/`oci` (the mirrored CEL rule and
                     [`ApplicationSpec::validate`] both refuse neither-set and both-set), an **optional**
@@ -449,19 +449,19 @@ spec:
                     type: object
                   metricGates:
                     description: |-
-                      Opt-in Prometheus metric gates that guard promotion **between** sync waves (`T20.3`).
+                      Opt-in Prometheus metric gates that guard promotion **between** sync waves.
 
                       An entry holds the rollout after wave `afterWave` until `count` consecutive evaluations of
                       `query` satisfy `successCondition`. A gate can only name a provider that a cluster
                       administrator allowlisted in `ConfigMap/ferriscd-metrics-providers-cm`: the endpoint itself
                       is never part of `ApplicationSpec`, so a tenant cannot make the controller dial an arbitrary
-                      URL (the `T20.3` SSRF trap guard).
+                      URL (the SSRF guard).
 
                       Additive on the wire: absent (never `[]`) when no gate is configured, so every stored
                       `v1alpha1` object round-trips byte-identically.
                     items:
                       description: |-
-                        One metric gate guarding promotion *after* a sync wave (`T20.3`).
+                        One metric gate guarding promotion *after* a sync wave.
 
                         # Why there is no `prometheusUrl` field
 
@@ -479,7 +479,7 @@ spec:
                             Sync wave this gate guards: promotion **off** this wave (to the next one) waits for the gate.
 
                             Matched against the rendered `ferriscd.io/sync-wave` numbers. A gate **on the last wave of a
-                            bundle is still gated** (`T20.3` finding M5): declaring any gate puts the operation state
+                            bundle is still gated**: declaring any gate puts the operation state
                             machine in charge of the rollout, so the gate guards the promotion out of that wave — to
                             `PostSync`, and with it to the prune and to `Synced`. A single-wave bundle is therefore *not*
                             ungated; it is gated on the only boundary it has.
@@ -521,7 +521,7 @@ spec:
                             Key of `ConfigMap/ferriscd-metrics-providers-cm` naming the Prometheus provider to query.
 
                             Never a URL: the endpoint is configured exclusively by a cluster administrator in the
-                            control-plane namespace (`T20.3` trap guard).
+                            control-plane namespace.
                           type: string
                         query:
                           description: >-
@@ -719,7 +719,7 @@ spec:
                       type: string
                     revisions:
                       description: |-
-                        Resolved revision of every declared source for a multi-source `Application` (`T20.1`).
+                        Resolved revision of every declared source for a multi-source `Application`.
 
                         `revision` stays the (composite) deployment identity the rollback path pins — this list is
                         what a rollback needs to re-deploy *the same* per-source revisions, and what an operator
@@ -828,7 +828,7 @@ spec:
 
                     Keying on Group/Kind/Namespace/Name only is what prevents an API version upgrade
                     (`v1beta1` -> `v1`) from turning the live object into an orphan and self-pruning it
-                    (review finding C2 / ADR-003).
+                    (ADR-003).
                   properties:
                     key:
                       description: |-
@@ -854,14 +854,14 @@ spec:
                 properties:
                   activeHooks:
                     description: |-
-                      Hooks this operation has created and must keep tracking (`T10.3`, finding H2).
+                      Hooks this operation has created and must keep tracking.
 
                       Hooks are **never** part of `status.inventory`; this list is the operation-scoped tracking
                       record that lets a requeue observe a `generateName` hook instead of creating a duplicate.
                       It is bounded by [`MAX_ACTIVE_HOOKS`] and additive on the wire (`[]`/absent in older states).
                     items:
                       description: |-
-                        A lifecycle hook created by the running operation (`T10.3`, finding H2).
+                        A lifecycle hook created by the running operation.
 
                         A hook carrying `metadata.generateName` only learns its name from the API server, and
                         `generateName` hooks are **not** unique by Group/Kind/Namespace/Name (two `migrate-` Jobs of the
@@ -924,11 +924,11 @@ spec:
                     type: string
                   metricGate:
                     description: |-
-                      Progress of the metric gate holding this operation between waves (`T20.3`).
+                      Progress of the metric gate holding this operation between waves.
 
                       Additive on the wire: `None` for every operation that does not use
                       `spec.syncPolicy.metricGates`, so a `v1.0`-shaped `operationState` round-trips byte-identically
-                      and a state written before Phase 20 still deserializes.
+                      and legacy states without `metricGate` still deserialize.
                     nullable: true
                     properties:
                       afterWave:
@@ -955,7 +955,7 @@ spec:
                       failureAction:
                         default: Pause
                         description: |-
-                          The action this gate decided on when it failed (`T20.3` finding M4).
+                          The action this gate decided on when it failed.
 
                           Recorded instead of re-derived from `spec`, because the two are deliberately **not** the same
                           value: a measurement breach honours `failureAction`, while a gate that could not be *evaluated*
@@ -983,7 +983,7 @@ spec:
                         description: |-
                           Where the gate is in its lifecycle.
 
-                          `default` is load-bearing on the wire (`T20.3` finding M7): a `/status` that omits the field
+                          `default` is load-bearing on the wire: a `/status` that omits the field
                           — hand-patched by an operator, written by an older build, or produced by a tool that only
                           touches the documented top-level phase — would otherwise fail to deserialize the *whole*
                           `operationState`, and an operation state this controller cannot read is a rollout it cannot
@@ -1030,7 +1030,7 @@ spec:
                       When the current sync phase/wave was dispatched.
 
                       This is the base of the per-wave timeout: a slow wave must be measured from the moment it
-                      started, not from the start of the whole operation (`T10.1`).
+                      started, not from the start of the whole operation.
                     format: date-time
                     nullable: true
                     type: string
@@ -1042,7 +1042,7 @@ spec:
                     description: |-
                       When the operation started.
 
-                      `T17.4`: this clock is paused by a blocked sync window. A pass that `spec.syncWindows`
+                      This clock is paused by a blocked sync window. A pass that `spec.syncWindows`
                       denies leaves the operation `Running` but moves `startedAt` (and `phaseStartedAt`) to that
                       pass's own `now`, so a change freeze never counts against the operation/wave timeouts: the
                       resumed operation gets its full budget measured from the moment the window lifted.
@@ -1050,7 +1050,7 @@ spec:
                     type: string
                   syncPhase:
                     description: |-
-                      Phase of a multi-wave sync operation (`T10.1`).
+                      Phase of a multi-wave sync operation.
 
                       `PreSync` -> `Sync(wave)` -> `PostSync` -> `Succeeded`, with any wave (or the whole operation)
                       able to enter `SyncFail` -> `Failed`. The wave being applied is `currentWave`; this enum names
@@ -1124,7 +1124,7 @@ spec:
                       Hash of `spec.source` at the last successful sync.
 
                       Guards `selfHeal: false` against spec edits that do not produce a new commit
-                      (finding H7).
+                      .
                     nullable: true
                     type: string
                   revision:
@@ -1134,10 +1134,10 @@ spec:
                   revisions:
                     description: |-
                       Resolved revision of **every** declared source, in `spec.sources` declaration order
-                      (`T20.1`).
+                      .
 
                       A single-source `Application` leaves this empty and keeps reporting its one revision through
-                      [`Self::revision`] exactly as `v1.0` did (trap guard `T20.1`). A multi-source `Application`
+                      [`Self::revision`] exactly as `v1.0` did. A multi-source `Application`
                       reports one entry per source, which is what makes "the values repo moved, the chart did not"
                       visible: [`Self::revision`] is then the composite digest over this list.
 

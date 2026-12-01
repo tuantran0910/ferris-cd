@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Canonical JSON comparison: `live` vs the SSA `dryRun=All` prediction.
 //!
 //! # Why canonicalize
@@ -17,7 +31,7 @@
 //! fine because SSA `dryRun=All` predicts the post-default, post-webhook object, so a defaulted
 //! `terminationMessagePath` produces zero diff while a hand-edited field produces a real one.
 //!
-//! # What is compared (finding C1)
+//! # What is compared
 //!
 //! The **full object document** — `apiVersion`, `kind`, `metadata`, `spec`, everything — is
 //! compared. `DynamicObject::data` is *not* the whole object: `metadata` and the type fields are
@@ -30,7 +44,7 @@
 //!
 //! 1. **clone** — the caller's desired payload must never be mutated (it is applied verbatim).
 //! 2. **redact** `Secret` values and the `last-applied-configuration` annotation — before any
-//!    value can reach a [`FieldChange`] or a log line (trap T4, finding H1).
+//!    value can reach a [`FieldChange`] or a log line.
 //! 3. **strip volatile metadata / `.status`**.
 //! 4. **remove `ignoreDifferences` pointers** — missing pointers are a no-op.
 //! 5. **diff** into structured `Added`/`Removed`/`Modified` changes.
@@ -198,7 +212,7 @@ impl ResourceDiff {
     ///
     /// `live` and `predicted` are the **full object documents** (`apiVersion`, `kind`,
     /// `metadata`, `spec`, …) — serialize the whole object, never just its `data` field, or
-    /// `metadata` drift is silently reported `Synced` (finding C1).
+    /// `metadata` drift is silently reported `Synced`.
     #[must_use]
     pub fn compare(
         key: &ResourceKey,
@@ -545,7 +559,7 @@ mod tests {
         assert_eq!(escape_token("plain"), "plain");
     }
 
-    /// Finding M3: an ignore rule that *does* remove a pointer must leave the caller's inputs
+    /// An ignore rule that *does* remove a pointer must leave the caller's inputs
     /// untouched — the desired payload is applied verbatim right after the diff.
     #[test]
     fn a_removing_ignore_rule_never_mutates_the_callers_inputs() {
@@ -721,7 +735,7 @@ mod tests {
         assert!(DiffSummary::from_diffs([&missing]).has_drift());
     }
 
-    /// The object a sync applies once `stamp_tracking_id` ran with the `T18.1` label pair, plus the
+    /// The object a sync applies once `stamp_tracking_id` ran with the label pair, plus the
     /// volatile metadata the API server stamps.
     fn stamped_deployment(labels: Option<Value>, resource_version: &str) -> Value {
         let mut object = deployment_key_document();
@@ -750,7 +764,7 @@ mod tests {
         })
     }
 
-    /// **`T18.1`:** the stamped ownership labels are ordinary `metadata.labels` as far as the diff is
+    /// The stamped ownership labels are ordinary `metadata.labels` as far as the diff is
     /// concerned, and the comparison is deterministic — so toggling `--enable-drift-watcher` costs
     /// exactly one sync, in both directions, and never a drift loop.
     #[test]

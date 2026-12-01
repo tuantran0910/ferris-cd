@@ -1,10 +1,24 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `Application` status subresource: sync/health observability, compact GKNN inventory,
 //! and re-entrant operation state.
 //!
 //! The status is written through the `/status` subresource on every reconcile (both on
 //! success and on error), so it must stay small: an `etcd` object is capped at 1.5 MiB
 //! and `Application` must remain a few tens of KiB even with 500 managed resources
-//! (trap T9). Consequently this module never stores rendered YAML or diffs, inventory
+//! . Consequently this module never stores rendered YAML or diffs, inventory
 //! entries are version-agnostic GKNN keys, history is hard-capped, and per-resource
 //! summaries are both count- and length-bounded.
 
@@ -31,7 +45,7 @@ pub const MAX_STATUS_MESSAGE_CHARS: usize = 200;
 /// Hard cap on `status.operationState.activeHooks` entries.
 ///
 /// An operation tracks at most a handful of hooks; the cap only exists so a runaway controller can
-/// never grow `/status` past the `etcd` budget (trap T9).
+/// never grow `/status` past the `etcd` budget.
 pub const MAX_ACTIVE_HOOKS: usize = 100;
 
 /// `Ready` condition type, set on every reconcile.
@@ -150,8 +164,8 @@ pub enum SyncStatus {
 /// Health status values.
 ///
 /// The aggregation precedence (`Degraded > Missing > Progressing > Suspended > Unknown >
-/// Healthy`) is implemented by the health evaluator in Phase 09; this type only fixes the
-/// wire values so `Application.status.health` stays stable across phases.
+/// Healthy`) is implemented by the health evaluator; this type fixes the wire values so
+/// `Application.status.health` stays stable.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, JsonSchema, Default)]
 pub enum HealthStatus {
     /// Every managed resource is healthy.
@@ -182,7 +196,7 @@ pub enum OperationPhase {
     Error,
 }
 
-/// Phase of a multi-wave sync operation (`T10.1`).
+/// Phase of a multi-wave sync operation.
 ///
 /// `PreSync` -> `Sync(wave)` -> `PostSync` -> `Succeeded`, with any wave (or the whole operation)
 /// able to enter `SyncFail` -> `Failed`. The wave being applied is `currentWave`; this enum names
@@ -223,15 +237,15 @@ pub struct SyncState {
     /// Hash of `spec.source` at the last successful sync.
     ///
     /// Guards `selfHeal: false` against spec edits that do not produce a new commit
-    /// (finding H7).
+    /// .
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_synced_spec_hash: Option<String>,
 
     /// Resolved revision of **every** declared source, in `spec.sources` declaration order
-    /// (`T20.1`).
+    /// .
     ///
     /// A single-source `Application` leaves this empty and keeps reporting its one revision through
-    /// [`Self::revision`] exactly as `v1.0` did (trap guard `T20.1`). A multi-source `Application`
+    /// [`Self::revision`] exactly as `v1.0` did. A multi-source `Application`
     /// reports one entry per source, which is what makes "the values repo moved, the chart did not"
     /// visible: [`Self::revision`] is then the composite digest over this list.
     ///
@@ -288,7 +302,7 @@ impl HealthState {
 ///
 /// Keying on Group/Kind/Namespace/Name only is what prevents an API version upgrade
 /// (`v1beta1` -> `v1`) from turning the live object into an orphan and self-pruning it
-/// (review finding C2 / ADR-003).
+/// (ADR-003).
 #[derive(
     Serialize, Deserialize, Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, JsonSchema,
 )]
@@ -367,7 +381,7 @@ impl ResourceStatus {
     }
 }
 
-/// A lifecycle hook created by the running operation (`T10.3`, finding H2).
+/// A lifecycle hook created by the running operation.
 ///
 /// A hook carrying `metadata.generateName` only learns its name from the API server, and
 /// `generateName` hooks are **not** unique by Group/Kind/Namespace/Name (two `migrate-` Jobs of the
@@ -423,7 +437,7 @@ impl ActiveHook {
     }
 }
 
-/// Phase of a metric gate (`T20.3`).
+/// Phase of a metric gate.
 ///
 /// The gate is a separate axis from [`OperationPhase`]: an operation is `Running` while its gate is
 /// `Sampling`, and a gate that never passed is what turned a `Running` operation into a `Failed`
@@ -442,12 +456,12 @@ pub enum MetricGatePhase {
     Failed,
 }
 
-/// Persisted progress of one metric gate (`T20.3`).
+/// Persisted progress of one metric gate.
 ///
 /// Written into [`OperationState::metric_gate`] on every pass that touches the gate, so the state
 /// machine is re-entrant: nothing is held in a worker, and nothing ever sleeps. Every string is
 /// bounded by [`MAX_STATUS_MESSAGE_CHARS`], so the record cannot grow `/status` towards the `etcd`
-/// budget (trap T9). Every field is `#[serde(default)]`, so a status that omits one (an older build,
+/// budget. Every field is `#[serde(default)]`, so a status that omits one (an older build,
 /// a hand patch, a newer controller) still decodes instead of wedging the operation.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -466,7 +480,7 @@ pub struct MetricGateState {
 
     /// Where the gate is in its lifecycle.
     ///
-    /// `default` is load-bearing on the wire (`T20.3` finding M7): a `/status` that omits the field
+    /// `default` is load-bearing on the wire: a `/status` that omits the field
     /// — hand-patched by an operator, written by an older build, or produced by a tool that only
     /// touches the documented top-level phase — would otherwise fail to deserialize the *whole*
     /// `operationState`, and an operation state this controller cannot read is a rollout it cannot
@@ -475,7 +489,7 @@ pub struct MetricGateState {
     #[serde(default)]
     pub gate_phase: MetricGatePhase,
 
-    /// The action this gate decided on when it failed (`T20.3` finding M4).
+    /// The action this gate decided on when it failed.
     ///
     /// Recorded instead of re-derived from `spec`, because the two are deliberately **not** the same
     /// value: a measurement breach honours `failureAction`, while a gate that could not be *evaluated*
@@ -541,16 +555,15 @@ impl MetricGateState {
 
 /// Re-entrant operation state, persisted so requeues never restart a multi-wave sync.
 ///
-/// `v1alpha1` keeps only cross-requeue progress (phase, wave, revision, timestamps).
-/// Per-resource wave/hook outcomes are added by the wave state machine in Phase 10
-/// (`T10.x`) as additive fields.
+/// `v1alpha1` persists cross-requeue progress (phase, wave, hooks, metric gate, revision,
+/// timestamps) using additive wire fields so older status snapshots deserialize cleanly.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationState {
     /// Current phase.
     pub phase: OperationPhase,
 
-    /// Sync phase of a running operation (`T10.1`); `None` on states written before Phase 10.
+    /// Sync phase of a running operation; `None` on legacy states that predate `syncPhase`.
     ///
     /// [`OperationPhase::Running`] covers three distinct sync phases (`PreSync`, `Sync`, `PostSync`)
     /// plus the failure path (`SyncFail`), so the phase a reconcile must resume at is persisted
@@ -565,7 +578,7 @@ pub struct OperationState {
     /// When the current sync phase/wave was dispatched.
     ///
     /// This is the base of the per-wave timeout: a slow wave must be measured from the moment it
-    /// started, not from the start of the whole operation (`T10.1`).
+    /// started, not from the start of the whole operation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phase_started_at: Option<Time>,
 
@@ -573,7 +586,7 @@ pub struct OperationState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revision: Option<String>,
 
-    /// Hooks this operation has created and must keep tracking (`T10.3`, finding H2).
+    /// Hooks this operation has created and must keep tracking.
     ///
     /// Hooks are **never** part of `status.inventory`; this list is the operation-scoped tracking
     /// record that lets a requeue observe a `generateName` hook instead of creating a duplicate.
@@ -581,11 +594,11 @@ pub struct OperationState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub active_hooks: Vec<ActiveHook>,
 
-    /// Progress of the metric gate holding this operation between waves (`T20.3`).
+    /// Progress of the metric gate holding this operation between waves.
     ///
     /// Additive on the wire: `None` for every operation that does not use
     /// `spec.syncPolicy.metricGates`, so a `v1.0`-shaped `operationState` round-trips byte-identically
-    /// and a state written before Phase 20 still deserializes.
+    /// and legacy states without `metricGate` still deserialize.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metric_gate: Option<MetricGateState>,
 
@@ -595,7 +608,7 @@ pub struct OperationState {
 
     /// When the operation started.
     ///
-    /// `T17.4`: this clock is paused by a blocked sync window. A pass that `spec.syncWindows`
+    /// This clock is paused by a blocked sync window. A pass that `spec.syncWindows`
     /// denies leaves the operation `Running` but moves `startedAt` (and `phaseStartedAt`) to that
     /// pass's own `now`, so a change freeze never counts against the operation/wave timeouts: the
     /// resumed operation gets its full budget measured from the moment the window lifted.
@@ -677,7 +690,7 @@ pub struct RevisionHistoryEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_summary: Option<SourceSummary>,
 
-    /// Resolved revision of every declared source for a multi-source `Application` (`T20.1`).
+    /// Resolved revision of every declared source for a multi-source `Application`.
     ///
     /// `revision` stays the (composite) deployment identity the rollback path pins — this list is
     /// what a rollback needs to re-deploy *the same* per-source revisions, and what an operator
@@ -707,7 +720,7 @@ impl RevisionHistoryEntry {
         self
     }
 
-    /// Records the per-source revisions of a multi-source deployment (builder style, `T20.1`).
+    /// Records the per-source revisions of a multi-source deployment (builder style).
     #[must_use]
     pub fn with_revisions(mut self, revisions: Vec<String>) -> Self {
         self.revisions = revisions;
@@ -715,13 +728,13 @@ impl RevisionHistoryEntry {
     }
 }
 
-/// Metadata-only description of the source that produced a deployed revision (`T10.5`).
+/// Metadata-only description of the source that produced a deployed revision.
 ///
 /// Field-for-field mirror of the parts of `spec.source` that change what a revision renders
 /// (`repoURL`, `path`, `renderer`, `targetRevision`), so a history entry can explain *why* two
 /// deployments of the same repository differ. It never contains rendered manifests or bulky data.
 ///
-/// An OCI source (`T18.3`) reports `oci.url` as `repoURL`, `oci.path` as `path`, and its tag (else
+/// An OCI source reports `oci.url` as `repoURL`, `oci.path` as `path`, and its tag (else
 /// the pinned digest) as `targetRevision`, so the schema is unchanged across the two source kinds
 /// and an operator can still tell the two deployments apart.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
@@ -751,7 +764,7 @@ fn default_target_revision() -> String {
 impl SourceSummary {
     /// Summarizes an [`ApplicationSpec`](crate::application::ApplicationSpec) source.
     ///
-    /// The summary reports the *effective* source (`T18.3`): a Git application keeps reporting
+    /// The summary reports the *effective* source: a Git application keeps reporting
     /// `git.repoURL`/`git.path`/`git.targetRevision` exactly as before, and an OCI application
     /// reports `oci.url`/`oci.path`/`oci.tag` (else the pinned digest) through the same three
     /// fields, so `status.history` stays metadata-only and its schema stays unchanged.
@@ -761,7 +774,7 @@ impl SourceSummary {
     /// reference's every `@` is userinfo), and it is a pure mapping that tests and callers use to
     /// compare summaries. The one production site that builds a history entry —
     /// `ferriscd_engine::sync::history::record_sync_success` — redacts the effective URL per source
-    /// kind before persisting it (finding M-D, `T18.4`).
+    /// kind before persisting it.
     #[must_use]
     pub fn from_source(source: &SourceSpec) -> Self {
         Self {
@@ -982,7 +995,7 @@ mod tests {
     }
 
     /// 500 inventory entries + 20 history entries must stay far below the 1.5 MiB `etcd`
-    /// limit and below the 100 KB status budget (trap T9).
+    /// limit and below the 100 KB status budget.
     #[test]
     fn large_status_stays_under_etcd_budget() {
         let mut status = ApplicationStatus {
@@ -1284,7 +1297,7 @@ mod tests {
         assert_eq!(seen.len(), 6, "every SyncPhase must be pinned above");
     }
 
-    /// A status written before Phase 10 carries no `syncPhase`/`phaseStartedAt`; it must still
+    /// A legacy status carries no `syncPhase`/`phaseStartedAt`; it must still
     /// deserialize (the fields are additive) and must not emit them when untouched.
     #[test]
     fn operation_state_is_backward_compatible_and_omits_empty_phase_fields() {
@@ -1313,7 +1326,7 @@ mod tests {
             "an operation without hooks must not emit activeHooks: {serialized}"
         );
 
-        // A Phase 10 state round-trips through /status byte-identically.
+        // A full wave/hook state round-trips through /status byte-identically.
         let mut phase_state = state.clone();
         phase_state.sync_phase = Some(SyncPhase::Sync);
         phase_state.phase_started_at = Some(ts("2026-11-24T12:05:00Z"));
@@ -1345,7 +1358,7 @@ mod tests {
         }
     }
 
-    /// `activeHooks` is the only place a `generateName` hook can be tracked (finding H2): the
+    /// `activeHooks` is the only place a `generateName` hook can be tracked: the
     /// generated name must survive a `/status` round-trip, because that is the only way the next
     /// requeue can observe the object instead of creating a second `Job`.
     #[test]
@@ -1415,7 +1428,7 @@ mod tests {
             vec!["migrations/migrate.yaml#1"]
         );
 
-        // The list is bounded, so a runaway controller cannot bloat `/status` (trap T9).
+        // The list is bounded, so a runaway controller cannot bloat `/status`.
         let mut bounded = operation_state();
         for index in 0..(MAX_ACTIVE_HOOKS + 3) {
             let kept = bounded.record_active_hook(ActiveHook::new(
@@ -1454,7 +1467,7 @@ mod tests {
         );
     }
 
-    /// Finding H4: a history entry gained `sourceSummary`; older entries (and older controllers)
+    /// A history entry gained `sourceSummary`; older entries (and older controllers)
     /// must keep working, and an entry without a summary must not emit the key.
     #[test]
     fn revision_history_entries_carry_an_optional_source_summary() {
@@ -1542,7 +1555,7 @@ mod tests {
         // Nothing secret or bulky is copied: a summary of a full spec stays tiny.
         assert!(value.to_string().len() < 512, "{value}");
 
-        // `T18.3`: an OCI source is summarized through the same metadata-only fields, so the
+        // An OCI source is summarized through the same metadata-only fields, so the
         // history schema stays unchanged and no artifact bytes reach `status`.
         let oci_source = SourceSpec {
             git: None,
@@ -1561,7 +1574,7 @@ mod tests {
         assert!(serde_json::to_value(&oci_summary).is_ok());
     }
 
-    /// `T20.3`: the metric-gate record is additive on the wire. A state written before Phase 20
+    /// The metric-gate record is additive on the wire. A `v1.0`-era state without `metricGate`
     /// still deserializes, an operation without a gate emits no `metricGate` key, and a gate state
     /// round-trips (that round-trip is what makes a controller restart mid-bake resumable).
     #[test]
@@ -1615,7 +1628,7 @@ mod tests {
             state
         );
 
-        // The record stays small: `/status` is a budgeted object (trap T9).
+        // The record stays small: `/status` is a budgeted object.
         assert!(
             value.to_string().len() < 1024,
             "a gate record must stay tiny: {} bytes",
@@ -1652,7 +1665,7 @@ mod tests {
         );
     }
 
-    /// `T20.3` finding M7: a persisted gate record that omits `gatePhase` (or `failureAction`) must
+    /// A persisted gate record that omits `gatePhase` (or `failureAction`) must
     /// still decode, so a hand-patched `/status` or an older build cannot wedge the operation.
     #[test]
     fn a_gate_record_without_a_phase_or_action_still_decodes() {

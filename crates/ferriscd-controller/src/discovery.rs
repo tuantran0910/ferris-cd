@@ -1,8 +1,22 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! API discovery cache with a TTL and a coalesced (single-flight) refresh.
 //!
 //! Resolving a dynamic GVK from scratch on every reconcile hammers the API server, while
 //! caching a snapshot forever breaks the moment a CRD is installed mid-sync (CRD + CR in
-//! one bundle, trap T6). [`DiscoveryCache`] therefore keeps a snapshot under
+//! one bundle). [`DiscoveryCache`] therefore keeps a snapshot under
 //! `Arc<tokio::sync::RwLock<CachedDiscovery>>` with a TTL (5 minutes by default) and
 //! exposes two refresh entry points:
 //!
@@ -209,7 +223,7 @@ pub enum DiscoveryError {
     /// Discovery succeeded but the API server does not serve the requested kind.
     ///
     /// Also produced when a GVK genuinely does not exist; callers treat this exactly like
-    /// a deleted resource when cleaning up (T05.3).
+    /// a deleted resource when cleaning up.
     #[error("no matches for kind {kind} in version {version} (group {group:?})")]
     NoMatchesForKind {
         /// API group (empty for the core group).
@@ -292,7 +306,7 @@ impl DiscoverySource for KubeDiscoverySource {
 /// kind, but dynamic resolution matches an exact `group + version + kind`: a manifest pinned
 /// to an older served version (`autoscaling/v1` beside `autoscaling/v2`, or a CRD serving
 /// `v1alpha1` + `v1`) must still resolve. Otherwise cleanup treats the kind as already
-/// deleted (T05.3) and apply fails terminally with `NoMatchesForKind`.
+/// deleted and apply fails terminally with `NoMatchesForKind`.
 ///
 /// The per-version accessor is injected so the union over versions stays unit-testable
 /// without a live API server.
@@ -403,7 +417,7 @@ impl DiscoveryCache {
     /// and otherwise the refresh error is surfaced. A miss on a *fresh* snapshot returns
     /// [`DiscoveryError::NoMatchesForKind`] without hammering the server. After installing
     /// a CRD, call [`DiscoveryCache::invalidate_and_refresh`] so the new kind resolves in
-    /// the same sync (trap T6).
+    /// the same sync.
     ///
     /// # Errors
     ///
@@ -471,7 +485,7 @@ impl DiscoveryCache {
     /// Forces a refresh, coalesced with any other concurrent refresh.
     ///
     /// Call this after applying an in-bundle `CustomResourceDefinition` so the following
-    /// CR resolves in the same sync (trap T6).
+    /// CR resolves in the same sync.
     ///
     /// # Errors
     ///

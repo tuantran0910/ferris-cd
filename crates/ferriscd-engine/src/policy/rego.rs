@@ -1,4 +1,18 @@
-//! The audited, embedded **OPA/Rego** engine behind the `opa-policy` feature (`T20.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The audited, embedded **OPA/Rego** engine behind the `opa-policy` feature.
 //!
 //! [`RegorusEvaluator`] is the [`RegoEvaluator`] implementation the controller wires when it is
 //! built with `--features opa-policy`. It is a thin, defensive wrapper around
@@ -36,7 +50,7 @@
 //! # The pass budget belongs to the pass
 //!
 //! [`RegoEvaluator::begin_pass`] *returns* a [`RegoPassBudget`] instead of resetting a counter
-//! inside this evaluator. That is deliberate (`T20.2`, finding H2): a process-global counter, reset
+//! inside this evaluator. That is deliberate: a process-global counter, reset
 //! by every `begin_pass`, meant two `Application`s reconciling at the same time corrupted each
 //! other — one pass starting reset an in-flight pass's spent time, letting it run for another full
 //! allowance (fail-open), and the same shared counter made a *concurrent* pass refuse early
@@ -114,7 +128,7 @@ pub const MAX_REGO_INPUT_NODES: usize = 20_000;
 /// Wall-clock limit of one `(rule, resource)` evaluation.
 ///
 /// Rego has no fuel counter, so this is the deterministic-ish step bound for a single evaluation.
-/// It matches the `T20.2` budget for a whole 100-resource pass, which leaves an evaluation that
+/// It matches the budget for a whole 100-resource pass, which leaves an evaluation that
 /// genuinely needs milliseconds plenty of room and stops a pathological one immediately.
 pub const DEFAULT_MAX_EVALUATION_MILLIS: u64 = 25;
 
@@ -965,7 +979,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding H2:** the pass budget is owned by the pass, so starting a second pass
+    /// The pass budget is owned by the pass, so starting a second pass
     /// cannot reset an in-flight one.
     ///
     /// The previous design kept one `AtomicU64` inside the evaluator and reset it on every
@@ -1023,7 +1037,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding H2, concurrently:** two threads evaluating on the *same* evaluator keep
+    /// **Concurrent evaluation:** two threads evaluating on the *same* evaluator keep
     /// separate allowances.
     #[test]
     fn concurrent_passes_keep_separate_allowances() {
@@ -1077,7 +1091,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding M6:** the audit and the compile happen once per policy, not once per
+    /// The audit and the compile happen once per policy, not once per
     /// `(rule, resource)`.
     ///
     /// The gate calls this evaluator for every resource in the bundle; re-auditing and re-parsing

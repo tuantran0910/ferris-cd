@@ -1,13 +1,27 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Canonical control annotations **and ownership labels** for FerrisCD custom resources.
 //!
 //! Every operator/user control surface annotation is declared here exactly once so
 //! controllers, the CLI, and tests never hand-roll string literals. Scattering these
 //! keys is how control annotations get silently dropped from watch predicates and
-//! finalizer logic (Finding C5).
+//! finalizer logic.
 //!
 //! The [`MANAGED_RESOURCE_LABELS`] pair lives here for the same reason: a watch label selector
 //! hard-coded in one place and stamped in another is exactly how a selector silently stops
-//! matching every object (`T18.1`, Finding M5).
+//! matching every object.
 
 /// Common prefix of every FerrisCD annotation and label key.
 pub const PREFIX: &str = "ferriscd.io/";
@@ -47,7 +61,7 @@ pub const SYNC_OPTIONS: &str = "ferriscd.io/sync-options";
 /// `ferriscd.io/prune` — `"false"` opts a single live resource out of pruning.
 pub const PRUNE: &str = "ferriscd.io/prune";
 
-/// Prefix of every notification subscription annotation (`T19.4`).
+/// Prefix of every notification subscription annotation.
 ///
 /// Deliberately **outside** [`CONTROL_ANNOTATIONS`]: subscribing an `Application` to a notification
 /// service changes nothing about how it is reconciled, so the composite watch predicate must ignore
@@ -55,7 +69,7 @@ pub const PRUNE: &str = "ferriscd.io/prune";
 /// [`PREFIX`]`notifications/`, so a tenant cannot mistake it for a control annotation.
 pub const NOTIFICATIONS_PREFIX: &str = "notifications.ferriscd.io/";
 
-/// Prefix of the opt-in notification subscription annotations (`T19.4`).
+/// Prefix of the opt-in notification subscription annotations.
 ///
 /// Full key: `notifications.ferriscd.io/subscribe.<trigger>.<service>`, value: the recipient (the
 /// name of a `ferriscd.io/secret-type=notifications` `Secret` in the control-plane namespace).
@@ -70,7 +84,7 @@ pub const TRIGGER_SYNC_FAILED: &str = "on-sync-failed";
 /// Trigger: the aggregated health degraded (edge-triggered on entering `Degraded`).
 pub const TRIGGER_HEALTH_DEGRADED: &str = "on-health-degraded";
 
-/// Trigger: the `Application` is out of sync (debounced, see `T19.4`).
+/// Trigger: the `Application` is out of sync (debounced, see).
 pub const TRIGGER_OUT_OF_SYNC: &str = "on-out-of-sync";
 
 /// Every notification trigger, in documentation order.
@@ -81,11 +95,11 @@ pub const TRIGGER_NAMES: [&str; 4] = [
     TRIGGER_OUT_OF_SYNC,
 ];
 
-/// `ferriscd.io/managed-by` — label marking an object as managed by FerrisCD (`T18.1`).
+/// `ferriscd.io/managed-by` — label marking an object as managed by FerrisCD.
 ///
 /// Stamped onto the top-level `metadata.labels` of every non-hook managed resource so the
 /// opt-in `DriftWatcher` can filter **server-side** with
-/// `ferriscd.io/managed-by=ferriscd` (`T18.2`): a watch label selector is the only filter the API
+/// `ferriscd.io/managed-by=ferriscd`: a watch label selector is the only filter the API
 /// server can apply before any object byte crosses the wire, and annotations cannot be selected
 /// on. The value is always [`MANAGED_BY_FERRISCD`].
 ///
@@ -98,20 +112,20 @@ pub const LABEL_MANAGED_BY: &str = "ferriscd.io/managed-by";
 pub const MANAGED_BY_FERRISCD: &str = "ferriscd";
 
 /// `ferriscd.io/app-hash` — bounded, collision-resistant identity of the owning `Application`
-/// (`T18.1`).
+/// .
 ///
 /// The value is the first 16 lowercase hex characters (64 bits) of
 /// `SHA-256("<app-namespace>/<app-name>")`, so it is **always** 16 `[0-9a-f]` characters —
 /// valid under the 63-character Kubernetes label-value limit no matter how long the
 /// `Application` name (up to 253 characters) or its namespace is. Hashing the `namespace/name`
-/// pair in one string is what keeps `ns-a/app` and `ns-b/app` distinct (Finding M5: a bare
+/// pair in one string is what keeps `ns-a/app` and `ns-b/app` distinct (a bare
 /// `ferriscd.io/app: <name>` collides across namespaces and overflows the label limit).
 ///
 /// A `DriftWatcher` hit only *triggers* a reconcile: exact ownership is still verified against
 /// [`TRACKING_ID`], so a theoretical 64-bit collision costs at most one no-op reconcile.
 pub const LABEL_APP_HASH: &str = "ferriscd.io/app-hash";
 
-/// Every label FerrisCD stamps onto a managed resource (`T18.1`).
+/// Every label FerrisCD stamps onto a managed resource.
 ///
 /// A fixed, bounded key set: no label key is ever derived from an `Application` name, a
 /// namespace, a cluster name, or a repository URL, so the label surface cannot grow with the
@@ -119,7 +133,7 @@ pub const LABEL_APP_HASH: &str = "ferriscd.io/app-hash";
 pub const MANAGED_RESOURCE_LABELS: [&str; 2] = [LABEL_MANAGED_BY, LABEL_APP_HASH];
 /// Every canonical control annotation key.
 ///
-/// Watch predicates (Phase 05) hash exactly this set plus finalizers and deletion
+/// Watch predicates hash exactly this set plus finalizers and deletion
 /// timestamps so control-annotation changes are never swallowed.
 pub const CONTROL_ANNOTATIONS: [&str; 10] = [
     REFRESH,
@@ -191,7 +205,7 @@ mod tests {
         assert_eq!(PRUNE, "ferriscd.io/prune");
     }
 
-    /// **`T19.4`:** the notification subscription keys live outside [`CONTROL_ANNOTATIONS`] (an edit
+    /// The notification subscription keys live outside [`CONTROL_ANNOTATIONS`] (an edit
     /// must never trigger a reconcile) and their trigger names match the roadmap spelling exactly.
     #[test]
     fn notification_annotations_are_outside_the_control_set() {
@@ -238,7 +252,7 @@ mod tests {
         assert!(!is_enabled(None));
     }
 
-    /// `T18.1`: the stamped label pair is a fixed, namespaced, unique key set — a watch selector
+    /// The stamped label pair is a fixed, namespaced, unique key set — a watch selector
     /// hard-coded elsewhere can only keep matching if these keys never drift.
     #[test]
     fn managed_resource_labels_are_namespaced_unique_and_exact() {

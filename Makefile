@@ -1,3 +1,17 @@
+# Copyright 2026 FerrisCD Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 .PHONY: fmt fmt-check lint test gate gate-fast kind-up kind-down test-integration test-integration-twice
 
 KIND_CLUSTER_NAME := ferriscd-dev
@@ -16,9 +30,9 @@ test:
 	cargo test --workspace
 
 # Local Rust and offline benchmark gate. GitHub CI also checks deployment and web artifacts.
-# The `crd generate --check` step is the deterministic CRD drift check (finding M-10):
+# The `crd generate --check` step is the deterministic CRD drift check:
 # regenerating the committed manifests must be a no-op.
-# The `opa-policy` lines (findings M4, H3) compile and test the optional embedded Rego engine
+# The `opa-policy` lines compile and test the optional embedded Rego engine
 # (`ferriscd-engine/opa-policy` -> `regorus`, and the controller wiring on top of it). It is
 # default-off, so a feature build is the only way CI sees that code — and a policy engine that is
 # never compiled in CI is a policy engine nobody has audited. The `ferriscd-cli` check is what keeps
@@ -37,7 +51,7 @@ gate:
 	K8S_OPENAPI_ENABLED_VERSION=1.35 cargo test -p ferriscd-engine --features opa-policy
 	cargo test -p ferriscd-controller --features opa-policy
 	cargo check -p ferriscd-cli --features opa-policy
-	# The sharded fleet harness (`T20.5`) has no Rust test target: its offline
+	# The sharded fleet harness has no Rust test target: its offline
 	# self-test and fixture dry-run are what keep the partition math, the YAML and
 	# the cardinality bound from rotting silently. They need `bash`, `git`, `ruby`
 	# and `sed` (already required by the v1.0 harness and the release checks).
@@ -64,7 +78,7 @@ test-integration:
 	kubectl config current-context | grep -q '^kind-' || { echo "ABORT: non-kind context!"; exit 1; }
 	cargo test --workspace -- --ignored --test-threads=1
 
-# The `T10.6` trap guard: the live suite must pass TWICE back-to-back on the same cluster.
+# Idempotency check: the live suite must pass TWICE back-to-back on the same cluster.
 # Each test still starts from its own `ClusterCleanup`, which deletes the `Application` and blocks
 # on the target namespace delete, so the second run does NOT converge from the first run's
 # `/status`. What this proves is idempotency against the leftovers that cleanup cannot remove — the

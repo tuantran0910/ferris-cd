@@ -1,16 +1,30 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Crash-safe, version-agnostic GKNN inventory algebra.
 //!
 //! `status.inventory` is the durable record of every resource an `Application` owns. It
 //! is what makes pruning possible at all: without it, a resource deleted from Git is
-//! invisible to a `desired`-only fetcher (trap T1), and an object whose apply failed
-//! would silently become a permanent orphan (finding C1).
+//! invisible to a `desired`-only fetcher, and an object whose apply failed
+//! would silently become a permanent orphan.
 //!
 //! # Identity
 //!
 //! Identity is strictly **Group + Kind + Namespace + Name** ([`ResourceKey`]); the API
 //! `version` is stored only as a non-key hint. Keeping `version` out of the key is what
 //! stops an API/CRD upgrade (`v1beta1` -> `v1`) from turning a live object into an orphan
-//! and self-pruning it (finding C2, ADR-003).
+//! and self-pruning it (ADR-003).
 //!
 //! # Formula
 //!
@@ -101,7 +115,7 @@ impl InventoryKeyError {
 /// rejects duplicates, so this only affects defensive callers.
 ///
 /// The mapping is faithful to whatever it is given: partitioning lifecycle hooks out of the
-/// **permanent** inventory is the sync planner's job (Phase 10), matching
+/// **permanent** inventory is the sync planner's job, matching
 /// [`stamp_tracking_id`], which leaves hook resources unmarked.
 #[must_use]
 pub fn inventory_from_desired<'a>(
@@ -122,7 +136,7 @@ pub fn inventory_from_desired<'a>(
 /// Keys to fetch live state for: `desired_keys ∪ prev_inventory_keys`.
 ///
 /// The result is sorted by [`ResourceKey`] and de-duplicated, so the scoped live fetch is
-/// deterministic (trap T1: a `desired`-only fetch makes pruning impossible).
+/// deterministic (a `desired`-only fetch would make pruning impossible).
 #[must_use]
 pub fn to_fetch(desired: &Inventory, prev_inventory: &Inventory) -> Vec<ResourceKey> {
     let mut keys: BTreeSet<ResourceKey> = BTreeSet::new();
@@ -444,7 +458,7 @@ mod tests {
         assert_eq!(
             orphans(&desired, &prev),
             Vec::<ResourceKey>::new(),
-            "an apiVersion upgrade must never produce an orphan (finding C2)"
+            "an apiVersion upgrade must never produce an orphan"
         );
         assert_eq!(to_fetch(&desired, &prev), vec![upgraded.clone()]);
 

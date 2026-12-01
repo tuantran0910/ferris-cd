@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::type_complexity)]
-//! HTTP-level tests for the control-plane API (`T14.1` + `T14.2`).
+//! HTTP-level tests for the control-plane API.
 //!
 //! Every test drives the real router in-process with `tower::ServiceExt::oneshot` and fakes, so
 //! nothing here needs a cluster, a Git remote, or a network socket. What the fakes replace is only
@@ -130,7 +144,7 @@ impl ProjectCatalog for Projects {
     }
 }
 
-/// A read-only `ApplicationSet` catalog (`T19.3`).
+/// A read-only `ApplicationSet` catalog.
 struct ApplicationSets(Vec<ferriscd_crd::ApplicationSet>);
 
 impl ferriscd_server::state::ApplicationSetCatalog for ApplicationSets {
@@ -331,7 +345,7 @@ fn state_with(
     )
     .with_refresh_sink(sink)
     // These tests exercise the handlers, not authentication: `pass-through` is the documented
-    // development escape (`--auth-policy pass-through`), and `T14.3`/`T14.4` have their own suite
+    // development escape (`--auth-policy pass-through`), and / have their own suite
     // (`tests/auth_rbac.rs`).
     .with_auth(AuthPolicy::PassThrough)
 }
@@ -486,7 +500,7 @@ async fn applications_are_listed_with_a_redacted_repository_url() {
     );
 }
 
-/// A split OCI chart + aliased Git values `Application` (`T20.1`), with the per-source revisions a
+/// A split OCI chart + aliased Git values `Application`, with the per-source revisions a
 /// finished multi-source pass would have written.
 fn multi_source_application(chart_sha: &str, values_sha: &str, composite: &str) -> Application {
     let mut app = application("ferriscd-system", "payment-api");
@@ -524,7 +538,7 @@ fn multi_source_application(chart_sha: &str, values_sha: &str, composite: &str) 
     app
 }
 
-/// **`T20.1` acceptance criterion.** `multiSource`, every declared source (with its `ref` and
+/// **Acceptance criterion.** `multiSource`, every declared source (with its `ref` and
 /// whether it renders), and the per-source revisions are surfaced on both the list and the detail
 /// payload — and the values repository's credential is redacted on every one of them.
 #[tokio::test]
@@ -642,8 +656,8 @@ fn keys_of(value: &Value, into: &mut Vec<String>) {
     }
 }
 
-/// **`T20.1` trap guard.** A single-source `Application` must not gain a single byte: `source` and
-/// `sync` serialize exactly as the `v1.1` server wrote them, and no `T20.1` key appears anywhere in
+/// **Backwards-compatibility invariant:** a single-source `Application` must not gain a single byte: `source` and
+/// `sync` serialize exactly as the `v1.1` server wrote them, and no key appears anywhere in
 /// the payload (including `status.history`).
 #[tokio::test]
 async fn a_single_source_payload_stays_byte_compatible_with_v1_1() {
@@ -652,7 +666,7 @@ async fn a_single_source_payload_stays_byte_compatible_with_v1_1() {
     assert_eq!(status, StatusCode::OK);
     let item = &body["items"][0];
 
-    // The exact `v1.1` bytes of the two DTOs `T20.1` touched.
+    // The exact `v1.1` bytes of the two DTOs touched.
     assert_eq!(
         serde_json::to_string(&item["source"]).expect("the source view serializes"),
         concat!(
@@ -747,7 +761,7 @@ async fn an_unknown_application_is_a_404_with_a_stable_code() {
     );
 }
 
-/// **`T14.1` verification:** the resource graph is inventory + a two-level
+/// **Verification:** the resource graph is inventory + a two-level
 /// `ownerReferences` traversal (`Deployment -> ReplicaSet -> Pod`), with per-node live state.
 #[tokio::test]
 async fn the_resource_graph_stitches_deployment_replicaset_and_pod() {
@@ -838,7 +852,7 @@ async fn the_resource_graph_stitches_deployment_replicaset_and_pod() {
         .expect("the Pod was stitched in");
     assert_eq!(pod["parent"], "apps/ReplicaSet/payments/api-abc");
 
-    // **Finding `P14-H2` at the handler level:** both levels of one request share **one**
+    // **At the handler level:** both levels of one request share **one**
     // `GraphTraversal` (that is the listing cache and the read budget), and a second request gets its
     // own — nothing survives between requests.
     let first_request = graph.traversals.lock().expect("state").clone();
@@ -916,7 +930,7 @@ async fn the_resource_graph_is_capped() {
 // Diff
 // ---------------------------------------------------------------------------
 
-/// **`T14.1` verification + trap guard:** the diff endpoint returns the engine's own
+/// **Verification:** the diff endpoint returns the engine's own
 /// `ResourceDiff`s, so a `Secret` never leaves the server — and the preview is computed for the
 /// `Application` the cluster actually holds.
 #[tokio::test]
@@ -1015,7 +1029,7 @@ async fn a_diff_that_cannot_be_computed_is_a_502_and_never_a_fake_synced() {
     );
 }
 
-/// **Shared-engine seam (`T14.1`, finding C9):** the API's diff is the *controller's* pipeline.
+/// **Shared-engine seam:** the API's diff is the *controller's* pipeline.
 ///
 /// The real `PipelineDiff` adapter is driven here over a fake `SyncPipeline`, proving the endpoint
 /// holds no diff state of its own: whatever the pipeline computes is what the API answers, and the
@@ -1114,7 +1128,7 @@ async fn the_diff_endpoint_uses_the_controllers_pipeline() {
     );
 }
 
-/// **`T20.2`:** the diff payload carries the policy gate's violations, so `ferriscd app diff` (exit
+/// The diff payload carries the policy gate's violations, so `ferriscd app diff` (exit
 /// code `3`) and the Web UI's banner can show *why* a sync is refused instead of an opaque error.
 #[tokio::test]
 async fn the_diff_payload_carries_policy_violations() {
@@ -1294,7 +1308,7 @@ async fn a_sync_body_asking_for_what_this_release_cannot_do_is_a_422() {
     }
 }
 
-/// **Finding `P14-C1`:** a pending *manual sync* is not a conflict. The controller consumes the
+/// A pending *manual sync* is not a conflict. The controller consumes the
 /// annotation once a pass settles, so a client that retries (or a UI that double-clicks) must get
 /// `202` again — not a `409` that would make the endpoint unusable until somebody deletes an
 /// annotation by hand.
@@ -1327,7 +1341,7 @@ async fn a_pending_manual_sync_is_an_idempotent_202() {
     );
 }
 
-/// **Finding `P14-C1`:** the annotation is a single slot, so a rollback **supersedes** a pending
+/// The annotation is a single slot, so a rollback **supersedes** a pending
 /// manual sync instead of being refused. The operator asked for a specific commit most recently.
 #[tokio::test]
 async fn a_pending_manual_sync_is_superseded_by_a_rollback() {
@@ -1355,7 +1369,7 @@ async fn a_pending_manual_sync_is_superseded_by_a_rollback() {
 
 /// A pending **rollback** is the one genuine conflict for a sync: it names a specific commit, and
 /// overwriting it would redeploy the wrong one. It is transient (the controller consumes it), so this
-/// is not the permanent `409` finding `P14-C1` removed — the rollback itself is accepted while it is
+/// is not a permanent `409` — the rollback itself is accepted while it is
 /// there, and a sync is accepted again once it is gone.
 #[tokio::test]
 async fn a_pending_rollback_blocks_only_a_sync_until_it_is_consumed() {
@@ -1480,7 +1494,7 @@ async fn rollback_records_the_history_id_and_rejects_an_unknown_one() {
 // Projects and clusters
 // ---------------------------------------------------------------------------
 
-/// **`T19.3`:** the read view exposes each `ApplicationSet`'s generator kinds, its safe
+/// The read view exposes each `ApplicationSet`'s generator kinds, its safe
 /// deletion/prune defaults, and its generation count — and is empty when no catalog is wired.
 #[tokio::test]
 async fn applicationsets_are_listed_with_their_generator_and_safety_policy() {
@@ -1542,7 +1556,7 @@ async fn applicationsets_are_listed_with_their_generator_and_safety_policy() {
     assert_eq!(item["ready"], "True");
 }
 
-/// **`T19.3`:** a generated `Application` is badged from its own label; a hand-authored one is not.
+/// A generated `Application` is badged from its own label; a hand-authored one is not.
 #[tokio::test]
 async fn applications_carry_the_applicationset_label_in_the_read_view() {
     let mut generated = application("ferriscd-system", "api-prod");
@@ -1629,7 +1643,7 @@ async fn projects_and_clusters_are_listed() {
     assert_eq!(body["items"][1]["inCluster"], false);
 }
 
-/// **`T17.4`:** `GET /api/v1/projects` publishes each window **with its live state**, and
+/// `GET /api/v1/projects` publishes each window **with its live state**, and
 /// `GET /api/v1/applications/{ns}/{name}` publishes the verdict the sync dialog has to explain.
 ///
 /// Two windows make the assertions time-independent: `* * * * *` with a one-hour duration is open at
@@ -1716,7 +1730,7 @@ async fn sync_windows_are_published_with_their_live_state_and_verdict() {
     );
 }
 
-/// A project without `syncWindows` answers exactly the pre-`T17.4` payload: neither field appears.
+/// A project without `syncWindows` answers with the baseline payload: neither field appears.
 #[tokio::test]
 async fn a_project_without_sync_windows_keeps_the_previous_payload() {
     let project: AppProject = serde_json::from_value(json!({
@@ -1756,12 +1770,12 @@ async fn a_project_without_sync_windows_keeps_the_previous_payload() {
     );
 }
 
-/// **Finding M-A:** a caller that can read the `Application` but not the `AppProject` behind it gets
+/// A caller that can read the `Application` but not the `AppProject` behind it gets
 /// **no** `syncWindow` — the field is omitted, never guessed.
 ///
 /// The verdict is derived from a *different object* than the `Application`: `spec.syncWindows` lives
 /// on the `AppProject`, and the caller's grant on the `Application` is not a grant on the project
-/// (finding M4). So the project has to be resolved *for this request* — visible to the actor and
+/// . So the project has to be resolved *for this request* — visible to the actor and
 /// present in the catalogue — and when it is not, the honest answer is silence. Inventing
 /// `{"blocked": false}` here would tell a tenant "your change freeze does not exist", which is the
 /// one answer that could get a governed project deployed during a freeze.
@@ -1770,7 +1784,7 @@ async fn a_project_without_sync_windows_keeps_the_previous_payload() {
 /// `Application`, so the case a request can actually reach is "the project is not one this request may
 /// resolve" — exercised here by a catalogue that holds a windowed project for a *different* tenant.
 ///
-/// The test is named for **resolvability**, not visibility (finding M-3): the catalogue lists every
+/// The test is named for **resolvability**, not visibility: the catalogue lists every
 /// `AppProject` and the handler then filters on `actor.can_see(..)`, so what the assertion proves is
 /// that an unresolvable project yields no verdict — the RBAC premise above is why a request can never
 /// observe a visible-but-unresolvable project, not something this test can trigger.
@@ -1818,7 +1832,7 @@ async fn a_sync_window_verdict_is_omitted_when_the_project_is_not_resolvable() {
     );
 }
 
-/// **Finding M-4:** the application-detail path resolves its **one** project by name.
+/// The application-detail path resolves its **one** project by name.
 ///
 /// The catalogue below answers `get` and **fails** `list` on purpose: a handler that listed the
 /// catalogue (to find the project in it) would take the error path and omit the verdict, while one
@@ -1909,11 +1923,11 @@ async fn the_openapi_document_is_served_and_matches_the_committed_export() {
 }
 
 // ---------------------------------------------------------------------------
-// Authentication seam (T14.3)
+// Authentication seam
 // ---------------------------------------------------------------------------
 
-/// **`T14.3` seam:** the protected group is default-deny when the policy says so, and the probes and
-/// webhooks are *outside* it — so flipping the policy in `T14.3` cannot lock out kubelet probes or a
+/// **Seam:** the protected group is default-deny when the policy says so, and the probes and
+/// webhooks are *outside* it — so flipping the policy in cannot lock out kubelet probes or a
 /// Git server.
 #[tokio::test]
 async fn the_auth_seam_protects_exactly_the_api_routes() {
@@ -1931,7 +1945,7 @@ async fn the_auth_seam_protects_exactly_the_api_routes() {
         "/api/v1/applications",
         "/api/v1/applications/ferriscd-system/payment-api",
         "/api/v1/projects",
-        // `T19.3`: the read-only `ApplicationSet` view is protected exactly like the rest.
+        // The read-only `ApplicationSet` view is protected exactly like the rest.
         "/api/v1/applicationsets",
         "/api/v1/clusters",
         "/api/v1/openapi.json",
@@ -2112,7 +2126,7 @@ async fn a_tampered_github_delivery_is_rejected() {
     assert!(sink.refreshed.lock().expect("state").is_empty());
 }
 
-/// **`T14.2` trap guard:** the 1 MiB cap is enforced *before* any parsing.
+/// The 1 MiB cap is enforced *before* any parsing.
 #[tokio::test(start_paused = true)]
 async fn an_oversized_webhook_body_is_a_413() {
     let sink = Arc::new(Sink::default());
@@ -2149,7 +2163,7 @@ async fn an_oversized_webhook_body_is_a_413() {
     assert!(sink.refreshed.lock().expect("state").is_empty());
 }
 
-/// **Finding `P14-M1`:** a rejected body carries the crate's `{"error":…}` shape (axum's default
+/// A rejected body carries the crate's `{"error":…}` shape (axum's default
 /// rejection body is plain text, which the generated TypeScript client cannot parse), and neither a
 /// malformed body nor an oversized one echoes what was sent.
 #[tokio::test]
@@ -2236,7 +2250,7 @@ async fn a_rejected_body_uses_the_api_error_shape_and_never_echoes_the_payload()
     assert_eq!(operations.requests.lock().expect("state").len(), 1);
 }
 
-/// **`T14.2` verification:** a replayed `X-GitHub-Delivery` is ignored, and it does not schedule a
+/// **Verification:** a replayed `X-GitHub-Delivery` is ignored, and it does not schedule a
 /// second fan-out.
 #[tokio::test(start_paused = true)]
 async fn a_duplicate_delivery_is_ignored() {
@@ -2383,7 +2397,7 @@ async fn a_non_push_github_event_is_ignored_without_scheduling_anything() {
     assert!(sink.refreshed.lock().expect("state").is_empty());
 }
 
-/// **`T14.2` verification:** one push matching several `Application`s produces one coalesced
+/// **Verification:** one push matching several `Application`s produces one coalesced
 /// fan-out, and every matched application is refreshed exactly once.
 #[tokio::test(start_paused = true)]
 async fn a_monorepo_push_fans_out_once_per_application() {

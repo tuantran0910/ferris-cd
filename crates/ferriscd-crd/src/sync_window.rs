@@ -1,4 +1,18 @@
-//! `AppProject.spec.syncWindows`: deployment governance windows (`T17.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `AppProject.spec.syncWindows`: deployment governance windows.
 //!
 //! An enterprise change-management policy does not ask *where* an `Application` may deploy (that is
 //! [`crate::project`]) but *when*: "no automated production sync between 09:00 and 17:00 on
@@ -99,7 +113,7 @@ impl std::fmt::Display for SyncWindowKind {
     }
 }
 
-/// One deployment-governance window (`AppProject.spec.syncWindows[]`, `T17.4`).
+/// One deployment-governance window (`AppProject.spec.syncWindows[]`).
 ///
 /// Every field is optional except `kind`, `schedule`, and `duration`, so the additive
 /// `syncWindows` list is omitted from an `AppProject` that does not use it
@@ -144,7 +158,7 @@ pub struct SyncWindow {
     /// Whether a **manual** sync (`POST .../sync`) may override this window.
     ///
     /// Defaults to `false`; even when `true` it only ever overrides a `Manual` trigger, never an
-    /// automated one (`T17.4` trap guard).
+    /// automated one.
     #[serde(default)]
     pub manual_sync: bool,
 }
@@ -648,7 +662,7 @@ fn parse_field(
             match step {
                 // A bare value with a step means "from here to the end", as in `5/15`.
                 Some(_) => {
-                    // Finding H4: the value must be inside the field's range on its own, before
+                    // The value must be inside the field's range on its own, before
                     // "to the end" is applied. `60/5` in the `minute` field would otherwise become
                     // the range `60-59`, which selects nothing at all — an *empty* bitset parses
                     // successfully and silently denies (or allows) nothing, so a `deny` window
@@ -677,7 +691,7 @@ fn parse_field(
             }
         }
     }
-    // Finding H4, second line of defence. Every branch above is *supposed* to make this unreachable:
+    // , second line of defence. Every branch above is *supposed* to make this unreachable:
     // a bare value contributes its own bit, a range is rejected when `high < low` or either end is
     // outside `min-max`, and a stepped value is range-checked before it is widened "to the end". So
     // the current parser cannot produce an empty field — the check is kept as defence in depth, not
@@ -804,7 +818,7 @@ mod tests {
             ("* * * * 8", "outside 0-7"),
             ("*/0 * * * *", "greater than 0"),
             ("5-1 * * * *", "ends before it starts"),
-            // Finding H4: a bare value with a step must be inside its own range. `60/5` (minute)
+            // A bare value with a step must be inside its own range. `60/5` (minute)
             // and `25/2` (hour) used to parse into an *empty* selection, i.e. a schedule that never
             // fires — which fails open for a `deny` window.
             ("60/5 * * * *", "outside 0-59"),

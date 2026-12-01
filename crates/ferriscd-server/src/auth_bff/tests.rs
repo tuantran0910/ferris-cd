@@ -1,4 +1,18 @@
-//! Hermetic tests for the optional BFF session flow (`T19.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Hermetic tests for the optional BFF session flow.
 //!
 //! No network: the IdP is a fake [`OidcSession`], the router is driven with
 //! `tower::ServiceExt::oneshot`, and every assertion is about bytes on the wire or state in memory.
@@ -557,7 +571,7 @@ async fn the_bff_routes_answer_404_when_the_flow_is_disabled() {
     }
 }
 
-/// **`T19.2` finding `H1` (login CSRF / account swap).**
+/// **(login CSRF / account swap).**
 ///
 /// The `state` alone is not enough to complete a sign-in: it must be the one *this browser* was given,
 /// i.e. the query parameter has to equal the `HttpOnly` state cookie that `/api/v1/auth/login` set.
@@ -915,7 +929,7 @@ async fn logout_requires_csrf_and_clears_every_bff_cookie() {
     }
 }
 
-/// **`T19.2` review finding: logout must be able to clear a cookie that no longer opens.**
+/// Logout must be able to clear a cookie that no longer opens.
 ///
 /// An expired (or key-rotated) session cookie is a `401` on every other mutating route, which is
 /// correct — but on `POST /api/v1/auth/logout` it would mean the browser can *never* get rid of the
@@ -961,7 +975,7 @@ async fn logout_clears_a_session_cookie_that_no_longer_opens() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// **`T19.2` round-3 finding: a cross-site `POST` could force a sign-out.**
+/// A cross-site `POST` could force a sign-out.
 ///
 /// `POST /api/v1/auth/logout` deliberately treats an unopenable session cookie as absent, and it
 /// answers `Set-Cookie: …; Max-Age=0` even to a request that carries no cookie at all. A
@@ -1089,7 +1103,7 @@ async fn a_same_origin_logout_still_clears_a_dead_cookie() {
 // The per-client sign-in budget (`H1` follow-up: login cannot evict other sign-ins)
 // ---------------------------------------------------------------------------
 
-/// **`T19.2` review finding: `/api/v1/auth/login` could be spammed to evict pending sign-ins.**
+/// `/api/v1/auth/login` could be spammed to evict pending sign-ins.
 ///
 /// The pending-transaction store is bounded and evicts the oldest entry, so one client looping the
 /// (necessarily unauthenticated) login route could drop every other operator's in-flight sign-in. The

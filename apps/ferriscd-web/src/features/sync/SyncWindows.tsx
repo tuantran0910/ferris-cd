@@ -1,10 +1,24 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { Ban, CalendarClock, Clock, ShieldAlert, ShieldCheck } from "lucide-react";
 import type { ProjectSyncWindowView, SyncWindowGateView } from "../../api/types";
 import { Badge } from "../../ui/Badge";
 import { formatTimestamp } from "../../utils/format";
 
 /**
- * Sync-window surfaces (`T17.4`).
+ * Sync-window surfaces.
  *
  * A deployment-governance window is a *time* policy, so the two things an operator must be able to
  * see are: which windows a project configures (and whether each one is open **now**), and — before
@@ -48,7 +62,7 @@ export function SyncWindowRow({
         <Badge tone={tone} size="sm">
           {window.kind}
         </Badge>
-        {/* Finding N2: an unparseable window has no open/closed state at all — that is the whole
+        {/* An unparseable window has no open/closed state at all — that is the whole
             point of the error — so "Closed now" would be a claim the server never made. */}
         {!window.error &&
           (window.active ? (
@@ -167,7 +181,7 @@ export function SyncWindowsPanel({
 }
 
 /**
- * The verdict banner the Sync dialog shows before submitting (`T17.4`).
+ * The verdict banner the Sync dialog shows before submitting.
  *
  * - blocked and not overridable → an `alert` and a disabled confirm button: requesting a sync the
  *   controller will skip only teaches the operator that "nothing happens";
@@ -230,7 +244,7 @@ export function SyncWindowNotice({
             allowed.
           </p>
         )}
-        {/* Finding N4: this verdict is a snapshot, not a reservation — the window can close (or
+        {/* This verdict is a snapshot, not a reservation — the window can close (or
             open) between the page load and the reconcile that submits. */}
         <p className="mt-1 text-[11px]">
           Evaluated when this page was loaded; the controller re-evaluates the window on

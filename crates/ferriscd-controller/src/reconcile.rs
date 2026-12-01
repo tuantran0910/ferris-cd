@@ -1,19 +1,33 @@
-//! Finalizer gate, always-update-status wrapper, and the (Phase 07–08) sync-pipeline seam.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Finalizer gate, always-update-status wrapper, and the sync-pipeline seam.
 //!
 //! Two safety properties live here:
 //!
-//! * **Never wedge in `Terminating`** (finding C5). The finalizer is only kept when cleanup
+//! * **Never wedge in `Terminating`**. The finalizer is only kept when cleanup
 //!   failed *and* can plausibly succeed later. A `404`/`410`/`NoMatchesForKind` response
 //!   means the target is already gone, a missing destination-cluster secret means there is
 //!   nothing we could possibly delete, and `ferriscd.io/force-delete: "true"` is the
 //!   documented escape hatch — all of them release the finalizer (with a warning) instead
 //!   of blocking deletion forever.
-//! * **Never fail silently** (trap T3). Every reconcile patches `/status` on both `Ok` and
+//! * **Never fail silently**. Every reconcile patches `/status` on both `Ok` and
 //!   `Err`, updating `observedGeneration` and a `Ready` condition
 //!   (`Ready=False, reason=...` on failure), so `kubectl describe app` always explains the
 //!   current state.
 //!
-//! The diff/sync pipeline itself arrives in Phases 07–08. It is modelled here as two
+//! The diff/sync pipeline is modelled here as two
 //! traits — [`SyncPipeline`] (apply/cleanup) and [`StatusWriter`] (`/status` patching) — so
 //! the finalizer, condition and status logic is fully unit-testable without a cluster.
 
@@ -79,15 +93,15 @@ pub const REASON_PENDING: &str = "PendingDependencies";
 /// so a skipped-but-drifting `Application` is visible as `OutOfSync` without being an error.
 pub const REASON_SYNC_SKIPPED: &str = "SyncSkipped";
 
-/// Condition reason recorded when a deployed sync window blocks automation (`T17.4`).
+/// Condition reason recorded when a deployed sync window blocks automation.
 ///
 /// Deliberately `Ready=True`: a governance window is not a failure. A blocked pass still reads Git,
 /// diffs the cluster, reports `OutOfSync`, and requeues for the window boundary — so it must never
-/// flip `Ready=False`, which would also fire a `Warning SyncFailed`-style notification (`T19.4`)
+/// flip `Ready=False`, which would also fire a `Warning SyncFailed`-style notification
 /// for a change freeze an operator asked for. The `message` carries the blocking window and the
 /// next transition instant.
 ///
-/// **A manual `POST .../sync` refused by a window is deferred, not dropped** (finding N-c). The
+/// **A manual `POST.../sync` refused by a window is deferred, not dropped** (c). The
 /// request is recorded as a running operation, [`crate::sync`]'s pass pauses it at the existing
 /// phase/step (moving `startedAt`/`phaseStartedAt` to `now`, so a freeze never counts against the
 /// wave/operation timeouts) and requeues for the window boundary; when the window lifts, the
@@ -98,18 +112,18 @@ pub const REASON_SYNC_WINDOW_ACTIVE: &str = "SyncWindowActive";
 
 /// Condition reason recorded when a managed object belongs to another `Application`.
 ///
-/// Terminal (trap T10): no apply FerrisCD could issue would resolve the conflict, so the
+/// Terminal: no apply FerrisCD could issue would resolve the conflict, so the
 /// reconcile fails once and is retried on the terminal backoff instead of self-healing forever.
 pub const REASON_OWNERSHIP_CONFLICT: &str = "OwnershipConflict";
 
 /// Condition reason recorded when the referenced `AppProject` denies the `Application`.
 ///
-/// Terminal (`T12.1`): the project — or the `Application`'s namespace, repository, destination,
+/// Terminal: the project — or the `Application`'s namespace, repository, destination,
 /// ServiceAccount, or a rendered resource — must change. `kubectl describe app` shows which one,
 /// because the condition message names the offending field and key.
 pub const REASON_POLICY_VIOLATION: &str = "PolicyViolation";
 
-/// Condition reason recorded when a pre-sync **policy rule** refuses the bundle (`T20.2`).
+/// Condition reason recorded when a pre-sync **policy rule** refuses the bundle.
 ///
 /// Distinct from [`REASON_POLICY_VIOLATION`], which is the `AppProject` allow-list verdict: this one
 /// means every rendered resource was authorized but at least one broke a manifest invariant (a
@@ -159,15 +173,15 @@ pub struct ApplyOutcome {
     pub operation_state: Option<OperationState>,
     /// The authoritative `status.history` list (`None` = leave untouched).
     pub history: Option<Vec<RevisionHistoryEntry>>,
-    /// Conditions to add or refresh (the `T10.5` rollback warning).
+    /// Conditions to add or refresh (the rollback warning).
     pub warnings: Vec<Condition>,
-    /// The `T20.2` `PolicyAdvisory` condition for this pass (`None` = leave untouched).
+    /// The `PolicyAdvisory` condition for this pass (`None` = leave untouched).
     ///
     /// Kept out of [`Self::warnings`] deliberately: policy advisories are refreshed on **every**
     /// pass (including the `False`/`PolicyCompliant` form that clears a stale advisory), and the
     /// rollback-warning lifecycle keys off `warnings.is_empty()`.
     pub policy_advisories: Option<Condition>,
-    /// Canonical GKNN keys confirmed pruned during this pass (`T15.2` `ResourcePruned` event).
+    /// Canonical GKNN keys confirmed pruned during this pass (`ResourcePruned` event).
     pub pruned: Vec<ResourceKey>,
 }
 
@@ -220,21 +234,21 @@ impl ApplyOutcome {
         self
     }
 
-    /// Attaches the wave/hook operation state to persist (`T10.1`).
+    /// Attaches the wave/hook operation state to persist.
     #[must_use]
     pub fn with_operation_state(mut self, operation: Option<OperationState>) -> Self {
         self.operation_state = operation;
         self
     }
 
-    /// Attaches the authoritative `status.history` list to persist (`T10.5`).
+    /// Attaches the authoritative `status.history` list to persist.
     #[must_use]
     pub fn with_history(mut self, history: Option<Vec<RevisionHistoryEntry>>) -> Self {
         self.history = history;
         self
     }
 
-    /// Attaches the `T20.2` `PolicyAdvisory` condition for this pass.
+    /// Attaches the `PolicyAdvisory` condition for this pass.
     #[must_use]
     pub fn with_policy_advisories(mut self, condition: Option<Condition>) -> Self {
         self.policy_advisories = condition;
@@ -248,7 +262,7 @@ impl ApplyOutcome {
         self
     }
 
-    /// Attaches the confirmed pruned GKNN keys for `Normal ResourcePruned` event emission (`T15.2`).
+    /// Attaches the confirmed pruned GKNN keys for `Normal ResourcePruned` event emission.
     #[must_use]
     pub fn with_pruned(mut self, pruned: Vec<ResourceKey>) -> Self {
         self.pruned = pruned;
@@ -312,14 +326,14 @@ pub enum ReconcileError {
     #[error(transparent)]
     Manifest(#[from] ManifestError),
 
-    /// The Server-Side Apply `dryRun=All` diff pass failed (T07.1–T07.3).
+    /// The Server-Side Apply `dryRun=All` diff pass failed.
     ///
     /// A diff that cannot read the API server must retry instead of guessing: a guessed
     /// "synced" would silently skip an apply that is actually needed.
     #[error(transparent)]
     Diff(#[from] crate::dry_run::DryRunError),
 
-    /// A desired object is managed by a different `Application` (trap T10).
+    /// A desired object is managed by a different `Application`.
     ///
     /// Terminal: the apply this pass would issue cannot succeed, so retrying is pointless and
     /// must not become a self-heal loop. The pass still reports `status.sync.status = OutOfSync`
@@ -332,13 +346,13 @@ pub enum ReconcileError {
         inventory: Inventory,
         /// The revision that could not be synced.
         revision: Option<String>,
-        /// Per-source revisions the refusing pass had already resolved (`T20.1` finding M1).
+        /// Per-source revisions the refusing pass had already resolved.
         ///
         /// Same contract as [`Self::PartialSync::revisions`]: the list that belongs to `revision`.
         revisions: Vec<String>,
     },
 
-    /// The referenced `AppProject` does not permit this `Application` (`T12.1`, `T12.2`).
+    /// The referenced `AppProject` does not permit this `Application`.
     ///
     /// Terminal and raised **before any mutation** — before the repository is cloned, before the
     /// `dryRun=All` diff, before an apply or a prune — so a denial costs the cluster nothing. Every
@@ -346,16 +360,16 @@ pub enum ReconcileError {
     #[error(transparent)]
     Policy(#[from] ferriscd_engine::policy::PolicyError),
 
-    /// The `Application`'s `ServiceAccount` cannot be impersonated (`T12.3`).
+    /// The `Application`'s `ServiceAccount` cannot be impersonated.
     ///
     /// Terminal: an invalid ServiceAccount or namespace name, a forbidden group, or no
     /// impersonation pool wired into the pipeline can never be fixed by retrying — and refusing
     /// is the only safe answer, because the alternative is deploying a tenant `Application` with
-    /// the controller's own privileged identity (trap T12).
+    /// the controller's own privileged identity.
     #[error(transparent)]
     Impersonation(#[from] crate::impersonation::ImpersonationError),
 
-    /// A `ferriscd.io/secret-type=repository` `Secret` cannot be used (`T12.4`).
+    /// A `ferriscd.io/secret-type=repository` `Secret` cannot be used.
     ///
     /// Terminal: the credential lives in a `Secret` the controller does not write, and the
     /// alternative to refusing — picking a different `Secret`, or cloning anonymously when a
@@ -365,7 +379,7 @@ pub enum ReconcileError {
     #[error(transparent)]
     Credentials(#[from] crate::credentials::CredentialError),
 
-    /// The destination cluster is not registered, or its `Secret` cannot be used (`T13.1`).
+    /// The destination cluster is not registered, or its `Secret` cannot be used.
     ///
     /// Terminal: the `Secret` registry is the only way a remote cluster becomes addressable, and
     /// applying a remote `Application` to the control plane instead would deploy the manifests
@@ -398,7 +412,7 @@ pub enum ReconcileError {
     ///
     /// Carries the inventory that is already true (every confirmed apply/prune so far) so
     /// `apply_once` can still persist it: a create that succeeded must never become an
-    /// untracked orphan just because a later resource failed (finding C1).
+    /// untracked orphan just because a later resource failed.
     #[error("{message}")]
     PartialSync {
         /// Actionable, secret-free description of the failure.
@@ -407,14 +421,14 @@ pub enum ReconcileError {
         inventory: Inventory,
         /// The revision that was being synced.
         revision: Option<String>,
-        /// Per-source revisions the failed pass had already resolved (`T20.1` finding M1).
+        /// Per-source revisions the failed pass had already resolved.
         ///
         /// The list that belongs to `revision`: `revision` is the composite digest over exactly these
         /// entries, so publishing one without the other would show an operator a deployment identity
         /// the per-source rows cannot describe. Empty for a `v1.0` `spec.source` `Application`, whose
-        /// one revision lives in `revision` alone (trap guard `T20.1`).
+        /// one revision lives in `revision` alone.
         revisions: Vec<String>,
-        /// The wave/hook operation state the failed pass produced (`T10.3`, finding M4).
+        /// The wave/hook operation state the failed pass produced.
         ///
         /// A pass that failed *after* creating hooks must still persist their tracking records:
         /// `status.operationState.activeHooks` is the only thing that keeps a `generateName` `Job`
@@ -429,8 +443,8 @@ pub enum ReconcileError {
     ///
     /// Raised by the sync executor for the cases that are *policy* failures, not API failures: an
     /// immutable field without `ferriscd.io/sync-options: Replace=true`, or a `409 Conflict` whose
-    /// conflicting field manager is not listed in `syncOptions.takeoverFieldManagers` (T08.4).
-    /// Carries the confirmed inventory so `/status` still records what did apply (finding C1).
+    /// conflicting field manager is not listed in `syncOptions.takeoverFieldManagers`.
+    /// Carries the confirmed inventory so `/status` still records what did apply.
     #[error("{message}")]
     SyncConflict {
         /// Actionable, secret-free description naming the resource and the opt-in.
@@ -439,12 +453,12 @@ pub enum ReconcileError {
         inventory: Inventory,
         /// The revision that could not be fully synced.
         revision: Option<String>,
-        /// Per-source revisions the failed pass had already resolved (`T20.1` finding M1).
+        /// Per-source revisions the failed pass had already resolved.
         ///
         /// Same contract as [`Self::PartialSync::revisions`]: a terminal failure reports the composite
         /// `revision` *and* the list it is the digest of, never one without the other.
         revisions: Vec<String>,
-        /// The wave/hook operation state the failed pass produced (finding H-A).
+        /// The wave/hook operation state the failed pass produced.
         ///
         /// A **terminal** failure inside an operation (a rejected hook create, an immutable field)
         /// drops nothing: the state — including `status.operationState.activeHooks` and its
@@ -460,14 +474,14 @@ pub enum ReconcileError {
     ///
     /// The delete of a `Replace` succeeded but the object was still present when the wait
     /// expired (a finalizer, most likely). Re-applying now would answer `409 AlreadyExists`, so
-    /// the pass stops and the next reconcile re-reads live state and continues (finding M3).
+    /// the pass stops and the next reconcile re-reads live state and continues.
     #[error("{message}")]
     SyncRetry {
         /// Actionable, secret-free description.
         message: String,
     },
 
-    /// The pre-sync policy gate refused the bundle (`T20.2`).
+    /// The pre-sync policy gate refused the bundle.
     ///
     /// Terminal and raised **before any mutation**: after tenancy policy and Stage-2 scope
     /// normalization, before the live read, the `dryRun=All` diff, every apply and every prune. The
@@ -491,7 +505,7 @@ pub enum ReconcileError {
     },
 }
 
-/// The detail of a [`ReconcileError::PolicyGate`] refusal (`T20.2`).
+/// The detail of a [`ReconcileError::PolicyGate`] refusal.
 ///
 /// A refusal carries more than a sentence: the blocking violations are what the operator has to fix
 /// and the advisories are what the refusal path must write (or clear) on `/status`, and the
@@ -506,7 +520,7 @@ pub struct PolicyGateRefusal {
     /// The advisory (`Warn`) violations of the same pass.
     ///
     /// Carried so the refusal path can write — or **clear** — the `PolicyAdvisory` condition
-    /// (finding M7): a refused pass never reaches the success path that refreshes it, so without
+    /// : a refused pass never reaches the success path that refreshes it, so without
     /// them a stale advisory would outlive the violation that produced it.
     pub advisories: Vec<ferriscd_engine::policy::PolicyViolation>,
     /// How many rules were in force, for the advisory condition's message.
@@ -514,7 +528,7 @@ pub struct PolicyGateRefusal {
     /// How many advisories the gate found but could not list (its violation budget).
     ///
     /// Carried for the same reason as [`Self::advisories`], and it is what makes the condition's
-    /// count **accurate** (`T20.2`, finding M10): a refused pass whose advisory list overflowed
+    /// count **accurate**: a refused pass whose advisory list overflowed
     /// must not report the retained entries as the whole story, and it must not claim there were no
     /// advisories at all when every one of them was dropped.
     pub advisories_omitted: usize,
@@ -575,8 +589,8 @@ impl ReconcileError {
             Self::Discovery(DiscoveryError::NoMatchesForKind { .. }) => FailureClass::Terminal,
             Self::Discovery(DiscoveryError::Refresh { .. }) => FailureClass::Retryable,
             // An ownership conflict cannot be fixed by retrying: another `Application` owns the
-            // object, so the terminal backoff is what stops a self-heal loop (trap T10).
-            // A policy violation is deterministic too (`T12.1`): the `AppProject` or the
+            // object, so the terminal backoff is what stops a self-heal loop.
+            // A policy violation is deterministic too: the `AppProject` or the
             // `Application` must change, and retrying only churns the work queue.
             Self::Scope(_)
             | Self::Invalid { .. }
@@ -588,11 +602,11 @@ impl ReconcileError {
             // controller's wiring) must change.
             | Self::Impersonation(_)
             // A malformed or ambiguous repository credential `Secret` is a configuration error
-            // only the operator can fix (`T12.4`); retrying would churn the queue while every
+            // only the operator can fix; retrying would churn the queue while every
             // clone failed the same way.
             | Self::Credentials(_)
             // A cluster that is not registered (or whose Secret cannot be used) is a
-            // configuration state only an operator can change (`T13.1`): never retried.
+            // configuration state only an operator can change: never retried.
             | Self::Cluster(_) => FailureClass::Terminal,
             // The next pass picks the replacement up where this one stopped.
             Self::SyncRetry { .. } => FailureClass::Retryable,
@@ -625,7 +639,7 @@ impl ReconcileError {
                 ..
             } => Some((inventory, revision.as_ref())),
             // Nothing was applied, so the inventory is the one that was already true; the
-            // conflict still has to surface as `OutOfSync` (T07.4 semantics).
+            // conflict still has to surface as `OutOfSync` (semantics).
             Self::OwnershipConflict {
                 inventory,
                 revision,
@@ -636,7 +650,7 @@ impl ReconcileError {
                 revision,
                 ..
             } => Some((inventory, revision.as_ref())),
-            // `T20.2`: nothing was applied, so the inventory is unchanged; reporting it still
+            // Nothing was applied, so the inventory is unchanged; reporting it still
             // surfaces `sync.status = OutOfSync` while `merge_sync_state` preserves the
             // `lastSynced*` markers (they are `None` here on purpose).
             Self::PolicyGate(refusal) => Some((&refusal.inventory, refusal.revision.as_ref())),
@@ -644,7 +658,7 @@ impl ReconcileError {
         }
     }
 
-    /// The per-source revisions a failure already determines (`T20.1` finding M1).
+    /// The per-source revisions a failure already determines.
     ///
     /// **The rule this pins:** `status.sync.revision` and `status.sync.revisions` describe the *same*
     /// deployment. A pass that resolved its sources and then failed (a partial apply, a terminal
@@ -656,7 +670,7 @@ impl ReconcileError {
     /// So the failure path **carries** what the pass resolved; the "an empty incoming list keeps the
     /// previous one" rule in [`merge_sync_state`] then only covers passes that genuinely resolved
     /// nothing, which report no revision either. Empty for a `v1.0` `spec.source` `Application`, so
-    /// its `/status` stays byte-identical (trap guard `T20.1`).
+    /// its `/status` stays byte-identical.
     #[must_use]
     pub fn partial_revisions(&self) -> &[String] {
         match self {
@@ -668,7 +682,7 @@ impl ReconcileError {
         }
     }
 
-    /// The wave/hook operation state a failure already determines (finding M4, finding H-A).
+    /// The wave/hook operation state a failure already determines.
     ///
     /// `apply_once` persists it on the failure path so a retry resumes with the hook records the
     /// failed pass created instead of creating a second `generateName` hook object. Both failure
@@ -714,11 +728,11 @@ fn is_absent(err: &kube::Error) -> bool {
     matches!(err, kube::Error::Api(status) if status.code == 404 || status.code == 410)
 }
 
-/// A read-only diff preview for the control-plane API (`T14.1`).
+/// A read-only diff preview for the control-plane API.
 ///
 /// Produced from the **same** in-process engine a reconcile uses — the shared `RepoCache`,
 /// renderer, `ClusterManager` and SSA `dryRun=All` diff — so `GET .../diff` can never disagree
-/// with what the next reconcile would do (finding C9). Nothing here is persisted: a preview is
+/// with what the next reconcile would do. Nothing here is persisted: a preview is
 /// computed on demand from `desired ∪ status.inventory`, exactly like drift detection.
 ///
 /// Every [`ResourceDiff`] is built by the engine's only redacting constructor, so no `Secret`
@@ -735,10 +749,10 @@ pub struct DiffPreview {
     pub desired: usize,
     /// Whether the sync decision gate would apply this set right now.
     ///
-    /// A blocking `T20.2` policy violation makes this `false`: the preview reports the verdict the
+    /// A blocking policy violation makes this `false`: the preview reports the verdict the
     /// next reconcile would reach instead of pretending the bundle is applicable.
     pub would_sync: bool,
-    /// The pre-sync policy gate's violations (`T20.2`), blockings and advisories alike.
+    /// The pre-sync policy gate's violations, blockings and advisories alike.
     ///
     /// Carried as data rather than as an error so `GET .../diff` (and therefore
     /// `ferriscd app diff`, exit code `3`) can *show* a refused bundle. Nothing is applied either
@@ -746,7 +760,7 @@ pub struct DiffPreview {
     pub policy_violations: Vec<ferriscd_engine::policy::PolicyViolation>,
 }
 
-/// The diff/sync pipeline seam implemented in Phases 07–08.
+/// The diff/sync pipeline seam.
 ///
 /// Both methods are idempotent and must tolerate being cancelled: they are wrapped in the
 /// finalizer helper, which may re-run them after a restart.
@@ -764,7 +778,7 @@ pub trait SyncPipeline: Send + Sync + 'static {
         mode: CleanupMode,
     ) -> BoxFuture<'a, Result<CleanupOutcome, ReconcileError>>;
 
-    /// Computes a **read-only** diff preview (`T14.1`).
+    /// Computes a **read-only** diff preview.
     ///
     /// The contract is "no writes at all": no apply, no prune, no `/status` patch, no
     /// `Application` patch. It is the read-only prefix of a reconcile, so the same policy checks,
@@ -805,7 +819,7 @@ pub trait StatusWriter: Send + Sync + 'static {
     ///
     /// A no-op by default: a writer that holds no state keyed by the object has nothing to forget.
     /// [`MetricsStatusWriter`](crate::metrics::MetricsStatusWriter) overrides it to drop the
-    /// `Application`'s status gauges, which would otherwise outlive the object forever (`T15.1`).
+    /// `Application`'s status gauges, which would otherwise outlive the object forever.
     fn forget_app(&self, app: &Application) {
         let _ = app;
     }
@@ -814,7 +828,7 @@ pub trait StatusWriter: Send + Sync + 'static {
 /// [`StatusWriter`] backed by `Api::patch_status`.
 pub struct ApiStatusWriter {
     api: Api<Application>,
-    /// Client used to patch an `Application` in its **own** namespace (`T12.2`); `None` keeps the
+    /// Client used to patch an `Application` in its **own** namespace; `None` keeps the
     /// fixed `api` (hermetic tests and the single-namespace default are unaffected).
     client: Option<Client>,
     params: PatchParams,
@@ -831,7 +845,7 @@ impl ApiStatusWriter {
         }
     }
 
-    /// Patches `/status` in each `Application`'s own namespace (`T12.2`).
+    /// Patches `/status` in each `Application`'s own namespace.
     #[must_use]
     pub fn with_client(mut self, client: Client) -> Self {
         self.client = Some(client);
@@ -872,14 +886,14 @@ impl StatusWriter for ApiStatusWriter {
             // An idle successful reconcile recomputes the very `Ready=True` status the object
             // already carries; patching it again is a no-op write that still costs an etcd
             // round-trip and a watch broadcast to every shard (the steady-state write amplification
-            // `AUD-006` removes). The comparison is the whole status, not a subset: any field a
+            // removes). The comparison is the whole status, not a subset: any field a
             // pass changed — including one this branch cannot name — makes the values differ and
             // the patch is sent.
             //
             // Elision is strictly gated on `status.is_ready()` (`Ready=True`): on the failure path
             // (`Ready=False`), `set_condition` preserves `lastTransitionTime`, so a repeated error
             // on the same generation produces an equal struct and must still patch `/status`
-            // (`T05.3` always-update-status on `Err`).
+            // (always-update-status on `Err`).
             if status.is_ready() && app.status.as_ref() == Some(&status) {
                 tracing::debug!(
                     app.namespace = %app.namespace().unwrap_or_default(),
@@ -890,7 +904,7 @@ impl StatusWriter for ApiStatusWriter {
             }
             let body = status_patch_body(&status)?;
             // Merge patch on the `/status` subresource: only the fields we send are
-            // updated, so Phase 06+ fields written by another pass are preserved.
+            // updated, so status fields written by another pass are preserved.
             self.api_for(app)
                 .patch_status(&name, &self.params, &Patch::Merge(&body))
                 .await?;
@@ -902,9 +916,9 @@ impl StatusWriter for ApiStatusWriter {
 /// Builds the JSON merge-patch body of one `/status` write.
 ///
 /// A merge patch treats an **absent** field as "unchanged", and [`ApplicationStatus`] skips empty
-/// and zero fields on serialization. That is right for everything Phase 06–08 writes (`inventory`,
+/// and zero fields on serialization. That is right for fields written on sync passes (`inventory`,
 /// `sync`, `health`, `operationState`, `history` are only omitted when the pass had nothing to say),
-/// but it would make the two Phase 09 fields go stale, because the per-resource list is
+/// but it would make the health fields go stale, because the per-resource list is
 /// *replaced* on every pass rather than merged:
 ///
 /// * `resources` — a pass that assesses zero resources must clear the previous summaries, so the
@@ -945,7 +959,7 @@ fn status_patch_body(status: &ApplicationStatus) -> Result<serde_json::Value, Re
 /// Shared controller state handed to every reconcile.
 pub struct ReconcileContext {
     apps_api: Api<Application>,
-    /// Client used to target an `Application`'s **own** namespace (`T12.2`).
+    /// Client used to target an `Application`'s **own** namespace.
     ///
     /// With `--application-namespaces` the controller may reconcile `Application` objects outside
     /// the control-plane namespace, and the finalizer helper has to patch the object it was called
@@ -955,9 +969,9 @@ pub struct ReconcileContext {
     pipeline: Arc<dyn SyncPipeline>,
     status: Arc<dyn StatusWriter>,
     backoff: BackoffTracker,
-    /// `T15.1`: the Prometheus recorder, or `None` when metrics are disabled.
+    /// The Prometheus recorder, or `None` when metrics are disabled.
     metrics: Option<crate::metrics::Metrics>,
-    /// `T15.2`: rate-limited Kubernetes Event recorder (defaults to a no-op publisher in tests).
+    /// Rate-limited Kubernetes Event recorder (defaults to a no-op publisher in tests).
     events: EventRecorder,
 }
 
@@ -980,7 +994,7 @@ impl ReconcileContext {
         }
     }
 
-    /// Wires the Prometheus recorder (`T15.1`).
+    /// Wires the Prometheus recorder.
     ///
     /// Two things happen at once, on purpose: the reconcile start/end instrumentation is enabled,
     /// and the `/status` writer is wrapped in [`MetricsStatusWriter`](crate::metrics::MetricsStatusWriter)
@@ -1002,20 +1016,20 @@ impl ReconcileContext {
         self.metrics.as_ref()
     }
 
-    /// Wires the rate-limited Kubernetes Event recorder (`T15.2`).
+    /// Wires the rate-limited Kubernetes Event recorder.
     #[must_use]
     pub fn with_events(mut self, events: EventRecorder) -> Self {
         self.events = events;
         self
     }
 
-    /// The rate-limited Kubernetes Event recorder (`T15.2`).
+    /// The rate-limited Kubernetes Event recorder.
     #[must_use]
     pub fn events(&self) -> &EventRecorder {
         &self.events
     }
 
-    /// Resolves the `Application` API per object namespace instead of a fixed one (`T12.2`).
+    /// Resolves the `Application` API per object namespace instead of a fixed one.
     #[must_use]
     pub fn with_client(mut self, client: Client) -> Self {
         self.client = Some(client);
@@ -1025,7 +1039,7 @@ impl ReconcileContext {
     /// The `Application` API for `app`'s own namespace.
     ///
     /// This is the **only** way to reach the object: the finalizer helper and the `/status` writer
-    /// patch the object they were handed, so with `--application-namespaces` (`T12.2`) that object
+    /// patch the object they were handed, so with `--application-namespaces` that object
     /// may live outside the control-plane namespace. It falls back to the configured
     /// `apps_api` only when no client is wired (hermetic tests) or when the object carries no
     /// namespace (which the API server never returns for a namespaced kind).
@@ -1064,11 +1078,11 @@ impl std::fmt::Debug for ReconcileContext {
     }
 }
 
-/// Phase 05 placeholder pipeline.
+/// Unwired placeholder pipeline for unit tests.
 ///
 /// The controller runtime is complete, but no diff/sync engine is wired yet: applying
 /// reports a terminal `Ready=False` (never a false `Ready=True`) and cleanup is a no-op so
-/// deletions can never wedge. Replaced in Phase 07–08.
+/// deletions can never wedge.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct UnwiredSyncPipeline;
 
@@ -1079,7 +1093,7 @@ impl SyncPipeline for UnwiredSyncPipeline {
     ) -> BoxFuture<'a, Result<ApplyOutcome, ReconcileError>> {
         Box::pin(async {
             Err(ReconcileError::Invalid {
-                message: "the diff/sync pipeline is not wired yet (Phases 07-08)".to_owned(),
+                message: "the diff/sync pipeline is not wired".to_owned(),
             })
         })
     }
@@ -1165,14 +1179,14 @@ pub fn failure_reason(err: &ReconcileError) -> &'static str {
         // A manifest-invariant denial is its own reason: `kubectl describe app` must let an
         // operator tell "the project does not allow this" from "the manifest breaks a policy".
         ReconcileError::PolicyGate(_) => REASON_POLICY_GATE_VIOLATION,
-        // An unusable ServiceAccount identity is a spec problem (`T12.3`): the operator has to fix
+        // An unusable ServiceAccount identity is a spec problem: the operator has to fix
         // `spec.serviceAccountName`, `spec.destination.namespace`, or the controller's RBAC.
         ReconcileError::Impersonation(_) => REASON_INVALID_SPEC,
-        // An unusable repository credential `Secret` is a spec/configuration problem too (`T12.4`):
+        // An unusable repository credential `Secret` is a spec/configuration problem too:
         // the operator has to fix the `Secret` named in the message, and no retry can do that.
         ReconcileError::Credentials(_) => REASON_INVALID_SPEC,
         // An unregistered cluster (or an unusable cluster `Secret`) is the same kind of problem
-        // (`T13.1`): the `Application`'s `spec.destination.cluster` or the `Secret` must change.
+        // : the `Application`'s `spec.destination.cluster` or the `Secret` must change.
         ReconcileError::Cluster(_) => REASON_INVALID_SPEC,
         _ => REASON_SYNC_ERROR,
     }
@@ -1204,7 +1218,7 @@ const MIN_OPAQUE_RUN: usize = 40;
 
 /// Replaces base64-looking runs with a length marker.
 ///
-/// This is the last line of defense for trap T4: the API server can quote the value it rejected,
+/// Last line of defense for Secret redaction: the API server can quote the value it rejected,
 /// so an `Apply`/`Live` error message may contain a `Secret` `.data` value, and `/status` is
 /// readable by anyone allowed to `get` the `Application`. Only runs of payload characters are
 /// touched, so actionable prose (which names managers, annotations, and reasons) survives intact.
@@ -1314,7 +1328,7 @@ pub fn record_failure(
 ) {
     status.observed_generation = generation;
     status.set_condition(failure_condition(generation, err, timestamp.clone()));
-    // `T20.2` (finding M7): a policy gate refusal is a *failed* pass, so it never reaches
+    // A policy gate refusal is a *failed* pass, so it never reaches
     // `apply_outcome_status`, which is where a completed pass refreshes the advisory condition.
     // Without this, a stale `PolicyAdvisory=True` from an earlier pass would outlive the violation
     // that produced it — and the advisories of the refused bundle itself would never be shown.
@@ -1323,11 +1337,11 @@ pub fn record_failure(
     }
 }
 
-/// The `PolicyAdvisory` condition to write on a **refused** pass (`T20.2`, finding M7).
+/// The `PolicyAdvisory` condition to write on a **refused** pass.
 ///
 /// Returns `None` for every error that is not a policy refusal, and for a refusal with no rule in
 /// force that also has no advisory on `/status` — an `Application` that never had a policy must not
-/// gain a condition it did not have before `T20.2`. A stale advisory *is* cleared, exactly like the
+/// gain a condition it did not have before. A stale advisory *is* cleared, exactly like the
 /// success path does.
 fn policy_advisory_for_failure(
     status: &ApplicationStatus,
@@ -1361,7 +1375,7 @@ fn policy_advisory_for_failure(
 ///
 /// The failure path still persists everything the pipeline already confirmed
 /// ([`ReconcileError::partial_status`]), so a create that succeeded before a later resource
-/// failed stays in `status.inventory` instead of leaking as an untracked orphan (finding C1).
+/// failed stays in `status.inventory` instead of leaking as an untracked orphan.
 ///
 /// # Errors
 ///
@@ -1377,7 +1391,7 @@ pub async fn apply_once(
 }
 
 /// Runs the apply pipeline under the always-update-status wrapper and emits rate-limited
-/// Kubernetes Events (`T15.2`: `Normal SyncSucceeded`, `Normal ResourcePruned`, and
+/// Kubernetes Events (`Normal SyncSucceeded`, `Normal ResourcePruned`, and
 /// `Warning SyncFailed`).
 ///
 /// Event emission is strictly best-effort: a publisher error is logged at `warn!` and never fails
@@ -1401,9 +1415,9 @@ pub async fn apply_once_with_events(
             apply_outcome_status(&mut status, &app.spec, &outcome);
             // Re-enabling `spec.syncPolicy.automated` is exactly what the rollback warning asks the
             // operator to do, so the warning is cleared on the first pass that sees automation back
-            // on (finding M-4: a stale warning trains operators to ignore warnings).
+            // on (a stale warning trains operators to ignore warnings).
             //
-            // A pass that *emitted* the warning must never clear it (finding C1): the rollback path
+            // A pass that *emitted* the warning must never clear it: the rollback path
             // patches a **clone** of the spec, so `app.spec` still reports `automated` inside that
             // very pass. Clearing unconditionally would delete the warning — and with it the pin
             // (`pinned_rollback_revision` reads the warning) — on the pass that created it, which is
@@ -1439,9 +1453,9 @@ pub async fn apply_once_with_events(
         Err(err) => {
             record_failure(&mut status, generation, &err, now());
             // Crash safety: a sync that half applied still persists the inventory it confirms,
-            // so a create that succeeded can never become an untracked orphan (finding C1). An
+            // so a create that succeeded can never become an untracked orphan. An
             // ownership conflict carries the *unchanged* inventory and lands here too, which is
-            // what surfaces it as `status.sync.status = OutOfSync` (T07.4 semantics).
+            // what surfaces it as `status.sync.status = OutOfSync` (semantics).
             if let Some((inventory, revision)) = err.partial_status() {
                 status.set_inventory(ferriscd_engine::inventory::to_status_entries(inventory));
                 merge_sync_state(
@@ -1452,7 +1466,7 @@ pub async fn apply_once_with_events(
                         revision: revision.cloned(),
                         last_synced_revision: None,
                         last_synced_spec_hash: None,
-                        // `T20.1` finding M1: the failure reports the composite identity it was
+                        // The failure reports the composite identity it was
                         // syncing *and* the per-source list that identity is computed from, so the
                         // two can never disagree. A pass that resolved nothing reports an empty list
                         // (and no revision), which `merge_sync_state` still fills from the previous
@@ -1462,7 +1476,7 @@ pub async fn apply_once_with_events(
                     },
                 );
             }
-            // Finding M4: a wave pass that failed after creating hooks still hands its
+            // A wave pass that failed after creating hooks still hands its
             // `activeHooks` records over, so the retry observes the object that already exists
             // instead of creating a second `generateName` hook (a second migration).
             if let Some(operation) = err.partial_operation() {
@@ -1516,7 +1530,7 @@ pub fn apply_outcome_status(
             status.record_resource_status(resource.clone());
         }
     }
-    // `operationState` is the crash-safe progress record of a multi-wave/hook sync (`T10.1`), so it
+    // `operationState` is the crash-safe progress record of a multi-wave/hook sync, so it
     // is written on **every** pass of one — including a pass that only observed a `Progressing` wave
     // and applied nothing. That is what makes a controller restart resume at `(phase, wave)`.
     if let Some(operation) = &outcome.operation_state {
@@ -1531,7 +1545,7 @@ pub fn apply_outcome_status(
     for warning in &outcome.warnings {
         status.set_condition(warning.clone());
     }
-    // `T20.2`: the policy advisory is refreshed on every pass, so a stale `PolicyAdvisory=True`
+    // The policy advisory is refreshed on every pass, so a stale `PolicyAdvisory=True`
     // cannot outlive the violation that produced it.
     if let Some(advisories) = &outcome.policy_advisories {
         status.set_condition(advisories.clone());
@@ -1542,16 +1556,16 @@ pub fn apply_outcome_status(
 ///
 /// A reconcile that reports "still out of sync" reports only the revision it just read; the
 /// last successful sync markers belong to an earlier (successful) pass and must survive, or
-/// `selfHeal: false` drift detection would forget what it already deployed (finding H7).
+/// `selfHeal: false` drift detection would forget what it already deployed.
 ///
-/// `T20.1` finding H3: the same rule covers the per-source `revisions` list. A pass that resolved
+/// The same rule covers the per-source `revisions` list. A pass that resolved
 /// nothing reports an **empty** list, and wiping the published one would leave
 /// `status.sync.revision` (the composite digest) describing sources the API/UI/CLI can no longer
 /// name. An empty incoming list therefore keeps the previous one *while `spec` still declares
 /// `spec.sources`*, which is the same predicate that decides whether the list is published at all: a
 /// spec edit back to `spec.source` clears it instead of resurrecting a stale multi-source list.
 ///
-/// `T20.1` finding M1: that preservation is only safe for a pass that resolved nothing, because such
+/// That preservation is only safe for a pass that resolved nothing, because such
 /// a pass reports no `revision` either. The one rule that keeps `revision` and `revisions` in
 /// agreement is therefore *carry-forward*: every sync path that resolves sources reports the
 /// composite identity **and** [`ReconcileError::partial_revisions`] of the same pass (through
@@ -1605,7 +1619,7 @@ pub async fn cleanup_once(
 }
 
 /// Runs the cleanup pipeline through the finalizer gate and clears per-`Application` event
-/// deduplication state when the finalizer is released (`T15.2`).
+/// deduplication state when the finalizer is released.
 ///
 /// # Errors
 ///
@@ -1654,7 +1668,7 @@ pub async fn cleanup_once_with_events(
                 );
             }
             // The object is going away, so whatever this writer and the event deduplicator
-            // remember about it must go too (`T15.1` gauges, `T15.2` warning dedup state).
+            // remember about it must go too (gauges, warning dedup state).
             status_writer.forget_app(app);
             events.forget_app(app);
             Ok(Action::await_change())
@@ -1693,7 +1707,7 @@ async fn reconcile_inner(
     app: Arc<Application>,
     ctx: Arc<ReconcileContext>,
 ) -> Result<Action, ControllerError> {
-    // `T15.1`: the reconcile histogram/counter and the in-flight gauge. Without a wired recorder
+    // The reconcile histogram/counter and the in-flight gauge. Without a wired recorder
     // (hermetic tests, `RunOptions::metrics_addr = None`) the pass runs exactly as before.
     let Some(metrics) = ctx.metrics().cloned() else {
         return reconcile_gate(&app, &ctx).await;
@@ -1713,7 +1727,7 @@ async fn reconcile_gate(
 ) -> Result<Action, ControllerError> {
     let key = object_key(app);
     // The finalizer helper patches the object it was handed, so it must use that object's own
-    // namespace: a tenant `Application` (`T12.2`) does not live in the control-plane namespace.
+    // namespace: a tenant `Application` does not live in the control-plane namespace.
     let api = ctx.apps_api_for(app);
     let inner_ctx = ctx.clone();
 
@@ -1972,7 +1986,7 @@ mod tests {
         }
     }
 
-    /// **Secret safety (trap T4):** a value the API server quoted back is never written to
+    /// **Secret safety:** a value the API server quoted back is never written to
     /// `/status` verbatim, and actionable prose survives the redaction.
     #[test]
     fn status_messages_redact_payload_looking_runs_and_stay_bounded() {
@@ -2141,7 +2155,7 @@ mod tests {
                 },
                 FailureClass::Terminal,
             ),
-            // `T20.2`: a policy gate refusal is deterministic — the manifests or the rule must
+            // A policy gate refusal is deterministic — the manifests or the rule must
             // change — so it is terminal, exactly like a project denial.
             (
                 ReconcileError::PolicyGate(Box::new(PolicyGateRefusal {
@@ -2156,7 +2170,7 @@ mod tests {
                 })),
                 FailureClass::Terminal,
             ),
-            // Trap T10: another `Application` owns the object, so no amount of retrying helps.
+            // Another `Application` owns the object, so no amount of retrying helps.
             (
                 ReconcileError::OwnershipConflict {
                     message: "owned by ferriscd-system/other".to_owned(),
@@ -2172,7 +2186,7 @@ mod tests {
         }
 
         // A failed `dryRun=All` classification is classified exactly like the apply path's API
-        // errors (finding M2): transient conditions back off, the rest is terminal.
+        // errors: transient conditions back off, the rest is terminal.
         let diff_error = |code: u16| {
             ReconcileError::Diff(crate::dry_run::DryRunError::Api {
                 resource: "apps/Deployment/payments/api".to_owned(),
@@ -2254,7 +2268,7 @@ mod tests {
             "a policy denial happens before any mutation, so there is no inventory to persist"
         );
 
-        // `T20.2`: a pre-sync policy refusal has its own reason, and it carries the unchanged
+        // A pre-sync policy refusal has its own reason, and it carries the unchanged
         // inventory + revision so `/status` still reports `OutOfSync` without clearing
         // `lastSyncedRevision`.
         let gate = ReconcileError::PolicyGate(Box::new(PolicyGateRefusal {
@@ -2289,7 +2303,7 @@ mod tests {
             "{gate}"
         );
 
-        // `T12.3`: an unusable ServiceAccount identity is a spec problem, and it is just as
+        // An unusable ServiceAccount identity is a spec problem, and it is just as
         // terminal — the alternative (deploying as the controller) is a privilege escalation.
         let impersonation = ReconcileError::Impersonation(
             crate::impersonation::ImpersonationError::InvalidServiceAccountName {
@@ -2308,8 +2322,8 @@ mod tests {
             "the message must name the rejected name: {impersonation}"
         );
 
-        // `T12.4`: an unusable repository credential `Secret` is the operator's configuration to
-        // fix, so it gets the spec reason instead of the generic `SyncError` (finding M-5).
+        // An unusable repository credential `Secret` is the operator's configuration to
+        // fix, so it gets the spec reason instead of the generic `SyncError`.
         let credentials =
             ReconcileError::Credentials(crate::credentials::CredentialError::Malformed {
                 secret: "repo-creds".to_owned(),
@@ -2330,7 +2344,7 @@ mod tests {
         );
     }
 
-    /// **`T12.3` trap guard:** refusing an `Application` because its `ServiceAccount` cannot be
+    /// Refusing an `Application` because its `ServiceAccount` cannot be
     /// impersonated must behave exactly like a policy denial: `Ready=False` with an actionable
     /// reason, and the previous good inventory untouched.
     #[tokio::test]
@@ -2394,7 +2408,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_policy_denial_fails_the_reconcile_without_touching_the_inventory() {
-        // `T12.1`: a denial must never look like a successful sync, and it must not corrupt the
+        // A denial must never look like a successful sync, and it must not corrupt the
         // crash-safe inventory of a previous good pass.
         let mut app = application(&[]);
         let mut status = ApplicationStatus {
@@ -2445,7 +2459,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` trap guard:** a policy gate refusal must be terminal, must leave the inventory of
+    /// A policy gate refusal must be terminal, must leave the inventory of
     /// the last good pass untouched, must report `OutOfSync` — and must **keep
     /// `lastSyncedRevision`**. A refused pass that cleared that marker would look like an
     /// `Application` that never deployed anything, and a subsequent `selfHeal` pass could no longer
@@ -2542,7 +2556,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding M10:** a *refused* pass writes the advisory condition too — and its count
+    /// A *refused* pass writes the advisory condition too — and its count
     /// includes the advisories the gate's violation budget dropped.
     ///
     /// The refusal path never reaches `apply_outcome_status`, so it is the only place these
@@ -2593,7 +2607,7 @@ mod tests {
         assert_eq!(condition.observed_generation, Some(11));
     }
 
-    /// The `T20.2` advisory condition is refreshed on **every** pass: `True` with the advisories and
+    /// The advisory condition is refreshed on **every** pass: `True` with the advisories and
     /// `False`/`PolicyCompliant` without, which is what clears a stale advisory.
     #[tokio::test]
     async fn the_policy_advisory_condition_is_refreshed_and_cleared() {
@@ -2672,7 +2686,7 @@ mod tests {
         );
     }
 
-    /// **`T15.1` wiring:** the sync/health gauges describe the `/status` a pass **persisted** (via
+    /// **Wiring:** the sync/health gauges describe the `/status` a pass **persisted** (via
     /// [`crate::metrics::MetricsStatusWriter`]), for a successful and a failed pass alike — those
     /// are the two paths the always-update-status contract patches.
     #[tokio::test]
@@ -2721,7 +2735,7 @@ mod tests {
             );
         }
 
-        // A failed pass still patches `/status` (trap T3), and its message routinely names a commit
+        // A failed pass still patches `/status`, and its message routinely names a commit
         // or a URL. None of that may become a label, and a pass that reports no sync/health state
         // must not invent one: the gauges stay empty rather than claiming a status nobody observed.
         let failed_metrics = Metrics::with_fixed_series();
@@ -2765,7 +2779,7 @@ mod tests {
         )
     }
 
-    /// **Verification bullet (`T15.1`, reconcile path):** a whole pass through
+    /// **Verification bullet (reconcile path):** a whole pass through
     /// [`reconcile_instance`] is recorded by the recorder wired into the context — one `result`
     /// observation, one histogram count, and an `active_reconciles` gauge that returned to zero.
     ///
@@ -2852,16 +2866,16 @@ mod tests {
             crate::metrics::RBAC_WATCH_ERRORS_TOTAL,
             crate::metrics::AUDIT_EVENTS_TOTAL,
             crate::metrics::AUDIT_DROPPED_TOTAL,
-            // `T18.2`: the drift watcher's families are registered (and zero-instantiated) on every
+            // The drift watcher's families are registered (and zero-instantiated) on every
             // replica, whether or not the opt-in watch is running.
             crate::metrics::DRIFT_FALLBACK_TOTAL,
             crate::metrics::DRIFT_EVENTS_TOTAL,
             crate::metrics::DRIFT_TRIGGERS_TOTAL,
             crate::metrics::DRIFT_ACTIVE_WATCHES,
-            // `T19.4`: the notification families are pre-created too (a replica that has delivered
+            // The notification families are pre-created too (a replica that has delivered
             // nothing still exposes them, as zeros).
             crate::metrics::NOTIFICATIONS_TOTAL,
-            // `T18.4`: the source-fetch histogram is pre-created with a zero series per source kind,
+            // The source-fetch histogram is pre-created with a zero series per source kind,
             // so a replica that has fetched nothing still states which kinds it can fetch.
             crate::metrics::SOURCE_FETCH_DURATION_SECONDS,
         ]
@@ -2874,7 +2888,7 @@ mod tests {
         );
     }
 
-    /// **`T15.1` (deletion):** releasing the finalizer drops the object's status gauges, so a
+    /// Releasing the finalizer drops the object's status gauges, so a
     /// deleted `Application` cannot leave a series in the exposition forever.
     #[tokio::test]
     async fn a_released_cleanup_forgets_the_application_gauges() {
@@ -3119,7 +3133,7 @@ mod tests {
         inventory
     }
 
-    /// A spec that declares `spec.sources` (the `T20.1` shape), so it publishes `status.sync.revisions`.
+    /// A spec that declares `spec.sources` (the shape), so it publishes `status.sync.revisions`.
     fn multi_source_spec() -> ApplicationSpec {
         serde_json::from_value(serde_json::json!({
             "sources": [
@@ -3217,7 +3231,7 @@ mod tests {
         assert!(status.is_ready());
     }
 
-    /// `T09.5`: health reaches `status.health` and the per-resource list is replaced, not merged.
+    /// Health reaches `status.health` and the per-resource list is replaced, not merged.
     /// A merge patch must be able to *clear* the per-resource list and reset its counter.
     #[test]
     fn the_status_patch_body_always_sends_the_per_resource_fields() {
@@ -3365,7 +3379,7 @@ mod tests {
                 .map(|entry| entry.key.as_str())
                 .collect::<Vec<_>>(),
             vec!["apps/Deployment/payments/api"],
-            "the confirmed inventory must survive the failure (finding C1)"
+            "the confirmed inventory must survive the failure"
         );
         let sync = status.sync.as_ref().expect("sync must be persisted");
         assert_eq!(sync.status, SyncStatus::OutOfSync);
@@ -3382,7 +3396,7 @@ mod tests {
                 .is_some_and(|condition| condition.message.contains("failed")),
             "the failure reason must be actionable"
         );
-        // Finding M4: the hook records the failed pass produced survive the failure, so the retry
+        // The hook records the failed pass produced survive the failure, so the retry
         // observes the object that was already created instead of creating a second one.
         let operation = status
             .operation_state
@@ -3455,12 +3469,12 @@ mod tests {
         .with_operation_state(Some(operation))
     }
 
-    /// **Finding C1:** the rollback warning is *not* cleared on the pass that emits it.
+    /// The rollback warning is *not* cleared on the pass that emits it.
     ///
     /// The rollback path patches a **clone** of the spec, so the `Application` this pass reconciles
     /// still reports `automated: Some(...)`. Clearing the warning unconditionally therefore deleted
     /// it — and with it the pin `pinned_rollback_revision` derives from it — on the very pass that
-    /// created it, which is the rollback-vs-`selfHeal` fight `T10.5` exists to break.
+    /// created it, which is the rollback-vs-`selfHeal` fight exists to break.
     #[tokio::test]
     async fn the_rollback_warning_survives_the_pass_that_emits_it_and_pins_the_revision() {
         // The rollback this pass honours: history id 1 recorded the pinned commit.
@@ -3556,7 +3570,7 @@ mod tests {
         );
 
         // Pass 3: the operator reverted Git and re-enabled automation, so the warning (and the pin)
-        // are cleared — the C1 guard must not break the finding M-4 cleanup.
+        // are cleared — preserving confirmed inventory must not break status cleanup.
         let mut third_app = second_app.clone();
         third_app.spec.sync_policy = Some(automated_policy());
         third_app.status = Some(second);
@@ -3643,7 +3657,7 @@ mod tests {
         assert!(empty.sync.expect("merged").last_synced_revision.is_none());
     }
 
-    /// **`T20.1` finding H3.** A failed pass reports no per-source resolution
+    /// A failed pass reports no per-source resolution
     /// (`revisions: Vec::new()`); merging must not wipe the list the last successful multi-source
     /// pass published, or the API/UI/CLI would show the composite `revision` with no sources while
     /// `lastSyncedRevision` still points at them.
@@ -3738,7 +3752,7 @@ mod tests {
             "the `lastSynced*` markers are not spec-shaped and must still survive the edit"
         );
 
-        // **Finding M1**: a failed pass that *did* resolve its sources carries them, so the very same
+        // A failed pass that *did* resolve its sources carries them, so the very same
         // empty-incoming-list rule above cannot leave a new composite next to an old list: the
         // incoming list is not empty. The published pair therefore always describes one deployment.
         let mut failed = ApplicationStatus::default();
@@ -3802,7 +3816,7 @@ mod tests {
         assert!(serialized.get("revisions").is_none(), "{serialized}");
     }
 
-    /// **`T20.1` finding M1.** A failed pass that resolved its sources publishes the composite
+    /// A failed pass that resolved its sources publishes the composite
     /// identity **and** the per-source list that identity is the digest of.
     ///
     /// The invariant is that `status.sync.revision` describes `status.sync.revisions` (and
@@ -3905,7 +3919,7 @@ mod tests {
         assert_eq!(wrapped.failure(), FailureClass::Retryable);
     }
 
-    /// **`T15.2`:** `apply_once_with_events` emits `Normal SyncSucceeded` and `Normal ResourcePruned`
+    /// `apply_once_with_events` emits `Normal SyncSucceeded` and `Normal ResourcePruned`
     /// on settled syncs, suppresses `Normal SyncSucceeded` on no-op `SyncSkipped` passes, and
     /// ignores publisher failures so observability never breaks reconciliation.
     #[tokio::test]
@@ -3972,7 +3986,7 @@ mod tests {
             .expect("event publish failure must not abort reconciliation");
     }
 
-    /// **`T15.2`:** `apply_once_with_events` rate-limits repeated `Warning SyncFailed` events and
+    /// `apply_once_with_events` rate-limits repeated `Warning SyncFailed` events and
     /// `cleanup_once_with_events` clears the app's dedup state when the finalizer is released.
     #[tokio::test]
     async fn apply_once_with_events_rate_limits_warnings_and_clears_on_cleanup() {
@@ -4046,9 +4060,9 @@ mod tests {
         (client, seen)
     }
 
-    /// The steady-state elision (`AUD-006`): a successful (`Ready=True`) pass that recomputes the
+    /// The steady-state elision: a successful (`Ready=True`) pass that recomputes the
     /// status the object already carries must not write it, while an absent status, any changed
-    /// field, or a repeated failure (`Ready=False`, `T05.3`) always patches.
+    /// field, or a repeated failure (`Ready=False`) always patches.
     #[tokio::test]
     async fn an_identical_status_is_not_patched_and_a_changed_one_is() {
         let (client, seen) = recording_client(
@@ -4102,7 +4116,7 @@ mod tests {
         );
     }
 
-    /// **Trap Guard `T05.3`:** two consecutive identical failures on the same generation still
+    /// Two consecutive identical failures on the same generation still
     /// produce an equal `ApplicationStatus` (because `set_condition` preserves
     /// `lastTransitionTime` while `status` stays `False`), and the production [`ApiStatusWriter`]
     /// must patch `/status` on **both** failures — never elide the error path.
@@ -4139,7 +4153,7 @@ mod tests {
         assert_eq!(
             crate::lock_recover(&seen).len(),
             2,
-            "a repeated failure on the same generation must still patch /status (T05.3)"
+            "a repeated failure on the same generation must still patch /status"
         );
     }
 }

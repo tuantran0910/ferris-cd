@@ -1,4 +1,18 @@
-//! Redacted notification context and the flat `{{placeholder}}` templates (`T19.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Redacted notification context and the flat `{{placeholder}}` templates.
 //!
 //! # Why the context is a closed struct instead of the `Application` object
 //!
@@ -12,7 +26,7 @@
 //!
 //! # What the context deliberately does *not* carry (`conditions`, `history`)
 //!
-//! `T19.4` allows the redacted `ApplicationStatus`, whose `conditions` and `history` lists are among
+//! allows the redacted `ApplicationStatus`, whose `conditions` and `history` lists are among
 //! the fields it names. This context exposes neither as a template field, and the narrowing is
 //! deliberate rather than an omission:
 //!
@@ -48,7 +62,7 @@
 /// a notification is not a status dump, and an oversized POST is rejected by more than one service.
 pub const MAX_REPO_URL_BYTES: usize = 1024;
 
-/// The source URLs a notification reports: **every** declared source (`T20.1`), in declaration
+/// The source URLs a notification reports: **every** declared source, in declaration
 /// order and comma-joined — `spec.source`'s URL alone for a `v1.0` `Application`, exactly as before.
 ///
 /// Joining is what makes the field honest: a split chart/values `Application` deploys *both*
@@ -123,7 +137,7 @@ impl NotificationContext {
     /// Every free-form field is sanitised here — the one constructor — so no caller can hand the
     /// renderer an unsanitised string:
     ///
-    /// * `app.repoUrl` carries **every** declared source URL (`T20.1`), each one through
+    /// * `app.repoUrl` carries **every** declared source URL, each one through
     ///   [`redact_repo_url`] (embedded `user:token@` credentials and SCP style remotes are stripped)
     ///   and the joined result is length-bounded,
     /// * `app.message` is the `Ready` condition's message (already bounded by the status writer) and
@@ -178,7 +192,7 @@ impl NotificationContext {
             app_name: bounded_identity(&app.name_any()),
             app_namespace: bounded_identity(&app.namespace().unwrap_or_default()),
             project: bounded_identity(&app.spec.project),
-            // `T20.1`: an `Application` that declares `spec.sources` reports **every** declared
+            // An `Application` that declares `spec.sources` reports **every** declared
             // source, redacted; a `v1.0` one reports exactly the URL it always did.
             repo_url: source_urls(app),
             revision: bounded_identity(&revision),
@@ -542,7 +556,7 @@ mod tests {
         assert!(rendered.contains("abc1234"), "{rendered}");
     }
 
-    /// **`T20.1` finding (M5).** `app.repoUrl` names **every** declared source of a multi-source
+    /// `app.repoUrl` names **every** declared source of a multi-source
     /// `Application`, each redacted — not just the first one, and not the first declared entry.
     #[test]
     fn the_repo_url_field_names_every_declared_source() {

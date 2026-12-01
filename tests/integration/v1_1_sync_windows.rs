@@ -1,4 +1,18 @@
-//! Live `v1.1` sync-window test: `AppProject.spec.syncWindows` deployment governance (`T17.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live `v1.1` sync-window test: `AppProject.spec.syncWindows` deployment governance.
 //!
 //! # Safety gate
 //!
@@ -13,9 +27,9 @@
 //!
 //! # What this pins
 //!
-//! The roadmap's `T17.4` live acceptance criterion — *"an active deny window blocks automated sync
+//! The roadmap's live acceptance criterion — *"an active deny window blocks automated sync
 //! on Git push while preserving drift reporting, and resumes automatically once the window closes"*
-//! — plus the three clauses of its **Trap Guard**:
+//! — plus its three core governance invariants:
 //!
 //! 1. **A blocked window blocks the push.** A `deny` window that is open at every instant is applied
 //!    to the project and a new commit is pushed. The controller resolves the new revision, reports
@@ -23,7 +37,7 @@
 //! 2. **Drift is still reported.** `status.sync.status` is `OutOfSync` (with `prune: true` and an
 //!    orphan in the diff, so this is not an "already synced, nothing to do" pass), and `Ready`
 //!    stays `True` with `reason=SyncWindowActive` — a change freeze is governance, not a failure, so
-//!    it must never flip `Ready=False` (which is what `T19.4`'s `on-sync-failed` notification
+//!    it must never flip `Ready=False` (which is what `on-sync-failed` notification
 //!    keys on).
 //! 3. **`lastSyncedRevision` is untouched and nothing is pruned.** The pushed commit removes a
 //!    `ConfigMap` from Git. While the window is open the live object keeps the *old revision's*
@@ -143,7 +157,7 @@ fn an_active_deny_window_blocks_git_sync_and_resumes_when_it_closes() {
         },
     );
 
-    // Trap guard: the live cluster and the sync markers are untouched, and drift is *reported*.
+    // The live cluster and the sync markers are untouched, and drift is *reported*.
     assert_eq!(
         condition_status().as_deref(),
         Some("True"),
@@ -447,7 +461,7 @@ fn install_crds() {
     );
 }
 
-/// Applies the shipped `default` `AppProject` (`T12.1`): a missing project is a terminal denial.
+/// Applies the shipped `default` `AppProject`: a missing project is a terminal denial.
 fn ensure_default_project() {
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../deploy/manifests/default-project.yaml");
@@ -486,7 +500,7 @@ fn apply_project(windows: Option<&str>) {
          \x20 name: {PROJECT}\n\
          \x20 namespace: {CONTROL_NAMESPACE}\n\
          spec:\n\
-         \x20 description: T17.4 sync-window live acceptance fixture.\n\
+         \x20 description: Sync-window live acceptance fixture.\n\
          \x20 sourceRepos:\n\
          \x20   - \"*\"\n\
          \x20 destinations:\n\

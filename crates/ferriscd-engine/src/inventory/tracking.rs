@@ -1,11 +1,25 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `ferriscd.io/tracking-id` ownership stamping and classification.
 //!
 //! `tracking-id` is the only ownership evidence FerrisCD trusts before it overwrites or
 //! deletes an object it does not own. Two `Application`s pointing at the same manifest
-//! would otherwise fight forever and could prune each other's workloads (trap T10).
+//! would otherwise fight forever and could prune each other's workloads.
 //!
 //! The identifier is deliberately **version-agnostic** and mirrors the GKNN identity of
-//! [`ResourceKey`] (finding C2, ADR-003):
+//! [`ResourceKey`] (ADR-003):
 //!
 //! ```text
 //! <app-ns>/<app-name>:<group>/<kind>:<res-ns>/<res-name>
@@ -24,11 +38,11 @@
 //! (Kubernetes DNS/qualified-name rules), which is what makes the three-part split
 //! unambiguous.
 //!
-//! # Opt-in ownership labels (`T18.1`)
+//! # Opt-in ownership labels
 //!
 //! An annotation cannot be used in a Kubernetes **watch label selector**, so an on-demand
 //! scoped fetch can never be accelerated by one: [`StampOptions::with_drift_labels`] additionally
-//! stamps two bounded top-level labels, which is what lets the opt-in `DriftWatcher` (`T18.2`)
+//! stamps two bounded top-level labels, which is what lets the opt-in `DriftWatcher`
 //! filter `ferriscd.io/managed-by=ferriscd` server-side and resolve
 //! `ferriscd.io/app-hash` back to an `Application` without ever reading an object body:
 //!
@@ -41,7 +55,7 @@
 //! label the user wrote, and re-stamping writes the same values. It is also strictly confined to
 //! top-level `metadata.labels` — `spec.selector.matchLabels` and
 //! `spec.template.metadata.labels` are immutable in `Deployment`/`StatefulSet`/`DaemonSet`, so
-//! stamping them would turn every later apply into a `422 Immutable` failure (trap guard).
+//! stamping them would turn every later apply into a `422 Immutable` failure.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -267,7 +281,7 @@ pub const APP_HASH_HEX_CHARS: usize = 16;
 /// `SHA-256("<app-namespace>/<app-name>")`, computed with
 /// [`sha256::digest`](crate::diff::sha256::digest) — the workspace's only SHA-256.
 ///
-/// # Why hash at all (`T18.1`, Finding M5)
+/// # Why hash at all
 ///
 /// A label value must be a valid Kubernetes label values string of at most 63 characters, while
 /// an `Application` name may be 253. Hashing both identity segments into one fixed-width value
@@ -299,7 +313,7 @@ pub fn app_hash(app_namespace: &str, app_name: &str) -> String {
 
 /// What [`stamp_tracking_id`] writes onto a managed resource.
 ///
-/// The ownership **annotation** is always stamped; the `T18.1` label pair is opt-in, because it
+/// The ownership **annotation** is always stamped; the label pair is opt-in, because it
 /// is only useful (and only worth a label slot on every object in the fleet) once a
 /// `DriftWatcher` selects on it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -330,14 +344,14 @@ impl StampOptions {
         Self { stamp_drift_labels }
     }
 
-    /// Whether the `T18.1` label pair is stamped.
+    /// Whether the label pair is stamped.
     #[must_use]
     pub const fn stamps_drift_labels(&self) -> bool {
         self.stamp_drift_labels
     }
 }
 
-/// Stamps `ferriscd.io/tracking-id` (and, when opted in, the `T18.1` ownership labels) onto a
+/// Stamps `ferriscd.io/tracking-id` (and, when opted in, the ownership labels) onto a
 /// desired resource's `metadata`.
 ///
 /// Lifecycle hooks (`PreSync`, `Sync`, `PostSync`, `SyncFail` — any non-empty
@@ -347,14 +361,14 @@ impl StampOptions {
 ///
 /// With [`StampOptions::with_drift_labels`] two top-level labels are added —
 /// `ferriscd.io/managed-by=ferriscd` and `ferriscd.io/app-hash=<16 hex>` ([`app_hash`]) — which is
-/// what a `DriftWatcher` can select on server-side (`T18.2`). Both live on the object's own
+/// what a `DriftWatcher` can select on server-side. Both live on the object's own
 /// `metadata.labels` only: immutable `spec.selector.matchLabels` and
-/// `spec.template.metadata.labels` are never touched (trap guard), and stamping is additive, so
+/// `spec.template.metadata.labels` are never touched, and stamping is additive, so
 /// turning the flag off never strips a label from the desired body (Self-Apply converges the
 /// removal, once, on the next sync).
 ///
 /// `resource.key` must already be the final, cluster-scope-normalized GKNN identity
-/// (Phase 05's `ScopeNormalizer` mirrors the effective namespace onto both the key and
+/// (`ScopeNormalizer` mirrors the effective namespace onto both the key and
 /// `metadata.namespace`), because the stamp is rendered from the key.
 ///
 /// # Errors
@@ -1064,11 +1078,11 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // `T18.1`: the opt-in ownership labels
+    // The opt-in ownership labels
     // -----------------------------------------------------------------
 
     /// A `Deployment` whose immutable `spec.selector.matchLabels` and pod-template labels mirror
-    /// its own top-level labels — the trap guard's fixture.
+    /// its own top-level labels — fixture proving template labels are untouched.
     fn deployment_with_immutable_selectors() -> DesiredResource {
         let object = serde_json::from_value(json!({
             "apiVersion": "apps/v1",
@@ -1196,7 +1210,7 @@ mod tests {
 
     /// **Acceptance criterion (1):** a 253-character `Application` name (and a 63-character
     /// namespace, the Kubernetes maxima) still produces exactly 16 lowercase hex characters, so the
-    /// value is always valid under the 63-character label-value limit (Finding M5).
+    /// value is always valid under the 63-character label-value limit.
     #[test]
     fn app_hash_is_bounded_and_valid_for_the_longest_names() {
         let longest_name = "a".repeat(253);
@@ -1229,7 +1243,7 @@ mod tests {
     }
 
     /// **Acceptance criterion (2):** the hash binds the namespace and the name together, so
-    /// `ns-a/app` and `ns-b/app` never collide (the Apps-in-any-namespace case Finding M5 names).
+    /// `ns-a/app` and `ns-b/app` never collide (the Apps-in-any-namespace case names).
     #[test]
     fn app_hash_is_distinct_per_namespace() {
         assert_eq!(app_hash("ns-a", "app"), "245f1eab9952fdbe");
@@ -1296,7 +1310,7 @@ mod tests {
         }
     }
 
-    /// **Acceptance criterion (4) / trap guard:** only the top-level `metadata.labels` are written.
+    /// **Invariant:** only the top-level `metadata.labels` are written.
     /// `spec.selector.matchLabels` and `spec.template.metadata.labels` are immutable on
     /// `Deployment`/`StatefulSet`/`DaemonSet`, so a label there would turn every later apply into a
     /// `422 Immutable` failure.

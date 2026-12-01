@@ -1,6 +1,20 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Union live-state fetcher: the *live* half of the `v0.2` reconcile pass.
 //!
-//! A `desired`-only fetch is trap T1: a resource deleted from Git is invisible, so it can
+//! A `desired`-only fetch misses orphans: a resource deleted from Git is invisible, so it can
 //! never be pruned and leaks forever. [`ClusterStateReader::fetch_live`] therefore fetches
 //! `to_fetch = desired_gknn ∪ prev_inventory_gknn` (see
 //! [`ferriscd_engine::inventory::to_fetch`]) and classifies every key into a
@@ -29,11 +43,11 @@
 //!
 //! This module never *creates* a namespace: `syncOptions.createNamespace` is rejected by the
 //! pipeline, so a namespace is "ours to wait for" only when a `Namespace` manifest in the
-//! same bundle declares it (on-demand creation is `T08.3`).
+//! same bundle declares it (on-demand creation is).
 //!
 //! The identity of every key is the version-agnostic GKNN
 //! [`ResourceKey`], so a resolution that only finds a *different* served version of the same
-//! group + kind still fetches the right object (finding C2).
+//! group + kind still fetches the right object.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -57,7 +71,7 @@ use crate::scope::InBundleCrd;
 
 /// Maximum number of live GETs in flight during one [`ClusterStateReader::fetch_live`] pass.
 ///
-/// Sixteen is the documented bound (T06.3): large enough that a 500-resource bundle costs a
+/// Sixteen is the documented bound: large enough that a 500-resource bundle costs a
 /// few round trips instead of 500, small enough that a reconcile can never flood the API
 /// server or exhaust the client's connection pool.
 pub const LIVE_FETCH_CONCURRENCY: usize = 16;
@@ -177,7 +191,7 @@ impl LiveState {
     /// Returns `true` for the two "cannot touch this yet" states.
     ///
     /// A deferred resource is **not** an error: the sync requeues and retries once the CRD is
-    /// established or the namespace exists (finding C3 prepares the deferred dry-run skip).
+    /// established or the namespace exists (prepares the deferred dry-run skip).
     #[must_use]
     pub fn is_deferred(&self) -> bool {
         matches!(
@@ -450,7 +464,7 @@ impl ClusterStateReader {
 
     /// The live-state source this reader reads through.
     ///
-    /// Used to rebuild a reader for the same cluster with a different identity (`T12.3`): the
+    /// Used to rebuild a reader for the same cluster with a different identity: the
     /// source is the only state a reader holds.
     #[must_use]
     pub fn source(&self) -> &Arc<dyn LiveObjectSource> {
@@ -508,7 +522,7 @@ impl ClusterStateReader {
 
     /// Returns whether `namespace` exists in the cluster.
     ///
-    /// Used by `syncOptions.createNamespace` (T08.3) to decide whether the destination namespace
+    /// Used by `syncOptions.createNamespace` to decide whether the destination namespace
     /// still has to be created: re-applying it every pass would be idempotent but would still
     /// bump its `metadata.resourceVersion` (and therefore churn `managedFields`) on every
     /// reconcile of an otherwise settled `Application`.
@@ -523,7 +537,7 @@ impl ClusterStateReader {
 
     /// Reads one object verbatim, with no ownership classification.
     ///
-    /// Used by the `Established` wait (T08.3): a `CustomResourceDefinition` is read for its
+    /// Used by the `Established` wait: a `CustomResourceDefinition` is read for its
     /// `status.conditions` only, and classifying its `tracking-id` would be noise. `404`/`410`
     /// (whether surfaced as `Ok(None)` or as an error) is `Ok(None)`.
     ///
@@ -555,7 +569,7 @@ impl ClusterStateReader {
     ///
     /// Used immediately before a mutation (the pruner re-checks ownership right before
     /// `Delete`): the pass-level [`Self::fetch_live`] result can be stale by the time the
-    /// delete is issued, and a foreign takeover must never be pruned (trap T10, TOCTOU).
+    /// delete is issued, and a foreign takeover must never be pruned (TOCTOU).
     ///
     /// The request is treated as an orphan, so an absent kind is [`LiveState::OrphanGvkGone`]
     /// rather than an error.
@@ -1761,7 +1775,7 @@ mod tests {
         assert!(removed_request.orphan, "previous-only keys are orphans");
         assert_eq!(removed_request.versions, vec!["v1".to_owned()]);
 
-        // An empty desired set makes every previous key an orphan (trap T1: still fetched).
+        // An empty desired set makes every previous key an orphan (and must still be fetched).
         let plan = plan_fetch(&Inventory::new(), &previous);
         assert_eq!(plan.len(), 2);
         assert!(plan.iter().all(|request| request.orphan));

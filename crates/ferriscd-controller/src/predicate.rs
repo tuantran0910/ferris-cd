@@ -1,6 +1,20 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Composite watch predicate for `Application`.
 //!
-//! `kube_runtime::predicates::generation` is a trap (review finding C4): it hashes only
+//! `kube_runtime::predicates::generation` is a trap: it hashes only
 //! `metadata.generation`, which
 //!
 //! * never changes when a finalizer or a control annotation is added — so a refresh
@@ -12,7 +26,7 @@
 //! `(metadata.generation, metadata.deletion_timestamp, metadata.finalizers,
 //! annotations{refresh, operation, cascade-delete, force-delete})`. Status writes, labels,
 //! and unrelated annotations produce an unchanged hash, so patching `/status` from the
-//! always-update-status wrapper can never re-trigger a reconcile (Trap T2).
+//! always-update-status wrapper can never re-trigger a reconcile.
 
 use std::collections::HashMap;
 
@@ -109,7 +123,7 @@ pub fn predicate() -> ApplicationPredicate {
     ApplicationPredicate
 }
 
-/// Per-object memory of the last observed composite hash for `ApplicationSet` (`T19.3`).
+/// Per-object memory of the last observed composite hash for `ApplicationSet`.
 ///
 /// The `ApplicationSet` loop consumes a raw watch (`Apply`/`Delete`/`InitDone`), not a
 /// `kube::runtime::Controller`, so nothing else suppresses a self-triggered pass. That matters more
@@ -247,7 +261,7 @@ mod tests {
 
     /// A status-only write is the one thing the predicate must suppress: the
     /// always-update-status wrapper patches `/status` after every reconcile, and a
-    /// status bump that re-triggered a reconcile would loop forever (Trap T2).
+    /// status bump that re-triggered a reconcile would loop forever.
     #[test]
     fn status_only_changes_do_not_trigger() {
         let before = application();
@@ -399,7 +413,7 @@ mod tests {
         assert_eq!(ApplicationPredicate.hash_property(&app), Some(expected));
     }
 
-    /// **`T19.3`:** the `ApplicationSet` change tracker suppresses the pass's own `/status` patch —
+    /// The `ApplicationSet` change tracker suppresses the pass's own `/status` patch —
     /// otherwise the loop re-triggers itself on every status write — while still reacting to a
     /// spec bump, the finalizer we add, the deletion we must act on, and a refresh annotation.
     #[test]

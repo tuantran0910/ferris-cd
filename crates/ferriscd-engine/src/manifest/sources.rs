@@ -1,4 +1,18 @@
-//! Multi-source composition (`T20.1`): the declared source list, aliased `$ref` resolution, and the
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Multi-source composition: the declared source list, aliased `$ref` resolution, and the
 //! composite deployment revision.
 //!
 //! # What lives here, and why not in the CRD
@@ -47,7 +61,7 @@ pub const SOURCE_REF_PREFIX: char = '$';
 /// Algorithm prefix of a composite deployment identity (`sha256:<64 lowercase hex>`).
 ///
 /// Spelled once so every consumer that abbreviates or recognises a digest agrees: the composite
-/// identity of a multi-source deployment and an OCI manifest digest share this shape (`T20.1`).
+/// identity of a multi-source deployment and an OCI manifest digest share this shape.
 pub const COMPOSITE_PREFIX: &str = "sha256:";
 
 /// One source a multi-source `Application` declares, normalized for composition.
@@ -154,7 +168,7 @@ impl SourceRoots {
         self.roots.is_empty()
     }
 
-    /// Canonicalizes the roots and builds the map **off the async worker** (`T20.1`).
+    /// Canonicalizes the roots and builds the map **off the async worker**.
     ///
     /// [`Self::new`] performs one `std::fs::canonicalize` per declared source, which is blocking
     /// filesystem work: calling it directly from a reconcile task would park a Tokio worker for as
@@ -284,7 +298,7 @@ impl SourceRevisions {
     /// The value `status.sync.revision` carries.
     ///
     /// * One source (`v1.0`, and a one-entry `spec.sources`): **the revision itself**, unchanged —
-    ///   this is the `T20.1` trap guard ("never drop `status.sync.revision` compatibility for
+    ///   preserving backwards compatibility ("never drop `status.sync.revision` compatibility for
     ///   single-source apps"). The existing `sourceChanged` gate, rollback pinning, and every UI
     ///   view keep working byte for byte.
     /// * Several sources: `sha256:<64 hex>` over the length-prefixed ordered list, so a change in
@@ -315,11 +329,11 @@ impl SourceRevisions {
     /// **One rule, shared with the API**: an `Application` publishes its per-source list exactly
     /// when it *declares* `spec.sources` ([`ApplicationSpec::is_multi_source`]) — the same predicate
     /// the API's `ApplicationSummary.source.multiSource` badge uses, so the badge, the source list
-    /// it renders next to, and `status.sync.revisions` can never disagree (`T20.1` finding: a
-    /// one-entry `spec.sources` was "multi-source" to the API while publishing no revisions).
+    /// it renders next to, and `status.sync.revisions` can never disagree (even a
+    /// one-entry `spec.sources` publishes its per-source revision list consistently).
     ///
     /// Empty for a `v1.0` `spec.source` `Application`: it must not gain a `/status` field, because
-    /// the schema is additive and a stored object has to round-trip unchanged (trap guard `T20.1`).
+    /// the schema is additive and a stored object has to round-trip unchanged.
     #[must_use]
     pub fn published(&self, spec: &ApplicationSpec) -> Vec<String> {
         if spec.is_multi_source() {
@@ -333,8 +347,8 @@ impl SourceRevisions {
     ///
     /// A composite identity is a digest over *several* source revisions, so it can never be resolved
     /// as a Git commit or re-pinned as one source's revision. Callers that must pin a historical
-    /// deployment use this to refuse that mistake instead of handing it to a resolver (`T20.1`
-    /// finding H2). An OCI manifest digest has the same spelling, so this answers "opaque digest",
+    /// deployment use this to refuse that mistake instead of handing it to a resolver (
+    /// ). An OCI manifest digest has the same spelling, so this answers "opaque digest",
     /// not "definitely mine".
     #[must_use]
     pub fn is_composite(revision: &str) -> bool {
@@ -584,7 +598,7 @@ mod tests {
         assert!(error.to_string().contains("ambiguous"), "{error}");
     }
 
-    /// The composite revision: one source keeps its commit SHA verbatim (trap guard), several
+    /// The composite revision: one source keeps its commit SHA verbatim, several
     /// sources collapse into a stable digest that moves when any of them moves.
     #[test]
     fn the_composite_revision_is_the_commit_for_one_source_and_a_digest_for_many() {
@@ -650,7 +664,7 @@ mod tests {
         ));
     }
 
-    /// **`T20.1` finding (M8).** Publishing the per-source list is decided by the **declaration**
+    /// Publishing the per-source list is decided by the **declaration**
     /// (`spec.sources`), not by the number of resolved revisions: a one-entry `spec.sources`
     /// `Application` reports one revision, so the API's `multi_source` badge, the `sources` list it
     /// renders beside it, and `status.sync.revisions` all agree.
@@ -715,7 +729,7 @@ mod tests {
     }
 
     /// The cap and the mutual exclusion are visible offline, with the exact error the CEL rule
-    /// reports (trap guard: "enforce `sources.len() <= 16` in both CEL and offline validation").
+    /// reports (invariant: "enforce `sources.len <= 16` in both CEL and offline validation").
     #[test]
     fn validation_caps_the_list_and_enforces_the_exclusive_declaration() {
         let mut too_many = spec_with_sources(

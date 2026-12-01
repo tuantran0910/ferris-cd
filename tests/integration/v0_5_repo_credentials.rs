@@ -1,4 +1,18 @@
-//! Live `v0.5` test for Kubernetes Secret-backed Git repository credentials (`T12.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live `v0.5` test for Kubernetes Secret-backed Git repository credentials.
 //!
 //! # Safety gate
 //!
@@ -26,7 +40,7 @@
 //!    still syncs anonymously.
 //! 4. **A malformed `Secret` is terminal**, names the `Secret`, and leaks nothing.
 //!
-//! # Why there is no token-protected local Git HTTP fixture here (`T12.4` deviation)
+//! # Why there is no token-protected local Git HTTP fixture here (deviation)
 //!
 //! The roadmap text suggests reconciling against a token-protected local Git HTTP fixture. The
 //! **certificate is not the blocker**: a loopback HTTPS server with a throwaway certificate can be
@@ -329,7 +343,7 @@ impl Harness {
                 client.clone(),
                 CONTROL_NAMESPACE,
             )))
-            // `T12.4`: the store under test, wired exactly like `run_with` wires it.
+            // The store under test, wired exactly like `run_with` wires it.
             .with_credential_source(Arc::new(SecretCredentialStore::new(
                 client.clone(),
                 CONTROL_NAMESPACE,

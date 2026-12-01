@@ -1,4 +1,18 @@
-//! Sync-wave partitioning (`T10.2`): group the permanent desired set into ordered waves.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Sync-wave partitioning: group the permanent desired set into ordered waves.
 //!
 //! `ferriscd.io/sync-wave` lets an application author order a bundle without touching file names
 //! or Git history: a database migration runs in wave `-1`, the `Deployment` that needs it in wave
@@ -115,11 +129,11 @@ impl WavePlan {
 
     /// Returns whether `wave` contains a `CustomResourceDefinition`.
     ///
-    /// This is the `T10.2` trap guard as a pure predicate. Applying a CRD registers its kinds only
+    /// Pure ordering invariant: applying a CRD registers its kinds only
     /// after the API server establishes it, so the discovery snapshot taken at the start of the
     /// pass does not serve them yet: the controller must call
     /// `DiscoveryCache::invalidate_and_refresh()` **after** the wave that carries the CRD and
-    /// before the next wave, exactly like `T08.3` does inside one wave. A wave that is not part of
+    /// before the next wave, exactly like does inside one wave. A wave that is not part of
     /// the plan (a wave that disappeared between requeues) contains no CRD.
     #[must_use]
     pub fn contains_crd(&self, wave: i32) -> bool {
@@ -410,7 +424,7 @@ mod tests {
     #[test]
     fn tier_ordering_still_applies_inside_a_wave() {
         // Deliberately reversed: a wave must never apply a Deployment before its ConfigMap, and a
-        // new CRD must precede the custom resource that needs it (T08.1's trap guard, inside a wave).
+        // new CRD must precede the custom resource that needs it (inside a wave).
         let plan = partition(vec![
             resource("Widget", "one", Some("-2")),
             resource("Deployment", "api", Some("-2")),
@@ -556,7 +570,7 @@ mod tests {
         assert!(err.to_string().contains("omit the annotation"), "{err}");
     }
 
-    /// `T10.2` trap guard: a wave that carries a CRD must be visible as such, so the controller can
+    /// A wave that carries a CRD must be visible as such, so the controller can
     /// refresh discovery before the next wave instead of resolving the CR's kind against a stale
     /// snapshot.
     #[test]

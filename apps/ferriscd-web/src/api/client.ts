@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import createClient, { type Client, type Middleware } from "openapi-fetch";
 import type { paths } from "./schema";
 import type {
@@ -60,7 +74,7 @@ export interface FerrisApiClient {
   getApplication: (namespace: string, name: string) => Promise<ApplicationDetailView>;
   getResources: (namespace: string, name: string) => Promise<ResourceGraphView>;
   getDiff: (namespace: string, name: string) => Promise<DiffView>;
-  /** `GET .../events`: the bounded, redacted Kubernetes events timeline (`T17.3`). */
+  /** `GET .../events`: the bounded, redacted Kubernetes events timeline. */
   getApplicationEvents: (
     namespace: string,
     name: string,
@@ -77,14 +91,14 @@ export interface FerrisApiClient {
   ) => Promise<OperationResponse>;
   listProjects: () => Promise<ProjectListView>;
   listClusters: () => Promise<ClusterListView>;
-  /** `GET /api/v1/auth/config`: the public sign-in discovery document (`T19.1`, used by `T19.2`). */
+  /** `GET /api/v1/auth/config`: the public sign-in discovery document used by SSO sign-in. */
   getAuthConfig: () => Promise<AuthConfigView>;
-  /** `POST /api/v1/auth/logout`: expires the optional BFF session cookie (`T19.2`). */
+  /** `POST /api/v1/auth/logout`: expires the optional BFF session cookie. */
   logoutSession: () => Promise<void>;
 }
 
 /**
- * Name of the readable, non-`HttpOnly` double-submit CSRF cookie the BFF flow sets (`T19.2`).
+ * Name of the readable, non-`HttpOnly` double-submit CSRF cookie the BFF flow sets.
  *
  * `__Host-` prefixed, matching the server: the browser only stores it when it is `Secure`, `Path=/`
  * and carries no `Domain`, so a sibling subdomain cannot plant or overwrite the value.
@@ -147,7 +161,7 @@ export function createFerrisApiClient(options: FerrisClientOptions): FerrisApiCl
       if (token) {
         request.headers.set("Authorization", `Bearer ${token}`);
       }
-      // `T19.2`: in the optional BFF cookie mode the server requires a double-submit CSRF header on
+      // In the optional BFF cookie mode the server requires a double-submit CSRF header on
       // every mutating request. It is only present when the BFF flow is enabled (the cookie is set by
       // the callback), so a token-mode deployment sends nothing extra.
       const method = request.method.toUpperCase();

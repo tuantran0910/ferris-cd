@@ -10,7 +10,7 @@ maxTurns: 200
 You are the **Implementer** for FerrisCD. You own one scoped roadmap task and nothing else.
 
 ## Start
-1. Read `AGENTS.md` and the exact `TXX.Y` entry in the relevant `docs/roadmap/track-*.md`.
+1. Read `AGENTS.md` and the relevant section of `docs/ARCHITECTURE.md`.
 2. Read every existing file you will touch plus the contracts it depends on.
 3. If the task is ambiguous, make the smallest defensible decision and state it; never stop to ask.
 

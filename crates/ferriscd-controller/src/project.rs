@@ -1,12 +1,26 @@
-//! The `AppProject` fetch seam (`T12.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The `AppProject` fetch seam.
 //!
-//! `AppProject` objects live in the control-plane namespace — never next to the `Application`
-//! (ADR-007) — and the sync pipeline needs exactly one of them per reconcile. The engine stays
+//! `AppProject` objects live in the control-plane namespace — never next to the `Application` —
+//! and the sync pipeline needs exactly one of them per reconcile. The engine stays
 //! pure, so the fetch is modelled here as a narrow trait: the wired implementation is a single
 //! `Api::get` (a scoped read on requeue, never a cluster-wide informer), and hermetic tests
 //! substitute a map.
 //!
-//! Two different "not found"s have to stay distinguishable (finding M3), because the operator's
+//! Two different "not found"s have to stay distinguishable, because the operator's
 //! remedy is different for each:
 //!
 //! | API server answer | Meaning | Raised as |
@@ -17,7 +31,7 @@
 //! A missing project permits nothing (fail closed); an uninstalled CRD is reported as the
 //! deployment problem it is instead of as a project somebody forgot to create.
 //!
-//! # `T17.4`: reporting an unusable `syncWindows` entry
+//! #: reporting an unusable `syncWindows` entry
 //!
 //! A malformed window must fail **closed** at runtime, and the operator has to be able to see why
 //! with `kubectl describe appproject`. [`ProjectStatusSink`] is that write: the sync pipeline calls
@@ -27,11 +41,11 @@
 //!
 //! The write is bidirectional. Reporting an unusable entry sets `Ready=False/SyncWindowInvalid`;
 //! reporting `None` **removes** it, which is what happens as soon as the windows evaluate again
-//! (finding H2). Without the removal a `kubectl describe appproject` would keep announcing a change
+//! . Without the removal a `kubectl describe appproject` would keep announcing a change
 //! freeze for a typo the operator fixed minutes ago.
 //!
 //! The `observedGeneration` on that condition is the **project's** own `metadata.generation`,
-//! stamped by [`ApiProjectStatusSink::report`] from the object it reads (finding H1): the
+//! stamped by [`ApiProjectStatusSink::report`] from the object it reads: the
 //! `Application`'s generation numbers a different object and never belongs here.
 
 use std::sync::Arc;
@@ -317,7 +331,7 @@ pub trait ProjectStatusSink: Send + Sync + 'static {
     /// Both directions live in one method because they answer one question — "does this project's
     /// `spec.syncWindows` evaluate?" — and because the clearing write is what stops
     /// `kubectl describe appproject` from announcing a change freeze the operator already fixed
-    /// (finding H2). Clearing is a no-op when the project records no such condition, so a healthy
+    /// . Clearing is a no-op when the project records no such condition, so a healthy
     /// project costs no write.
     ///
     /// # Errors
@@ -390,7 +404,7 @@ impl ProjectStatusSink for ApiProjectStatusSink {
                 Err(err) => return Err(ReconcileError::Api(err)),
             };
             let current = project.status.clone().unwrap_or_default();
-            // Finding H1: the observed generation is the **project's** own `metadata.generation`,
+            // The observed generation is the **project's** own `metadata.generation`,
             // read from the object this write is about. Passing the `Application`'s generation
             // made the condition claim to describe a revision of the project that never existed.
             let condition = condition.map(|condition| for_project(condition, &project));
@@ -419,7 +433,7 @@ impl ProjectStatusSink for ApiProjectStatusSink {
     }
 }
 
-/// Stamps `condition` with the project's own `metadata.generation` (finding H1).
+/// Stamps `condition` with the project's own `metadata.generation`.
 fn for_project(condition: Condition, project: &AppProject) -> Condition {
     condition.with_observed_generation(project.metadata.generation)
 }
@@ -434,12 +448,12 @@ fn for_project(condition: Condition, project: &AppProject) -> Condition {
 ///   condition is already recorded: a project that stays broken must not cost a write per
 ///   reconcile.
 /// * `None` — the `SyncWindowInvalid` condition is removed, because the windows evaluate again
-///   (finding H2). `None` when the project does not record it, so a healthy project never costs a
+///   . `None` when the project does not record it, so a healthy project never costs a
 ///   write either.
 ///
 /// `lastTransitionTime` is deliberately not compared: the message is what the operator reads, and
 /// re-writing an identical message every reconcile is exactly the churn this guard prevents.
-/// `observedGeneration` **is** compared (finding M-C): it is the one field that says *which revision
+/// `observedGeneration` **is** compared: it is the one field that says *which revision
 /// of the project* the condition describes, so a generation bump — the operator edited the project
 /// but the message happened to read the same, e.g. two different windows both failing to parse —
 /// must still rewrite the condition instead of leaving a stale generation on it.
@@ -486,11 +500,11 @@ pub(crate) fn status_patch(
 /// The `Ready=False` condition for a project with an unusable `syncWindows` entry.
 ///
 /// `observedGeneration` is left empty here: [`ApiProjectStatusSink::report`] stamps it from the
-/// project it reads (finding H1), so no caller has to know which generation to claim.
+/// project it reads, so no caller has to know which generation to claim.
 ///
 /// `None` when `invalid` is empty — the list that *proves* the windows cannot be evaluated is also
 /// what the message is built from, so the one function cannot be called without a finding to report
-/// (finding M-1: the previous `invalid[0]` indexed an unchecked slice and panicked on the empty
+/// (the previous `invalid[0]` indexed an unchecked slice and panicked on the empty
 /// case). The caller passes the verdict's `invalid()` straight through, which is exactly the value
 /// the condition is cleared on, so returning `Option` here is what makes `None` mean "clear".
 #[must_use]
@@ -517,14 +531,14 @@ pub fn sync_window_condition(invalid: &[InvalidSyncWindow], now: Time) -> Option
     ))
 }
 
-/// Condition reason recorded when `spec.syncWindows` cannot be evaluated (`T17.4`).
+/// Condition reason recorded when `spec.syncWindows` cannot be evaluated.
 ///
 /// `Ready=False` on the **project** (never on the `Application`): the project is the operand the
 /// operator has to fix, and a `Ready=False` `Application` would also trip the `on-sync-failed`
 /// notification for a governance decision that is not a sync failure.
 ///
 /// Defined by the CRD crate and re-exported here, because the engine's policy snapshot reads the
-/// same condition back to decide whether there is one left to clear (finding H-A).
+/// same condition back to decide whether there is one left to clear.
 pub use ferriscd_crd::project::REASON_SYNC_WINDOW_INVALID;
 
 /// Whether a `404` from an `AppProject` `GET` means "this project does not exist".
@@ -532,7 +546,7 @@ pub use ferriscd_crd::project::REASON_SYNC_WINDOW_INVALID;
 /// The API server attaches `details` (with the object's `name`/`kind`/`group`) when a *named*
 /// object is missing, and returns a bare "the server could not find the requested resource" — no
 /// `details` — when the resource **type** is not served at all, i.e. when the `AppProject` CRD was
-/// never installed (finding M3).
+/// never installed.
 fn is_missing_project(status: &kube::core::Status) -> bool {
     status
         .details
@@ -568,7 +582,7 @@ mod tests {
         serde_json::from_value(value).expect("a valid kube Status")
     }
 
-    /// **Finding M3:** the two `404`s an `AppProject` lookup can produce must not be conflated.
+    /// The two `404`s an `AppProject` lookup can produce must not be conflated.
     #[test]
     fn a_missing_project_is_distinguished_from_a_missing_crd() {
         // A named object that does not exist: the API server names it in `details`.
@@ -720,7 +734,7 @@ spec:
         )
     }
 
-    /// **Finding H1:** the recorded condition names the **project's** `metadata.generation`.
+    /// The recorded condition names the **project's** `metadata.generation`.
     ///
     /// The pipeline used to hand `report` the `Application`'s generation, so the project's
     /// `Ready=False` condition claimed to describe a revision of the *project* that never existed
@@ -746,7 +760,7 @@ spec:
         );
     }
 
-    /// **Finding H2:** clearing is a real write the first time and a no-op afterwards.
+    /// Clearing is a real write the first time and a no-op afterwards.
     #[test]
     fn the_invalid_window_condition_is_removed_when_the_windows_evaluate_again() {
         let condition = for_project(
@@ -788,7 +802,7 @@ spec:
         assert!(conditions[0].message.contains("spec.syncWindows[1]"));
     }
 
-    /// **Finding M-1:** an empty `invalid` list is answered, not indexed.
+    /// An empty `invalid` list is answered, not indexed.
     ///
     /// The function used to read `invalid[0]` unconditionally, so the one call that means "the
     /// windows evaluate again" (`None` = clear) was the call that panicked. It now answers `None`

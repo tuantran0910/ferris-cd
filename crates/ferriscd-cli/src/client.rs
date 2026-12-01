@@ -1,4 +1,18 @@
-//! The `ferriscd` API client (`T14.5`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The `ferriscd` API client.
 //!
 //! One-thin-wrapper-per-endpoint over `reqwest`, talking to `ferriscd-server`'s documented REST API
 //! (`docs/api/openapi.json`). Two rules shape this module:
@@ -200,8 +214,7 @@ impl Connection {
     /// given here", which is when `FERRISCD_SERVER`/`FERRISCD_TOKEN` and finally
     /// `config.json` are consulted.
     /// Every `ferriscd` command runs inside the async runtime, so the `config.json` read happens on
-    /// the blocking pool rather than on an executor thread (the `docs/REVIEW_LOG.md` §`v1.0`
-    /// follow-up, closed by `T19.2`).
+    /// the blocking pool rather than stalling an executor thread.
     ///
     /// # Errors
     ///
@@ -534,7 +547,7 @@ impl Client {
 
     /// Builds a client from the command's flags, the environment, or the stored configuration.
     ///
-    /// The stored-credential read happens on the blocking pool (`T19.2`), so this is safe to call from
+    /// The stored-credential read happens on the blocking pool, so this is safe to call from
     /// any subcommand's async body.
     ///
     /// # Errors
@@ -617,7 +630,7 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Any [`ClientError`]; `404` also covers "exists but not visible to you" (`T14.4`).
+    /// Any [`ClientError`]; `404` also covers "exists but not visible to you".
     pub async fn get_application(
         &self,
         namespace: &str,
@@ -714,7 +727,7 @@ impl Client {
 /// the same reasoning (and the same ceiling) as `ferriscd_server::auth_bff::MAX_HTTP_BODY_BYTES`.
 pub const MAX_AUTH_CONFIG_BODY_BYTES: usize = 64 * 1024;
 
-/// `GET /api/v1/auth/config` with **no credential** (`T19.1`, consumed by `T19.2`).
+/// `GET /api/v1/auth/config` with **no credential** (consumed by `ferriscd login --sso`).
 ///
 /// The document is public by design — it is how a client learns which sign-in method the server
 /// wants — so this deliberately does not build a [`Client`] (which demands a token).
@@ -1003,7 +1016,7 @@ mod tests {
         );
     }
 
-    /// **`T14.5`:** the stored token lives in a `0600` file (and `0700` directory), and reloading it
+    /// The stored token lives in a `0600` file (and `0700` directory), and reloading it
     /// round-trips. A credential readable by other local users is a leak this test refuses to allow.
     #[cfg(unix)]
     #[test]

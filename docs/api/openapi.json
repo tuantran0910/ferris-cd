@@ -61,7 +61,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "The SSE dashboard feed (`T17.3`): `text/event-stream` of RBAC-filtered `Application` snapshots.",
+        "summary": "The SSE dashboard feed: `text/event-stream` of RBAC-filtered `Application` snapshots.",
         "description": "A `text/event-stream` feed of `Application` snapshots filtered by project access on every frame. Authenticate with a bearer header or a BFF session cookie, never a query parameter. The stream closes at its credential deadline so the client can reconnect and authenticate again. A snapshot failure ends the stream with one `error` frame.",
         "operationId": "stream_applications",
         "responses": {
@@ -188,7 +188,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Computes the live, Secret-redacted diff of an `Application` (`T14.1`).",
+        "summary": "Computes the live, Secret-redacted diff of an `Application`.",
         "description": "The live, `Secret`-redacted Server-Side-Apply dry-run diff. Computed by the controller's own pipeline in-process, and read-only: nothing is applied, pruned, or patched.",
         "operationId": "get_diff",
         "parameters": [
@@ -285,7 +285,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Reads the Kubernetes `Event`s that regard an `Application` (`T17.3`).",
+        "summary": "Reads the Kubernetes `Event`s that regard an `Application`.",
         "description": "The latest Kubernetes `events.k8s.io/v1` events about one `Application` (`Normal`/`Warning`), newest first and bounded to 50. Read strictly from the `Application`'s own namespace with a `regarding.uid` field selector (never cluster-wide), and every note is `Secret`/token redacted.",
         "operationId": "get_application_events",
         "parameters": [
@@ -372,7 +372,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Reads the live resource graph of an `Application` (`T14.1`).",
+        "summary": "Reads the live resource graph of an `Application`.",
         "description": "The live resource graph: `status.inventory` read on demand from the destination cluster, plus `Deployment -> ReplicaSet -> Pod` children discovered through `metadata.ownerReferences` (no informers). One listing per (cluster, namespace, kind) per request, bounded by `MAX_GRAPH_NODES` and `MAX_GRAPH_LIST_REQUESTS`.",
         "operationId": "get_resources",
         "parameters": [
@@ -459,7 +459,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Requests a rollback to a history entry (`T14.1`).",
+        "summary": "Requests a rollback to a history entry.",
         "description": "Requests a rollback by patching `ferriscd.io/operation` to `{\"rollback\":{\"id\":N}}`. The id must exist in `status.history`. A rollback supersedes a pending manual sync or an earlier rollback (one annotation slot) and is consumed by the controller once applied.",
         "operationId": "rollback_application",
         "parameters": [
@@ -586,7 +586,7 @@
         "tags": [
           "applications"
         ],
-        "summary": "Requests a manual sync (`T14.1`).",
+        "summary": "Requests a manual sync.",
         "description": "Requests a reconcile by patching `ferriscd.io/operation` to `{\"sync\":{}}`. The controller does the work; this endpoint never syncs anything itself, and the controller consumes the annotation once a pass has settled. A pending manual sync answers 202 (idempotent); only a pending rollback is a conflict.",
         "operationId": "sync_application",
         "parameters": [
@@ -737,7 +737,7 @@
         "tags": [
           "platform"
         ],
-        "summary": "Lists `ApplicationSet` objects (`T19.3`).",
+        "summary": "Lists `ApplicationSet` objects.",
         "description": "Every `ApplicationSet` of the control-plane namespace whose template targets an `AppProject` the caller may see, with its generator kinds, deletion/prune policy, and generation count.",
         "operationId": "list_applicationsets",
         "responses": {
@@ -784,7 +784,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "`GET /api/v1/auth/callback` — completes the BFF flow (`T19.2`).",
+        "summary": "`GET /api/v1/auth/callback` — completes the BFF flow.",
         "description": "Validates that `state` is **this browser's** (the [`STATE_COOKIE_NAME`] cookie must equal the query\nparameter, compared in constant time), consumes the one-shot transaction, exchanges the code with\nthe stored verifier, seals a session cookie plus the CSRF cookie, and answers `303` to the\nconfigured post-login path. The state cookie is expired on the response whatever the outcome.",
         "operationId": "callback",
         "parameters": [
@@ -852,7 +852,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "Publishes how a caller can authenticate, so the Web UI and the CLI can pick a sign-in flow\n(`T19.1`; `T19.2` consumes it with PKCE).",
+        "summary": "Publishes how a caller can authenticate so the Web UI and CLI can pick a sign-in flow\n(including OIDC PKCE or BFF).",
         "description": "How to authenticate against this server: the auth mode (token-review, oidc, token-review-or-oidc, ...), plus the OIDC issuer, public client id and scopes when OIDC is enabled. Public by design — a client needs it before it has a credential.",
         "operationId": "auth_config",
         "responses": {
@@ -874,7 +874,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "`GET /api/v1/auth/login` — starts the BFF flow (`T19.2`).",
+        "summary": "`GET /api/v1/auth/login` — starts the BFF flow.",
         "description": "Answers `302` to the IdP's authorization endpoint with a fresh `state`, `nonce` and `S256`\nchallenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this\nbrowser — or `404` when the server was started without `--oidc-bff-enabled`.\n\n`429` is the configured per-client sign-in budget per [`LOGIN_WINDOW`].",
         "operationId": "login",
         "parameters": [
@@ -933,7 +933,7 @@
         "tags": [
           "auth"
         ],
-        "summary": "`POST /api/v1/auth/logout` — clears the BFF session (`T19.2`).",
+        "summary": "`POST /api/v1/auth/logout` — clears the BFF session.",
         "description": "Requires the double-submit CSRF header (see [`csrf`]) for a *usable* session: a cross-site page\nmust not be able to sign an operator out. A request the browser labels cross-site is refused\noutright, even with no session cookie at all — otherwise any page could force the `Max-Age=0`\ncookies to be stored. A cookie that no longer opens (expired, tampered, sealed under a rotated\nkey) is treated as absent here, because the caller's only remaining goal is to get rid of it —\nrefusing that would leave the browser stuck behind a `401` it cannot clear.\n\nThe session is stateless, so this cannot revoke a cookie that was copied before the sign-out: that\ncopy keeps working until the token (or the cookie) expires; only the IdP can revoke it earlier.",
         "operationId": "logout",
         "responses": {
@@ -961,7 +961,7 @@
         "tags": [
           "platform"
         ],
-        "summary": "Lists addressable clusters visible to the caller's authorized `AppProject`s (`T13.1`, `T17.1`).",
+        "summary": "Lists addressable clusters visible to the caller's authorized `AppProject`s.",
         "description": "The cluster registry filtered to clusters permitted by the caller's visible `AppProject`s: `in-cluster` first, then matching registered cluster names.",
         "operationId": "list_clusters",
         "responses": {
@@ -1008,7 +1008,7 @@
         "tags": [
           "platform"
         ],
-        "summary": "Serves the OpenAPI 3.1 document (`T14.1`).",
+        "summary": "Serves the OpenAPI 3.1 document.",
         "description": "This OpenAPI 3.1 document. The same bytes are committed to `docs/api/openapi.json` and used to generate the TypeScript client.",
         "operationId": "openapi_document",
         "responses": {
@@ -1267,7 +1267,7 @@
         "tags": [
           "health"
         ],
-        "summary": "Readiness probe: `503` until the control plane's startup gates (`Application` watches,\n`ClusterManager` initial `Secret` seed, and initial `ferriscd-rbac-cm` load) have all completed\n`InitDone` (`T17.1`).",
+        "summary": "Readiness probe: `503` until the control plane's startup gates (`Application` watches,\n`ClusterManager` initial `Secret` seed, and initial `ferriscd-rbac-cm` load) have all completed\n`InitDone`.",
         "operationId": "readyz",
         "responses": {
           "200": {
@@ -1298,7 +1298,7 @@
     "schemas": {
       "ApiErrorBody": {
         "type": "object",
-        "description": "The body of a failed request.\n\n`Deserialize` as well as `Serialize` because it is the contract in **both** directions: the\n`ferriscd` CLI (`T14.5`) maps a refused request back onto this shape instead of re-inventing one.",
+        "description": "The body of a failed request.\n\n`Deserialize` as well as `Serialize` because it is the contract in **both** directions: the\n`ferriscd` CLI maps a refused request back onto this shape instead of re-inventing one.",
         "required": [
           "error"
         ],
@@ -1363,7 +1363,7 @@
               },
               {
                 "$ref": "#/components/schemas/SyncWindowGateView",
-                "description": "The `AppProject` sync-window verdict for this `Application` right now (`T17.4`).\n\nAbsent when the project configures no window: a project without governance windows adds\nnothing to the payload. (`ApplicationDetailView` has no `rename_all`, so the wire name is\nspelled out here to stay camelCase like the rest of the API.)"
+                "description": "The `AppProject` sync-window verdict for this `Application` right now.\n\nAbsent when the project configures no window: a project without governance windows adds\nnothing to the payload. (`ApplicationDetailView` has no `rename_all`, so the wire name is\nspelled out here to stay camelCase like the rest of the API.)"
               }
             ]
           }
@@ -1371,7 +1371,7 @@
       },
       "ApplicationEventListView": {
         "type": "object",
-        "description": "`GET /api/v1/applications/{namespace}/{name}/events` body (`T17.3`).",
+        "description": "`GET /api/v1/applications/{namespace}/{name}/events` body.",
         "required": [
           "items",
           "truncated"
@@ -1470,7 +1470,7 @@
       },
       "ApplicationSetListView": {
         "type": "object",
-        "description": "`GET /api/v1/applicationsets` body (`T19.3`).",
+        "description": "`GET /api/v1/applicationsets` body.",
         "required": [
           "items"
         ],
@@ -1575,7 +1575,7 @@
               "string",
               "null"
             ],
-            "description": "`metadata.labels[\"ferriscd.io/applicationset\"]`: the `ApplicationSet` that generated this\n`Application` (`T19.3`). Absent for a hand-authored one, which is what the web UI badges on."
+            "description": "`metadata.labels[\"ferriscd.io/applicationset\"]`: the `ApplicationSet` that generated this\n`Application`. Absent for a hand-authored one, which is what the web UI badges on."
           },
           "conditions": {
             "type": "array",
@@ -1643,7 +1643,7 @@
       },
       "AuthConfigView": {
         "type": "object",
-        "description": "`GET /api/v1/auth/config` body (`T19.1`).\n\nServed from the **public** group: the SPA and `ferriscd login --oidc` must learn how to\nauthenticate before they have a token, so this carries only what a stranger may know — the auth\nmode, the issuer, the public client id and the scopes (`T19.2` consumes it).",
+        "description": "`GET /api/v1/auth/config` body.\n\nServed from the **public** group: the SPA and `ferriscd login --oidc` must learn how to\nauthenticate before they have a token, so this carries only what a stranger may know — the auth\nmode, the issuer, the public client id, and the OIDC scopes.",
         "required": [
           "authMode",
           "scopes",
@@ -1656,7 +1656,7 @@
           },
           "bffEnabled": {
             "type": "boolean",
-            "description": "Whether the optional server-side (BFF cookie) session mode is enabled (`T19.2`)."
+            "description": "Whether the optional server-side (BFF cookie) session mode is enabled."
           },
           "clientId": {
             "type": "string",
@@ -1934,7 +1934,7 @@
             "items": {
               "$ref": "#/components/schemas/PolicyViolationView"
             },
-            "description": "Pre-sync policy gate violations (`T20.2`), blockings and advisories alike.\n\nEmpty when no rule is in force or every rule passed. `wouldSync` is `false` whenever one of\nthese is `Enforce`: the payload *shows* a refused bundle rather than hiding it behind an\nerror, which is what makes `ferriscd app diff` (exit code `3`) a CI gate."
+            "description": "Pre-sync policy gate violations, blockings and advisories alike.\n\nEmpty when no rule is in force or every rule passed. `wouldSync` is `false` whenever one of\nthese is `Enforce`: the payload *shows* a refused bundle rather than hiding it behind an\nerror, which is what makes `ferriscd app diff` (exit code `3`) a CI gate."
           },
           "resources": {
             "type": "array",
@@ -2019,7 +2019,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Per-source revisions of that deployment (`T20.1`); empty for a single-source deployment."
+            "description": "Per-source revisions of that deployment; empty for a single-source deployment."
           }
         }
       },
@@ -2110,7 +2110,7 @@
       },
       "PolicyViolationView": {
         "type": "object",
-        "description": "One pre-sync policy gate violation (`T20.2`).",
+        "description": "One pre-sync policy gate violation.",
         "required": [
           "rule",
           "enforcement",
@@ -2154,7 +2154,7 @@
       },
       "ProjectSyncWindowView": {
         "type": "object",
-        "description": "One `spec.syncWindows[]` entry with its state at the moment of the response (`T17.4`).",
+        "description": "One `spec.syncWindows[]` entry with its state at the moment of the response.",
         "required": [
           "kind",
           "schedule",
@@ -2297,7 +2297,7 @@
             "items": {
               "$ref": "#/components/schemas/ProjectSyncWindowView"
             },
-            "description": "`spec.syncWindows`, each with its state at the moment of the response (`T17.4`).\n\nEmpty (and omitted) for a project that configures no window, so the pre-`T17.4` payload is\nbyte-identical for every such project."
+            "description": "`spec.syncWindows`, each with its state at the moment of the response.\n\nEmpty (and omitted) for a project that configures no window, so the baseline payload is\nbyte-identical for every such project."
           }
         }
       },
@@ -2446,7 +2446,7 @@
       },
       "SourceEntryView": {
         "type": "object",
-        "description": "One `spec.sources` entry (`T20.1`).",
+        "description": "One `spec.sources` entry.",
         "required": [
           "sourceType",
           "repoUrl",
@@ -2502,7 +2502,7 @@
       },
       "SourceView": {
         "type": "object",
-        "description": "`spec.source` summary.\n\n`T18.4` added the source **kind** and, for an OCI artifact, its `tag` and pinned `digest`. The\nfields are additive: a Git `Application` keeps `sourceType: \"git\"` with no `tag`/`digest` key at\nall, so an existing client sees exactly the payload it saw before.\n\n**Client/server skew (finding M6).** `sourceType` is *new*, so a `v1.1` server does not send it.\nDeserializing therefore defaults to `\"git\"` (the only source kind that version could serve)\ninstead of failing the whole response, while the **response** schema keeps the field required\n(`#[schema(required = true)]`) — a `v1.2` server always fills it in, and the generated\nTypeScript client must keep treating it as present.",
+        "description": "`spec.source` summary.\n\nCarries the source **kind** and, for an OCI artifact, its `tag` and pinned `digest`. These\nfields are additive: a Git `Application` keeps `sourceType: \"git\"` with no `tag`/`digest` key at\nall, so an existing client sees exactly the payload it saw before.\n\n**Client/server skew.** `sourceType` is *new*, so a `v1.1` server does not send it.\nDeserializing therefore defaults to `\"git\"` (the only source kind that version could serve)\ninstead of failing the whole response, while the **response** schema keeps the field required\n(`#[schema(required = true)]`) — a `v1.2` server always fills it in, and the generated\nTypeScript client must keep treating it as present.",
         "required": [
           "sourceType",
           "repoUrl",
@@ -2520,7 +2520,7 @@
           },
           "multiSource": {
             "type": "boolean",
-            "description": "Whether the `Application` declares `spec.sources` (`T20.1`).\n\nA single-source `Application` omits the key entirely and `sources` below is empty, so its\npayload stays byte-identical to the `v1.1` one. It defaults to `false` when absent, which\ncovers both an older server's payload and that omitted-key case."
+            "description": "Whether the `Application` declares `spec.sources`.\n\nA single-source `Application` omits the key entirely and `sources` below is empty, so its\npayload stays byte-identical to the `v1.1` one. It defaults to `false` when absent, which\ncovers both an older server's payload and that omitted-key case."
           },
           "path": {
             "type": "string",
@@ -2543,7 +2543,7 @@
             "items": {
               "$ref": "#/components/schemas/SourceEntryView"
             },
-            "description": "Every declared source, in declaration order (`T20.1`).\n\n`source` above always describes the **rendered** source (the first entry that contributes\nmanifests), so a pre-`T20.1` client keeps working; this list is what carries the values\nrepository and its alias. Empty for a single-source `Application`."
+            "description": "Every declared source, in declaration order.\n\n`source` above always describes the **rendered** source (the first entry that contributes\nmanifests), so older single-source clients keep working; this list is what carries the values\nrepository and its alias. Empty for a single-source `Application`."
           },
           "tag": {
             "type": [
@@ -2618,7 +2618,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Resolved revision of every declared source, in declaration order (`T20.1`).\n\nEmpty for a single-source `Application`, whose one revision is `revision` above."
+            "description": "Resolved revision of every declared source, in declaration order.\n\nEmpty for a single-source `Application`, whose one revision is `revision` above."
           },
           "status": {
             "type": "string",
@@ -2628,7 +2628,7 @@
       },
       "SyncWindowGateView": {
         "type": "object",
-        "description": "The sync-window verdict for one `Application` right now (`T17.4`).\n\nThe UI needs this to explain a blocked `POST .../sync` *before* the operator clicks: a window is\na time-based refusal, and \"nothing happened\" is indistinguishable from a controller stall\notherwise. `manualOverride` says whether a manual sync would be honoured anyway\n(`manualSync: true` on every blocking window).\n\nA blocked manual sync is **deferred, not rejected**: the controller pauses the requested\noperation and runs it when the window lifts, without asking again (finding N-c), so the modal\ntells the operator *when* it will happen rather than to come back and click twice.",
+        "description": "The sync-window verdict for one `Application` right now.\n\nThe UI needs this to explain a blocked `POST .../sync` *before* the operator clicks: a window is\na time-based refusal, and \"nothing happened\" is indistinguishable from a controller stall\notherwise. `manualOverride` says whether a manual sync would be honoured anyway\n(`manualSync: true` on every blocking window).\n\nA blocked manual sync is **deferred, not rejected**: the controller pauses the requested\noperation and runs it when the window lifts, without asking again, so the modal\ntells the operator *when* it will happen rather than to come back and click twice.",
         "required": [
           "blocked",
           "message",

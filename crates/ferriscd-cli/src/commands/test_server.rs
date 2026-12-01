@@ -1,4 +1,18 @@
-//! A fake `ferriscd-server` for the CLI tests (`T14.5`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A fake `ferriscd-server` for the CLI tests.
 //!
 //! Unit tests inside the binary crate cannot spawn a cluster, so the client is pointed at a real
 //! `axum` listener on `127.0.0.1:0` that answers canned payloads and records every request. That
@@ -369,7 +383,7 @@ mod tests {
         }
     }
 
-    /// **`T14.5` verification (exit codes):** `app diff` exits `2` when there is drift and `0` when
+    /// **Verification (exit codes):** `app diff` exits `2` when there is drift and `0` when
     /// there is none — the CI contract.
     #[tokio::test]
     async fn app_diff_exits_two_for_drift_and_zero_when_in_sync() {
@@ -499,7 +513,7 @@ mod tests {
         assert_eq!(body, serde_json::json!({"id": 7}));
     }
 
-    /// `T17.4`: `ferriscd project list` renders each sync window with the state the server
+    /// `ferriscd project list` renders each sync window with the state the server
     /// evaluated it in — "blocked" is invisible otherwise.
     #[tokio::test]
     async fn project_list_shows_sync_windows_with_their_live_state() {
@@ -707,8 +721,8 @@ mod tests {
         }
     }
 
-    /// **`T14.5` verification (error handling + redaction):** a `401` tells the user to log in, a
-    /// `404` says the application is not there *or not visible* (`T14.4`), and neither message ever
+    /// **Verification (error handling + redaction):** a `401` tells the user to log in, a
+    /// `404` says the application is not there *or not visible*, and neither message ever
     /// carries the token.
     #[tokio::test]
     async fn a_refused_request_is_explained_without_leaking_the_token() {

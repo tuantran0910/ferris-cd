@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The edge-triggered observer: a [`StatusWriter`] decorator that decides *whether* to notify.
 //!
 //! # What "edge-triggered" means here
@@ -26,13 +40,13 @@
 //! Every gate's state is *bounded*: the edge table, the dedup LRU and the rate-limit table all evict,
 //! and [`NotificationObserver::forget_app`] drops a deleted `Application`'s entry immediately.
 //!
-//! # A suppressed event is retried, not lost (findings P19-M1 and R1-M7)
+//! # A suppressed event is retried, not lost
 //!
 //! The edge table is updated from a **snapshot** and committed only once a delivery was actually
 //! enqueued: an event that all three gates suppressed leaves the edge state where it was, so the next
 //! reconcile sees it again instead of believing it was announced. Malformed subscription annotations
 //! are reported once per `Application` (not once per 180 s requeue), and
-//! `--notifications-allowed-namespaces` decides which tenants may opt in at all (finding **R1-M6**): an
+//! `--notifications-allowed-namespaces` decides which tenants may opt in at all: an
 //! `Application` outside the allowlist is ignored before any state is touched.
 //!
 //! # What it never does
@@ -91,9 +105,9 @@ struct Observation {
     seq: u64,
 }
 
-/// The key a notification is deduplicated on (`T19.4`).
+/// The key a notification is deduplicated on.
 ///
-/// `revision` is *bounded* before it is stored (finding **R1-N7**): a Git revision is
+/// `revision` is *bounded* before it is stored: a Git revision is
 /// attacker-influenced text of unbounded length, and this key is rendered into the PagerDuty
 /// `dedup_key` body field and the `X-FerrisCD-Delivery` header, both of which receivers size-limit.
 /// Anything longer than [`MAX_DEDUP_REVISION_CHARS`] is replaced by `sha256:<hex>` — still
@@ -111,7 +125,7 @@ struct DedupKey {
 /// Longest revision kept verbatim in a deduplication key.
 const MAX_DEDUP_REVISION_CHARS: usize = 64;
 
-/// Bounds one revision for the deduplication key (finding **R1-N7**).
+/// Bounds one revision for the deduplication key.
 fn bounded_revision(revision: &str) -> String {
     if revision.chars().count() <= MAX_DEDUP_REVISION_CHARS {
         return revision.to_owned();
@@ -183,7 +197,7 @@ pub struct Notifier {
     max_tracked_apps: usize,
     rate_burst: u32,
     rate_window: Duration,
-    /// Tenants allowed to opt in through annotations (finding **R1-M6**); `None` means every namespace.
+    /// Tenants allowed to opt in through annotations; `None` means every namespace.
     allowed_namespaces: Option<Arc<Vec<String>>>,
     state: Arc<Mutex<ObserverState>>,
 }
@@ -248,7 +262,7 @@ impl Notifier {
         self
     }
 
-    /// Restricts which tenants may opt in at all (finding **R1-M6**).
+    /// Restricts which tenants may opt in at all.
     ///
     /// `None` keeps the historical behaviour (any namespace may subscribe); `Some(namespaces)`
     /// makes an `Application` outside the list completely inert — it is not even given edge state,
@@ -266,13 +280,13 @@ impl Notifier {
     }
 
     /// Number of `(application, annotation)` refusals already reported (bounded by
-    /// [`MAX_REPORTED_MALFORMED`], finding **R1-M7**).
+    /// [`MAX_REPORTED_MALFORMED`]).
     #[must_use]
     pub fn reported_malformed(&self) -> usize {
         lock_recover(&self.state).reported_malformed.len()
     }
 
-    /// Returns whether this notifier may act for an `Application` in `namespace` (finding **R1-M6**).
+    /// Returns whether this notifier may act for an `Application` in `namespace`.
     fn permits_namespace(&self, namespace: &str) -> bool {
         match self.allowed_namespaces.as_deref() {
             None => true,
@@ -341,7 +355,7 @@ impl Notifier {
                     name: name.clone(),
                     trigger,
                     generation,
-                    // Finding R1-N7: the dedup key is rendered into a PagerDuty body field and an HTTP
+                    // The dedup key is rendered into a PagerDuty body field and an HTTP
                     // header, so an unbounded revision is hashed rather than copied.
                     revision: revision.as_deref().map(bounded_revision),
                     health,
@@ -366,7 +380,7 @@ impl Notifier {
         let revision_changed = previous.revision != revision;
 
         // `on-sync-failed`: entering `Ready=False`. `Ready` is the always-update-status contract's
-        // failure signal (trap T3), and it is what the status writer persists for both a failed
+        // failure signal, and it is what the status writer persists for both a failed
         // apply and a failed render.
         if ready == Some(false) && (previous.ready != Some(false) || revision_changed) {
             push(annotations::TRIGGER_SYNC_FAILED);
@@ -399,7 +413,7 @@ impl Notifier {
 
     /// Applies the deduplication and rate-limit gates, then enqueues.
     ///
-    /// # When edge state is committed (finding P19-M1)
+    /// # When edge state is committed
     ///
     /// The new observation is computed against a **snapshot** of the previous one and is committed
     /// only when at least one delivery was actually enqueued. If every event of this write was
@@ -415,7 +429,7 @@ impl Notifier {
     fn dispatch(&self, app: &Application, status: &ApplicationStatus) -> ObservingOutcome {
         let namespace = app.namespace().unwrap_or_default();
         let name = app.name_any();
-        // Finding R1-M6: a tenant outside the allowlist is completely inert — no edge state, no dedup
+        // A tenant outside the allowlist is completely inert — no edge state, no dedup
         // entry, no rate-limit token, nothing queued.
         if !self.permits_namespace(&namespace) {
             return ObservingOutcome::Idle;
@@ -517,7 +531,7 @@ impl Notifier {
                         outcome = worse(outcome, ObservingOutcome::Queued);
                     }
                     Err(err) => {
-                        // Finding P19-M1: the token was only *reserved* for this delivery, so a full
+                        // The token was only *reserved* for this delivery, so a full
                         // queue gives it back. Consuming it here would let a single burst of 512
                         // dropped alerts empty the tenant's bucket and rate-limit the one real page
                         // that follows, which is the exact alert the budget exists to protect.
@@ -539,7 +553,7 @@ impl Notifier {
                 }
             }
         }
-        // Finding P19-M1: commit the edge state only if a delivery really went out; otherwise roll it
+        // Commit the edge state only if a delivery really went out; otherwise roll it
         // back (keeping the debounce timer) so the event can be retried and is never lost.
         self.commit_observation(&app_key, next, previous, enqueued);
         outcome
@@ -549,7 +563,7 @@ impl Notifier {
     ///
     /// `next` is committed when a delivery was enqueued (or when nothing could be suppressed);
     /// otherwise `previous` is restored, except for the `on-out-of-sync` debounce timer, which keeps
-    /// running (finding **P19-M1**). A delivery that never happened does not resurrect an `Application`
+    /// running. A delivery that never happened does not resurrect an `Application`
     /// that [`Self::forget_app`] dropped while the write was in flight.
     fn commit_observation(
         &self,
@@ -574,7 +588,7 @@ impl Notifier {
         state.observations.insert(app_key.clone(), committed);
     }
 
-    /// Reports each refused subscription annotation **once per `Application`** (finding **R1-M7**).
+    /// Reports each refused subscription annotation **once per `Application`**.
     ///
     /// The parser runs on every reconcile pass, so a warning at the parse site would repeat every
     /// 180 s forever for a typo nobody fixes and drown the log. The reported set is bounded
@@ -652,7 +666,7 @@ impl Notifier {
     /// *Reserves* one token from the `Application`'s bucket, refilling it first.
     ///
     /// The reservation is not a decision: the delivery still has to be queued, and
-    /// [`Self::refund_token`] gives the token back when it was not (finding **P19-M1**). Consume-first
+    /// [`Self::refund_token`] gives the token back when it was not. Consume-first
     /// plus refund is deliberate — a "peek then send then consume" shape would let two concurrent
     /// writes of the same `Application` both observe a token and both deliver, so the bucket would
     /// bound bursts only under a lock the sender does not hold anyway.
@@ -748,7 +762,7 @@ fn evict_oldest(state: &mut ObserverState) {
     state.buckets.remove(&oldest);
 }
 
-/// [`StatusWriter`] decorator that notifies after a status write landed (`T19.4`).
+/// [`StatusWriter`] decorator that notifies after a status write landed.
 pub struct NotificationObserver {
     inner: Arc<dyn StatusWriter>,
     notifier: Notifier,
@@ -803,11 +817,11 @@ impl StatusWriter for NotificationObserver {
     }
 }
 
-/// Spawns the delivery worker and returns the notifier that feeds it (`T19.4` wiring helper).
+/// Spawns the delivery worker and returns the notifier that feeds it (wiring helper).
 ///
 /// Separate from [`NotificationObserver`] so the decision (cheap, synchronous, unit-tested) and the
 /// delivery (I/O, retried, bounded) are independently testable. `allowed_namespaces` is the
-/// `--notifications-allowed-namespaces` tenant boundary (finding **R1-M6**); `None` keeps the
+/// `--notifications-allowed-namespaces` tenant boundary; `None` keeps the
 /// historical "any namespace may opt in" behaviour.
 pub fn spawn_worker(
     config: NotificationConfig,
@@ -1533,7 +1547,7 @@ mod tests {
         );
     }
 
-    /// **Finding P19-M1:** an event the token bucket suppressed leaves the edge state exactly where it
+    /// An event the token bucket suppressed leaves the edge state exactly where it
     /// was, so the next observation *retries* it instead of the failure being silently swallowed for
     /// the lifetime of the `Application` (with the edge committed first, "we already saw
     /// `Ready=False`" would be permanent state and the failure would never be announced).
@@ -1636,7 +1650,7 @@ mod tests {
         assert!(drain(&mut restarted_rx).is_empty());
     }
 
-    /// **Finding P19-M1 (queue-full half):** a notification dropped on a full queue is counted and
+    /// A notification dropped on a full queue is counted and
     /// logged, **not** recorded as delivered, so the same event is retried once the queue drains. A
     /// `try_send` failure must never cost the alert — and it must not cost a rate-limit token
     /// either: the bucket holds exactly two tokens here, so a drop that kept its token would make
@@ -1717,7 +1731,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-M6:** an `Application` outside `--notifications-allowed-namespaces` is completely
+    /// An `Application` outside `--notifications-allowed-namespaces` is completely
     /// inert — it is refused *before* any gate, so it creates no edge state, consumes no
     /// deduplication entry, spends no rate-limit token and its malformed annotations are not even
     /// reported. The allowlisted tenant is unaffected.
@@ -1847,7 +1861,7 @@ mod tests {
         assert_eq!(drain(&mut open_rx).len(), 1);
     }
 
-    /// **Finding R1-M7:** a malformed subscription annotation is reported **once per `Application`**,
+    /// A malformed subscription annotation is reported **once per `Application`**,
     /// not on every 180 s requeue (the parser runs on every pass, so a warning at the parse site
     /// would flood the log forever). The reported set is bounded, so a fleet that invents a fresh
     /// typo every pass cannot grow it without limit.
@@ -1931,7 +1945,7 @@ mod tests {
         );
     }
 
-    /// **Finding R1-N7:** the revision is *bounded* in the deduplication key. A Git revision is
+    /// The revision is *bounded* in the deduplication key. A Git revision is
     /// attacker-influenced text of unbounded length, and this key is rendered into the PagerDuty
     /// `dedup_key` body field and the `X-FerrisCD-Delivery` header, both of which receivers
     /// size-limit. Long revisions are replaced by a stable `sha256:<hex>`.

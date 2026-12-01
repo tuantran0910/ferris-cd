@@ -1,11 +1,25 @@
-//! Flat `{{key}}` template rendering for `ApplicationSet` (`T19.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Flat `{{key}}` template rendering for `ApplicationSet`.
 //!
 //! # Deliberately not a template language
 //!
 //! The renderer recognizes exactly one construct: `{{key}}`, where `key` is a literal lookup in the
 //! parameter map the generator produced. There are no loops, conditionals, functions, filters,
 //! pipelines, or expressions, so an `ApplicationSet` author cannot execute anything — the worst a
-//! typo can do is fail the pass. That is a hard requirement of the task (`T19.3` Trap Guard):
+//! typo can do is fail the pass. That is a hard requirement of the task:
 //! Argo's Go `text/template` is Turing-complete, and a fleet generator that can compute is a fleet
 //! generator that can be abused.
 //!

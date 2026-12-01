@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v0.9` control-plane API test: a signed GitHub push webhook really wakes the controller and
-//! the `Application` syncs the new commit (`T14.2` verification bullet: "live `kind` test proving
+//! the `Application` syncs the new commit (verification bullet: "live `kind` test proving
 //! push webhook triggers reconcile").
 //!
 //! # Safety gate
@@ -46,7 +60,7 @@
 //!   not observable from a local cluster: it would need a public endpoint and a GitHub App, which no
 //!   suite in this repository can own. The hermetic suite covers the negative cases (a tampered
 //!   body, another key, a replayed delivery id) instead.
-//! * **"`< 2 s`" end to end.** The roadmap's `T14.2` bullet says `<2s`, which is the *webhook budget*
+//! * **"`< 2 s`" end to end.** The roadmap's bullet says `<2s`, which is the *webhook budget*
 //!   — the 2 s per-repository debounce FerrisCD controls. The observable end-to-end time also
 //!   contains a `git` fetch of the pushed commit, a render, an SSA apply and a `/status` patch, which
 //!   depend on the machine and on `kind`'s API server. So the assertions are bounded budgets
@@ -93,7 +107,7 @@ const REFRESH_BUDGET: Duration = Duration::from_secs(30);
 /// A full pass over a local fixture repository: `git` fetch, render, SSA apply, `/status` patch.
 const SYNC_BUDGET: Duration = Duration::from_secs(180);
 
-/// `T14.2`: a signed GitHub push syncs the pushed commit, with no periodic requeue to hide behind.
+/// A signed GitHub push syncs the pushed commit, with no periodic requeue to hide behind.
 #[test]
 #[ignore = "requires a live kind cluster (make kind-up)"]
 fn a_signed_github_push_syncs_the_pushed_commit() {
@@ -124,7 +138,7 @@ fn a_signed_github_push_syncs_the_pushed_commit() {
     let (addr, stop, api, controller) = runtime.block_on(async {
         // `prepare` is the same constructor `ferriscd server` uses: one client, one `RepoCache`, one
         // renderer cache, one `ClusterManager`, one pipeline, shared by the reconcile loop and the
-        // API (finding C9).
+        // API.
         let options = RunOptions {
             namespace: Some(CONTROL_NAMESPACE.to_owned()),
             // The fixture is a local path, which the production URL policy rejects.
