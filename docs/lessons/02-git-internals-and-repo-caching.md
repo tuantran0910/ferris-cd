@@ -344,7 +344,7 @@ A worktree is untrusted input. Consider a repository whose `apps/base` tree cont
 120000 blob 3594e94c04db171e2767224db355f514b13715c5	apps/base/values.yaml
 ```
 
-Mode `120000` is a symlink. If that link points at `/var/run/secrets/kubernetes.io/serviceaccount/token`, then a Helm value file, a Kustomize included file, or any plugin that reads `values.yaml` exfiltrates the controller's cluster credentials — no exploit code required, just a manifest tree. This threat (originally tracked as finding **C7**) is documented in the [Architecture untrusted-repository safeguards](../ARCHITECTURE.md#5-reconciliation-pipeline--safety-guarantees) and [SECURITY.md](../../SECURITY.md#1-untrusted-repositories-oci-artifacts--manifest-rendering).
+Mode `120000` is a symlink. If that link points at `/var/run/secrets/kubernetes.io/serviceaccount/token`, then a Helm value file, a Kustomize included file, or any plugin that reads `values.yaml` exfiltrates the controller's cluster credentials — no exploit code required, just a manifest tree. This threat (originally tracked as finding **C7**) is documented in [ARCHITECTURE.md](../ARCHITECTURE.md#reconciliation-flow) and [SECURITY.md](../../SECURITY.md#untrusted-sources--rendering).
 
 ### 6.2 The defense
 

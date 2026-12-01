@@ -1,0 +1,285 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 620" width="1180" height="620" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">FerrisCD Overall Architecture</title>
+  <desc id="arch-desc">High-level architecture of FerrisCD showing Git and OCI sources, Web/CLI/Webhook clients, the single-binary Rust control plane with shared in-process caches, and target Kubernetes clusters with Server-Side Apply.</desc>
+
+  <defs>
+    <style>
+      text {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      }
+    </style>
+
+    <pattern id="dot-grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#162033" opacity="0.8"/>
+    </pattern>
+
+    <filter id="card-shadow" x="-6%" y="-6%" width="112%" height="116%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.35"/>
+    </filter>
+
+    <!-- Clip paths so top accent strips follow card corner radii cleanly -->
+    <clipPath id="clip-sources"><rect x="32" y="52" width="244" height="196" rx="12"/></clipPath>
+    <clipPath id="clip-clients"><rect x="32" y="316" width="244" height="252" rx="12"/></clipPath>
+    <clipPath id="clip-clusters"><rect x="904" y="52" width="244" height="252" rx="12"/></clipPath>
+    <clipPath id="clip-state"><rect x="904" y="346" width="244" height="222" rx="12"/></clipPath>
+
+    <marker id="arrow-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#64748B"/>
+    </marker>
+    <marker id="arrow-brand" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5 z" fill="#FF7657"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas Background -->
+  <rect x="0" y="0" width="1180" height="620" rx="16" fill="#0B1120"/>
+  <rect x="0" y="0" width="1180" height="620" rx="16" fill="url(#dot-grid)"/>
+  <rect x="0.75" y="0.75" width="1178.5" height="618.5" rx="15.5" fill="none" stroke="#334155" stroke-width="1.5" opacity="0.6"/>
+
+  <!-- Column Section Labels -->
+  <text x="32" y="34" font-size="11" font-weight="700" letter-spacing="1.2" fill="#94A3B8">SOURCES &amp; CLIENTS</text>
+  <text x="358" y="34" font-size="11" font-weight="700" letter-spacing="1.2" fill="#FF7657">CONTROL PLANE</text>
+  <text x="904" y="34" font-size="11" font-weight="700" letter-spacing="1.2" fill="#94A3B8">TARGET INFRASTRUCTURE</text>
+
+  <!-- ==================== LEFT COLUMN ==================== -->
+
+  <!-- Card 1: Declarative Sources -->
+  <g filter="url(#card-shadow)">
+    <rect x="32" y="52" width="244" height="196" rx="12" fill="#162238" stroke="#2B3B55" stroke-width="1.2"/>
+    <rect x="32" y="52" width="244" height="4" fill="#FBBF24" clip-path="url(#clip-sources)"/>
+    <!-- Git branch icon -->
+    <rect x="48" y="70" width="32" height="32" rx="8" fill="#2A200D" stroke="#6B4E16" stroke-width="1"/>
+    <circle cx="60" cy="80" r="2.6" fill="none" stroke="#FBBF24" stroke-width="1.8"/>
+    <circle cx="69" cy="80" r="2.6" fill="none" stroke="#FBBF24" stroke-width="1.8"/>
+    <circle cx="60" cy="92" r="2.6" fill="none" stroke="#FBBF24" stroke-width="1.8"/>
+    <path d="M60 83 v6 M69 83 c0 4 -9 3 -9 6" fill="none" stroke="#FBBF24" stroke-width="1.6"/>
+    <text x="90" y="84" font-size="14" font-weight="700" fill="#F8FAFC">Git &amp; OCI Sources</text>
+    <text x="90" y="100" font-size="11" fill="#94A3B8">Desired state repositories</text>
+    
+    <rect x="46" y="116" width="216" height="42" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="60" cy="137.0" r="4" fill="#FBBF24"/>
+    <text x="72" y="134" font-size="12" font-weight="600" fill="#F8FAFC">Git Repositories</text>
+    <text x="72" y="149" font-size="10.5" fill="#94A3B8">HTTPS · SSH known_hosts</text>
+    
+    <rect x="46" y="165" width="216" height="42" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="60" cy="186.0" r="4" fill="#FBBF24"/>
+    <text x="72" y="183" font-size="12" font-weight="600" fill="#F8FAFC">OCI Registries</text>
+    <text x="72" y="198" font-size="10.5" fill="#94A3B8">Digest-pinned · Tar-safe extract</text>
+    
+    <rect x="46" y="215" width="62" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="77.0" y="230.5" text-anchor="middle" font-size="11" font-weight="600" fill="#CBD5E1">YAML</text>
+    
+    <rect x="115" y="215" width="78" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="154.0" y="230.5" text-anchor="middle" font-size="11" font-weight="600" fill="#CBD5E1">Kustomize</text>
+    
+    <rect x="200" y="215" width="62" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="231.0" y="230.5" text-anchor="middle" font-size="11" font-weight="600" fill="#CBD5E1">Helm</text>
+  </g>
+
+  <!-- Card 2: Clients & Triggers -->
+  <g filter="url(#card-shadow)">
+    <rect x="32" y="316" width="244" height="252" rx="12" fill="#162238" stroke="#2B3B55" stroke-width="1.2"/>
+    <rect x="32" y="316" width="244" height="4" fill="#818CF8" clip-path="url(#clip-clients)"/>
+    <!-- Terminal/UI icon -->
+    <rect x="48" y="334" width="32" height="32" rx="8" fill="#1B1E42" stroke="#3F468A" stroke-width="1"/>
+    <rect x="55" y="342" width="18" height="16" rx="2.5" fill="none" stroke="#818CF8" stroke-width="1.6"/>
+    <path d="M59 347 l3 3 -3 3 M64 353 h5" fill="none" stroke="#818CF8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="90" y="348" font-size="14" font-weight="700" fill="#F8FAFC">Clients &amp; Triggers</text>
+    <text x="90" y="364" font-size="11" fill="#94A3B8">Operators &amp; CI automation</text>
+    
+    <rect x="46" y="382" width="216" height="48" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="60" cy="406.0" r="4" fill="#818CF8"/>
+    <text x="72" y="400" font-size="12" font-weight="600" fill="#F8FAFC">Web Dashboard</text>
+    <text x="72" y="415" font-size="10.5" fill="#94A3B8">React · Resource Graph · SSE</text>
+    
+    <rect x="46" y="440" width="216" height="48" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="60" cy="464.0" r="4" fill="#818CF8"/>
+    <text x="72" y="458" font-size="12" font-weight="600" fill="#F8FAFC">ferriscd CLI</text>
+    <text x="72" y="473" font-size="10.5" fill="#94A3B8">app · diff · sync · backup</text>
+    
+    <rect x="46" y="498" width="216" height="48" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="60" cy="522.0" r="4" fill="#818CF8"/>
+    <text x="72" y="516" font-size="12" font-weight="600" fill="#F8FAFC">Git Webhooks</text>
+    <text x="72" y="531" font-size="10.5" fill="#94A3B8">GitHub HMAC · GitLab Token</text>
+  </g>
+
+  <!-- ==================== CENTER HERO: SINGLE BINARY ==================== -->
+  <g filter="url(#card-shadow)">
+    <rect x="358" y="52" width="464" height="516" rx="16" fill="#111A2E" stroke="#8F3B2B" stroke-width="1.6" stroke-dasharray="6 4"/>
+  </g>
+
+  <!-- Control Plane Header Bar -->
+  <g transform="translate(376, 68) scale(0.45)">
+    <path fill="#FF7657" d="M8 22 22 8H50L58 16 50 24H28L20 32H8Z M8 40 21 35 28 29H41L48 36 41 43H23V51L15 59 8 52Z"/>
+  </g>
+  <text x="412" y="84" font-size="15" font-weight="700" fill="#F8FAFC">FerrisCD Control Plane</text>
+  <text x="412" y="99" font-size="11" fill="#94A3B8">Single Rust Binary · No Redis · No External DB</text>
+  
+    <rect x="674" y="72" width="130" height="24" rx="12" fill="#2D1815" stroke="#8F3B2B" stroke-width="1"/>
+    <text x="739.0" y="87.5" text-anchor="middle" font-size="11" font-weight="600" fill="#FF7657">Lease HA &amp; Sharding</text>
+
+  <!-- Inner Card A: Controller & GitOps Engine -->
+  <g filter="url(#card-shadow)">
+    <rect x="378" y="116" width="424" height="162" rx="12" fill="#162238" stroke="#8F3B2B" stroke-width="1.3"/>
+    <text x="396" y="141" font-size="14" font-weight="700" fill="#F8FAFC">Controller &amp; GitOps Engine</text>
+    <text x="396" y="158" font-size="11" fill="#94A3B8">Reconciles Application, AppProject &amp; ApplicationSet CRDs</text>
+
+    <!-- 4-step pipeline chips inside Engine -->
+    <rect x="396" y="174" width="90" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <text x="441" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="#F8FAFC">1. Render</text>
+    <text x="441" y="208" text-anchor="middle" font-size="9.5" fill="#94A3B8">Symlink Jail</text>
+
+    <path d="M488 196 h8" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-end)"/>
+
+    <rect x="498" y="174" width="90" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <text x="543" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="#F8FAFC">2. Policy</text>
+    <text x="543" y="208" text-anchor="middle" font-size="9.5" fill="#94A3B8">CEL / Rego</text>
+
+    <path d="M590 196 h8" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-end)"/>
+
+    <rect x="600" y="174" width="90" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <text x="645" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="#F8FAFC">3. SSA Diff</text>
+    <text x="645" y="208" text-anchor="middle" font-size="9.5" fill="#94A3B8">dryRun=All</text>
+
+    <path d="M692 196 h8" stroke="#64748B" stroke-width="1.5" marker-end="url(#arrow-end)"/>
+
+    <rect x="702" y="174" width="84" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <text x="744" y="193" text-anchor="middle" font-size="11" font-weight="700" fill="#F8FAFC">4. Sync</text>
+    <text x="744" y="208" text-anchor="middle" font-size="9.5" fill="#94A3B8">Waves &amp; Health</text>
+
+    
+    <rect x="396" y="234" width="118" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="455.0" y="249.5" text-anchor="middle" font-size="11" font-weight="600" fill="#CBD5E1">Sync Windows</text>
+    
+    <rect x="522" y="234" width="126" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="585.0" y="249.5" text-anchor="middle" font-size="11" font-weight="600" fill="#CBD5E1">Metric Gates</text>
+    
+    <rect x="656" y="234" width="130" height="24" rx="12" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+    <text x="721.0" y="249.5" text-anchor="middle" font-size="11" font-weight="600" fill="#CBD5E1">Safe Prune Rails</text>
+  </g>
+
+  <!-- Inner Card B: Shared In-Process Caches -->
+  <g filter="url(#card-shadow)">
+    <rect x="378" y="314" width="424" height="88" rx="12" fill="#162238" stroke="#1B5E4B" stroke-width="1.2"/>
+    <circle cx="398" cy="336" r="5" fill="#34D399"/>
+    <text x="411" y="340" font-size="13.5" font-weight="700" fill="#F8FAFC">In-Process Shared Caches</text>
+    <text x="786" y="340" text-anchor="end" font-size="11" fill="#94A3B8">Shared memory · Zero RPC</text>
+    
+    <rect x="396" y="360" width="88" height="24" rx="12" fill="#0B2922" stroke="#1B5E4B" stroke-width="1"/>
+    <text x="440.0" y="375.5" text-anchor="middle" font-size="11" font-weight="600" fill="#34D399">Repo / OCI</text>
+    
+    <rect x="492" y="360" width="96" height="24" rx="12" fill="#0B2922" stroke="#1B5E4B" stroke-width="1"/>
+    <text x="540.0" y="375.5" text-anchor="middle" font-size="11" font-weight="600" fill="#34D399">Render LRU</text>
+    
+    <rect x="596" y="360" width="92" height="24" rx="12" fill="#0B2922" stroke="#1B5E4B" stroke-width="1"/>
+    <text x="642.0" y="375.5" text-anchor="middle" font-size="11" font-weight="600" fill="#34D399">Discovery</text>
+    
+    <rect x="696" y="360" width="90" height="24" rx="12" fill="#0B2922" stroke="#1B5E4B" stroke-width="1"/>
+    <text x="741.0" y="375.5" text-anchor="middle" font-size="11" font-weight="600" fill="#34D399">Clusters</text>
+  </g>
+
+  <!-- Inner Card C: Embedded REST & SSE Server -->
+  <g filter="url(#card-shadow)">
+    <rect x="378" y="438" width="424" height="110" rx="12" fill="#162238" stroke="#1E5178" stroke-width="1.2"/>
+    <circle cx="398" cy="462" r="5" fill="#38BDF8"/>
+    <text x="411" y="466" font-size="13.5" font-weight="700" fill="#F8FAFC">Embedded REST API &amp; SSE Server</text>
+    <text x="396" y="485" font-size="11" fill="#94A3B8">Axum · OpenAPI 3.1 (:8080)  ·  Isolated Prometheus Metrics (:9090)</text>
+    
+    <rect x="396" y="504" width="134" height="24" rx="12" fill="#0C253A" stroke="#1E5178" stroke-width="1"/>
+    <text x="463.0" y="519.5" text-anchor="middle" font-size="11" font-weight="600" fill="#38BDF8">TokenReview / OIDC</text>
+    
+    <rect x="538" y="504" width="114" height="24" rx="12" fill="#0C253A" stroke="#1E5178" stroke-width="1"/>
+    <text x="595.0" y="519.5" text-anchor="middle" font-size="11" font-weight="600" fill="#38BDF8">Live RBAC</text>
+    
+    <rect x="660" y="504" width="126" height="24" rx="12" fill="#0C253A" stroke="#1E5178" stroke-width="1"/>
+    <text x="723.0" y="519.5" text-anchor="middle" font-size="11" font-weight="600" fill="#38BDF8">Secret Redaction</text>
+  </g>
+
+  <!-- Internal vertical connectors inside Control Plane -->
+  <path d="M590 280 v32" stroke="#64748B" stroke-width="1.7" marker-start="url(#arrow-end)" marker-end="url(#arrow-end)"/>
+  <path d="M590 404 v32" stroke="#64748B" stroke-width="1.7" marker-start="url(#arrow-end)" marker-end="url(#arrow-end)"/>
+  <rect x="600" y="287" width="128" height="18" rx="4" fill="#111A2E"/>
+  <text x="604" y="299" font-size="10" fill="#94A3B8">in-process cache read</text>
+  <rect x="600" y="411" width="136" height="18" rx="4" fill="#111A2E"/>
+  <text x="604" y="423" font-size="10" fill="#94A3B8">live diff &amp; graph queries</text>
+
+  <!-- ==================== RIGHT COLUMN ==================== -->
+
+  <!-- Card 3: Target Kubernetes Cluster(s) -->
+  <g filter="url(#card-shadow)">
+    <rect x="904" y="52" width="244" height="252" rx="12" fill="#162238" stroke="#2B3B55" stroke-width="1.2"/>
+    <rect x="904" y="52" width="244" height="4" fill="#38BDF8" clip-path="url(#clip-clusters)"/>
+    <!-- K8s hexagon icon -->
+    <rect x="920" y="70" width="32" height="32" rx="8" fill="#0C253A" stroke="#1E5178" stroke-width="1"/>
+    <polygon points="936,76 945,81 945,91 936,96 927,91 927,81" fill="none" stroke="#38BDF8" stroke-width="1.7"/>
+    <circle cx="936" cy="86" r="2.2" fill="#38BDF8"/>
+    <text x="962" y="84" font-size="14" font-weight="700" fill="#F8FAFC">Target Cluster(s)</text>
+    <text x="962" y="100" font-size="11" fill="#94A3B8">In-cluster &amp; remote</text>
+    
+    <rect x="918" y="118" width="216" height="48" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="932" cy="142.0" r="4" fill="#38BDF8"/>
+    <text x="944" y="136" font-size="12" font-weight="600" fill="#F8FAFC">Server-Side Apply</text>
+    <text x="944" y="151" font-size="10.5" fill="#94A3B8">Patch::Apply · force: false default</text>
+    
+    <rect x="918" y="176" width="216" height="48" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="932" cy="200.0" r="4" fill="#38BDF8"/>
+    <text x="944" y="194" font-size="12" font-weight="600" fill="#F8FAFC">SA Impersonation</text>
+    <text x="944" y="209" font-size="10.5" fill="#94A3B8">Per-tenant destination RBAC</text>
+    
+    <rect x="918" y="234" width="216" height="48" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="932" cy="258.0" r="4" fill="#38BDF8"/>
+    <text x="944" y="252" font-size="12" font-weight="600" fill="#F8FAFC">Opt-In DriftWatcher</text>
+    <text x="944" y="267" font-size="10.5" fill="#94A3B8">Label-scoped metadata watch</text>
+  </g>
+
+  <!-- Card 4: State & Observability -->
+  <g filter="url(#card-shadow)">
+    <rect x="904" y="346" width="244" height="222" rx="12" fill="#162238" stroke="#2B3B55" stroke-width="1.2"/>
+    <rect x="904" y="346" width="244" height="4" fill="#34D399" clip-path="url(#clip-state)"/>
+    <!-- Pulse icon -->
+    <rect x="920" y="364" width="32" height="32" rx="8" fill="#0B2922" stroke="#1B5E4B" stroke-width="1"/>
+    <path d="M926 381 h4 l3 -6 l4 12 l3 -6 h4" fill="none" stroke="#34D399" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="962" y="378" font-size="14" font-weight="700" fill="#F8FAFC">State &amp; Telemetry</text>
+    <text x="962" y="394" font-size="11" fill="#94A3B8">Durable status &amp; alerts</text>
+    
+    <rect x="918" y="412" width="216" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="932" cy="434.0" r="4" fill="#34D399"/>
+    <text x="944" y="430" font-size="12" font-weight="600" fill="#F8FAFC">Kubernetes etcd</text>
+    <text x="944" y="445" font-size="10.5" fill="#94A3B8">GKNN inventory · /status · history</text>
+    
+    <rect x="918" y="464" width="216" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="932" cy="486.0" r="4" fill="#34D399"/>
+    <text x="944" y="482" font-size="12" font-weight="600" fill="#F8FAFC">Metrics &amp; OTLP</text>
+    <text x="944" y="497" font-size="10.5" fill="#94A3B8">Prometheus · Traces · K8s Events</text>
+    
+    <rect x="918" y="516" width="216" height="44" rx="8" fill="#0F172A" stroke="#24324A" stroke-width="1"/>
+    <circle cx="932" cy="538.0" r="4" fill="#34D399"/>
+    <text x="944" y="534" font-size="12" font-weight="600" fill="#F8FAFC">Audit &amp; Alerts</text>
+    <text x="944" y="549" font-size="10.5" fill="#94A3B8">Compliance log · Slack / Webhook</text>
+  </g>
+
+  <!-- ==================== CROSS-COLUMN CONNECTORS ==================== -->
+
+  <!-- Sources -> Engine -->
+  <path d="M278 156 H374" fill="none" stroke="#FF7657" stroke-width="2" marker-end="url(#arrow-brand)"/>
+  <rect x="290" y="135" width="66" height="17" rx="4" fill="#0B1120"/>
+  <text x="323" y="147" text-anchor="middle" font-size="10" font-weight="600" fill="#FF7657">pull / verify</text>
+
+  <!-- Clients -> Embedded API -->
+  <path d="M278 492 H374" fill="none" stroke="#64748B" stroke-width="2" marker-end="url(#arrow-end)"/>
+  <rect x="288" y="471" width="70" height="17" rx="4" fill="#0B1120"/>
+  <text x="323" y="483" text-anchor="middle" font-size="10" font-weight="600" fill="#94A3B8">HTTPS / SSE</text>
+
+  <!-- Engine <-> Target Clusters -->
+  <path d="M806 184 H900" fill="none" stroke="#FF7657" stroke-width="2" marker-start="url(#arrow-brand)" marker-end="url(#arrow-brand)"/>
+  <rect x="822" y="163" width="66" height="17" rx="4" fill="#0B1120"/>
+  <text x="855" y="175" text-anchor="middle" font-size="10" font-weight="600" fill="#FF7657">SSA &amp; diff</text>
+
+  <!-- Control Plane -> State & Telemetry -->
+  <path d="M806 248 H856 V456 H900" fill="none" stroke="#64748B" stroke-width="1.8" stroke-linejoin="round" marker-end="url(#arrow-end)"/>
+  <rect x="820" y="341" width="72" height="18" rx="4" fill="#0B1120"/>
+  <text x="856" y="353" text-anchor="middle" font-size="10" font-weight="600" fill="#94A3B8">status / logs</text>
+
+  <!-- Footer micro-caption -->
+  <text x="590" y="598" text-anchor="middle" font-size="11" fill="#94A3B8">Declarative GitOps  ·  Memory-Safe Rust  ·  Server-Side Apply  ·  Zero External Database</text>
+</svg>

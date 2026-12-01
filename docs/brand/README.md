@@ -11,6 +11,8 @@ via an internal `prefers-color-scheme` rule (`#DC4A2B` light, `#FF7657` dark).
 | `ferriscd-social.png` | 1280×640 | GitHub "Social preview" image (Settings → General → Social preview). |
 | `dashboard-detail-dark.png` | 1440×1200 | README dark-mode Web Dashboard preview (Application detail & React Flow resource graph). |
 | `dashboard-detail-light.png` | 1440×1200 | README light-mode Web Dashboard preview (Application detail & React Flow resource graph). |
+| [`architecture-dark.svg`](architecture-dark.svg) | 1180×620 | Dark-mode overall system architecture diagram (`README.md` & `docs/ARCHITECTURE.md`). |
+| [`architecture-light.svg`](architecture-light.svg) | 1180×620 | Light-mode overall system architecture diagram (`README.md` & `docs/ARCHITECTURE.md`). |
 
 ## Where they are used
 

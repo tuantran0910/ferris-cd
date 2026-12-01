@@ -34,38 +34,21 @@ FerrisCD combines an Argo CD-grade operator experience (`Application`, `AppProje
 - **Unified Control Plane & UI:** Single-binary controller + in-process REST/OpenAPI 3.1/SSE API (`TokenReview`, OIDC PKCE/BFF, default-deny live RBAC, hardened webhooks), unified `ferriscd` CLI (including secret-free DR `backup export/restore`), and React Web Dashboard.
 - **Hardened Supply Chain:** Non-root UID `65532` read-only OCI images signed by digest (Cosign, CycloneDX SBOM, SLSA provenance), SHA-256 checksummed & SLSA-attested Helm chart, and default-deny `NetworkPolicy`.
 
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr/](docs/adr/) for the full reconciliation pipeline, safety invariants, and crate architecture.
+
 ---
 
 ## Architecture
 
 FerrisCD runs as a single-binary modular monolith so the controller and API server share repository, render, discovery, and cluster caches in memory without Redis or inter-service RPC.
 
-```mermaid
-flowchart TB
-    subgraph Clients["Clients & Triggers"]
-        UI["Web Dashboard"]
-        CLI["ferriscd CLI"]
-        Webhooks["Git Webhooks"]
-    end
-
-    subgraph ControlPlane["FerrisCD Control Plane (Single Binary)"]
-        API["REST API, OIDC/RBAC & SSE"]
-        Engine["Controller & GitOps Engine"]
-        Cache["In-Process Caches (Git/OCI, Render, Clusters)"]
-        API <--> Engine
-        Engine <--> Cache
-        API <--> Cache
-    end
-
-    Sources["Git & OCI Sources"]
-    Clusters["Target Kubernetes Cluster(s)"]
-
-    UI --> API
-    CLI --> API
-    Webhooks --> API
-    Sources --> Engine
-    Engine <--> Clusters
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/brand/architecture-light.svg">
+    <img src="docs/brand/architecture-dark.svg" alt="FerrisCD Overall Architecture" width="100%">
+  </picture>
+</p>
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr/](docs/adr/) for the full reconciliation pipeline, safety invariants, and crate architecture.
 

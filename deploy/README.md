@@ -1,4 +1,42 @@
-# FerrisCD deployment notes
+# FerrisCD Deployment & RBAC Reference
+
+Operator guide for CRDs, least-privilege RBAC, multi-tenancy impersonation, OIDC/SSO, HA, sharding, metrics, `ApplicationSet`, and the opt-in drift watcher.
+
+## Contents
+
+- [Prerequisites & Kubernetes Version Floor (`>= 1.29`)](#kubernetes-version-floor--129)
+- [Pre-Sync Policy Rules (`ferriscd-policies-cm` & OPA/Rego)](#pre-sync-policy-rules-configmapferriscd-policies-cm)
+- [Controller `ClusterRole` & Secret RBAC](#controller-clusterrole)
+- [Remote Clusters & Credential Secrets](#repository-credential-secrets--namespaced-never-cluster-wide)
+- [OIDC / SSO Sign-In (PKCE & BFF)](#oidc--sso-sign-in--optional-private-ca-secret)
+- [HA Leader Election & Sharding](#ha-lease-leader-election--opt-in)
+- [Prometheus Metrics, OTLP Tracing & Events](#prometheus-metrics--its-own-port-low-cardinality)
+- [`ApplicationSet` Controller & Opt-In Drift Watcher](#applicationset-controller--opt-in-namespaced-grants)
+- [Multi-Tenancy RBAC Matrix](#multi-tenancy-rbac-matrix)
+
+```mermaid
+flowchart LR
+    subgraph CP["ferriscd-system (Control Plane)"]
+        Ctrl["ferriscd Controller"]
+        Role["Namespaced Role: Secrets, Leases, ConfigMaps"]
+        Proj["AppProject CRs"]
+        Ctrl --> Role
+        Ctrl --> Proj
+    end
+
+    subgraph Tenant["Tenant Namespace (Opt-In)"]
+        App["Application CR (spec.serviceAccountName)"]
+    end
+
+    subgraph Dest["Destination Namespace / Cluster"]
+        SA["Impersonated Tenant ServiceAccount"]
+        Workloads["Managed Workloads (SSA)"]
+        SA --> Workloads
+    end
+
+    Ctrl -. "reads" .-> App
+    Ctrl -- "Impersonate-User" --> SA
+```
 
 This directory holds the manifests an operator applies **before** the controller can reconcile
 anything:
