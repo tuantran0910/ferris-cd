@@ -33,7 +33,7 @@ use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 #[openapi(
     info(
         title = "FerrisCD Control Plane API",
-        version = "0.1.0",
+        version = "1.0.0",
         description = "In-process REST API of the FerrisCD GitOps control plane (ADR-002). \
                        `GET .../diff` and `GET .../resources` are computed live from the same \
                        `RepoCache`, renderer cache, `ClusterManager` and SSA dry-run diff the \

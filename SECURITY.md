@@ -69,13 +69,13 @@ flowchart LR
 
 ## Verifying Release Artifacts
 
-Tagged releases (`vX.Y.Z`) built by [`.github/workflows/release.yml`](.github/workflows/release.yml) publish keyless Cosign signatures on immutable `sha256:` image digests, per-platform CycloneDX SBOM attestations, and SLSA Level 3 provenance for binaries, Helm `.tgz` archives, and images. All third-party GitHub Actions are pinned to 40-char commit SHAs.
+Tagged releases (`vX.Y.Z`) built by [`.github/workflows/release.yml`](.github/workflows/release.yml) publish keyless Cosign signatures on immutable `sha256:` digests for both OCI container images and the OCI Helm chart (`oci://ghcr.io/tuantran0910/ferris-cd/charts/ferriscd`), per-platform CycloneDX SBOM attestations, and SLSA Level 3 provenance for binaries, Helm `.tgz` archives, and images. All third-party GitHub Actions are pinned to 40-char commit SHAs.
 
 Always verify by **immutable `sha256:` digest**, never a mutable tag:
 
 ```bash
 IMAGE="ghcr.io/tuantran0910/ferris-cd"
-DIGEST="$(crane digest "${IMAGE}:1.1.0")"
+DIGEST="$(crane digest "${IMAGE}:1.0.0")"
 
 # 1. Verify Cosign signature on image digest
 cosign verify \
@@ -92,8 +92,8 @@ cosign verify-attestation \
   "${IMAGE}@${PLATFORM_DIGEST}"
 
 # 3. Verify SLSA Level 3 provenance (binary, Helm chart, or OCI image)
-gh attestation verify ferriscd-1.1.0-x86_64-unknown-linux-gnu.tar.gz --repo tuantran0910/ferris-cd
-gh attestation verify ferriscd-1.1.0.tgz --repo tuantran0910/ferris-cd
+gh attestation verify ferriscd-1.0.0-x86_64-unknown-linux-gnu.tar.gz --repo tuantran0910/ferris-cd
+gh attestation verify ferriscd-1.0.0.tgz --repo tuantran0910/ferris-cd
 gh attestation verify "oci://${IMAGE}@${DIGEST}" --repo tuantran0910/ferris-cd
 ```
 
@@ -102,9 +102,9 @@ Pin verified digests in production Helm values:
 ```yaml
 image:
   repository: ghcr.io/tuantran0910/ferris-cd
-  tag: "1.1.0@sha256:<verified-control-plane-digest>"
+  tag: "1.0.0@sha256:<verified-control-plane-digest>"
 web:
   image:
     repository: ghcr.io/tuantran0910/ferris-cd-web
-    tag: "1.1.0@sha256:<verified-web-digest>"
+    tag: "1.0.0@sha256:<verified-web-digest>"
 ```

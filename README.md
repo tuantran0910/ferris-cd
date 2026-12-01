@@ -32,7 +32,7 @@ FerrisCD combines an Argo CD-grade operator experience (`Application`, `AppProje
 - **Progressive Delivery & Policy Gates:** Sync waves & lifecycle hooks, pre-sync CEL (and optional OPA/Rego) policy gates, `AppProject` sync windows, Gateway API / Rollouts / Flagger health evaluators, and Prometheus metric gates with automated rollback.
 - **Multi-Tenancy & Fleet Scale:** `AppProject` isolation, Apps-in-any-namespace with `ServiceAccount` impersonation, `ApplicationSet` generators, opt-in near-real-time `DriftWatcher`, native `Lease` HA, and deterministic sharding.
 - **Unified Control Plane & UI:** Single-binary controller + in-process REST/OpenAPI 3.1/SSE API (`TokenReview`, OIDC PKCE/BFF, default-deny live RBAC, hardened webhooks), unified `ferriscd` CLI (including secret-free DR `backup export/restore`), and React Web Dashboard.
-- **Hardened Supply Chain:** Non-root UID `65532` read-only OCI images signed by digest (Cosign, CycloneDX SBOM, SLSA provenance), SHA-256 checksummed & SLSA-attested Helm chart, and default-deny `NetworkPolicy`.
+- **Hardened Supply Chain:** Non-root UID `65532` read-only OCI images and OCI Helm chart signed by digest (Cosign, CycloneDX SBOM, SLSA provenance), plus default-deny `NetworkPolicy`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr/](docs/adr/) for the full reconciliation pipeline, safety invariants, and crate architecture.
 
@@ -54,37 +54,71 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr/](docs/adr/) for 
 
 ---
 
-## Quick Start
+## Try It Out in 60 Seconds
 
-### Install with Helm
+Requires any Kubernetes `v1.29+` cluster (e.g., `kind`, `k3s`, `minikube`, or Docker Desktop) and `helm` + `kubectl`.
+
+**1. Install FerrisCD** (control plane, CRDs, `default` project, and an admin RBAC rule for the demo):
 
 ```bash
-# Single-replica (restricted PodSecurityStandard + default-deny NetworkPolicy)
-helm install ferriscd deploy/helm/ferriscd -n ferriscd-system --create-namespace
-
-# High Availability (2 replicas + Lease leader election + PDB + anti-affinity)
-helm install ferriscd deploy/helm/ferriscd \
+helm install ferriscd oci://ghcr.io/tuantran0910/ferris-cd/charts/ferriscd \
+  --version 1.0.0 \
   -n ferriscd-system --create-namespace \
-  -f deploy/helm/ferriscd/values-ha.yaml
+  --set 'rbacPolicy.rules[0].subject.kind=user' \
+  --set 'rbacPolicy.rules[0].subject.name=system:serviceaccount:ferriscd-system:ferriscd' \
+  --set 'rbacPolicy.rules[0].project=*' \
+  --set 'rbacPolicy.rules[0].actions[0]=admin' \
+  --wait
 ```
 
-### Install with Kustomize
+**2. Deploy a sample GitOps `Application`** straight from [`examples/basic`](examples/basic):
 
 ```bash
-kubectl apply --server-side -f deploy/crds/
-kubectl wait --for=condition=Established --timeout=60s \
-  crd/applications.ferriscd.io crd/appprojects.ferriscd.io crd/applicationsets.ferriscd.io
-kubectl apply -k deploy/manifests
+kubectl apply -f - <<'EOF'
+apiVersion: ferriscd.io/v1alpha1
+kind: Application
+metadata:
+  name: demo-app
+  namespace: ferriscd-system
+spec:
+  project: default
+  source:
+    git:
+      repoURL: https://github.com/tuantran0910/ferris-cd.git
+      targetRevision: main
+      path: examples/basic
+  destination:
+    cluster: in-cluster
+    namespace: ferriscd-demo
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: { createNamespace: true }
+EOF
 ```
 
-### Local Development (`kind`)
+**3. Watch it converge to `Synced` and `Healthy`:**
 
 ```bash
-make kind-up
-kubectl apply --server-side -f deploy/crds/
-kubectl apply -f deploy/manifests/namespace.yaml -f deploy/manifests/default-project.yaml
-cargo run --bin ferriscd -- server --namespace ferriscd-system --allow-local-repos
+kubectl -n ferriscd-system get applications -w
+# Verify the reconciled workloads in ferriscd-demo
+kubectl -n ferriscd-demo get pods,svc,cm
 ```
+
+*(Clean up anytime with `kubectl -n ferriscd-system delete app demo-app && kubectl delete ns ferriscd-demo && helm -n ferriscd-system uninstall ferriscd`.)*
+
+---
+
+## Install CLI & Production Deployments
+
+- **CLI binary** (Linux `x86_64`/`aarch64`, macOS `aarch64` on [GitHub Releases](https://github.com/tuantran0910/ferris-cd/releases)):
+  ```bash
+  curl -fsSLO https://github.com/tuantran0910/ferris-cd/releases/download/v1.0.0/ferriscd-1.0.0-aarch64-apple-darwin.tar.gz
+  tar -xzf ferriscd-1.0.0-aarch64-apple-darwin.tar.gz
+  ./ferriscd-1.0.0-aarch64-apple-darwin/ferriscd --version
+  ```
+- **Production HA (Helm):** pass `--set replicaCount=2 --set leaderElection.enabled=true --set podDisruptionBudget.enabled=true` (or `-f deploy/helm/ferriscd/values-ha.yaml`).
+- **Kustomize:** `kubectl apply --server-side -f deploy/crds/ && kubectl apply -k deploy/manifests`.
+- **Local dev (`kind`):** `make kind-up` and `cargo run --bin ferriscd -- server --namespace ferriscd-system --allow-local-repos`.
 
 For full RBAC configuration, OIDC/SSO setup, CLI workflows, and Web Dashboard local development, see [deploy/README.md](deploy/README.md), [apps/ferriscd-web/README.md](apps/ferriscd-web/README.md), and [docs/operations/RUNBOOK.md](docs/operations/RUNBOOK.md).
 

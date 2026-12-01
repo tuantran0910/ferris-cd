@@ -16,3 +16,6 @@ sources:
   - https://github.com/tuantran0910/ferris-cd
 maintainers:
   - name: FerrisCD Maintainers
+annotations:
+  org.opencontainers.image.source: https://github.com/tuantran0910/ferris-cd
+  org.opencontainers.image.licenses: Apache-2.0

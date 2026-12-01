@@ -213,11 +213,12 @@ jobs:
           if-no-files-found: error
 
   package-helm:
-    name: Package Helm Chart
+    name: Package & Publish Helm Chart
     needs: [metadata, verify]
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
       id-token: write
       attestations: write
     steps:
@@ -243,6 +244,62 @@ jobs:
             sha256sum ferriscd-*.tgz > "ferriscd-${VERSION}.tgz.sha256"
             cat "ferriscd-${VERSION}.tgz.sha256"
           )
+
+      - name: Log in to GitHub Container Registry
+        if: needs.metadata.outputs.should_push == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push Helm chart to GHCR OCI registry
+        id: push-helm
+        if: needs.metadata.outputs.should_push == 'true'
+        env:
+          VERSION: ${{ needs.metadata.outputs.version }}
+          REPO_LOWER: ${{ needs.metadata.outputs.repo_lower }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${GITHUB_TOKEN}" | helm registry login ghcr.io \
+            --username "${GITHUB_ACTOR}" \
+            --password-stdin
+          PUSH_OUT="$(helm push "dist/helm/ferriscd-${VERSION}.tgz" "oci://ghcr.io/${REPO_LOWER}/charts" 2>&1)"
+          printf '%s\n' "${PUSH_OUT}"
+          DIGEST="$(printf '%s\n' "${PUSH_OUT}" | awk '/^Digest:/ {print $2; exit}')"
+          if [[ "${DIGEST}" != sha256:* ]]; then
+            echo "ERROR: failed to parse OCI chart digest from helm push output" >&2
+            exit 1
+          fi
+          echo "digest=${DIGEST}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Cosign for keyless OIDC chart signing
+        if: needs.metadata.outputs.should_push == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Keyless sign OCI Helm chart strictly by immutable digest
+        if: needs.metadata.outputs.should_push == 'true'
+        env:
+          IMAGE_REF: ghcr.io/${{ needs.metadata.outputs.repo_lower }}/charts/ferriscd@${{ steps.push-helm.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [[ "${IMAGE_REF}" != *@sha256:* ]]; then
+            echo "ERROR: refusing to sign mutable tag; expected immutable @sha256: digest (${IMAGE_REF})" >&2
+            exit 1
+          fi
+          cosign sign --yes "${IMAGE_REF}"
+
+      - name: Verify keyless OCI Helm chart signature
+        if: needs.metadata.outputs.should_push == 'true'
+        env:
+          IMAGE_REF: ghcr.io/${{ needs.metadata.outputs.repo_lower }}/charts/ferriscd@${{ steps.push-helm.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign verify \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            --certificate-identity-regexp "^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@refs/(heads|tags)/" \
+            "${IMAGE_REF}"
 
       - name: Generate SLSA Level 3 build provenance attestation for Helm chart
         if: needs.metadata.outputs.is_tag == 'true'

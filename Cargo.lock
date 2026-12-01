@@ -853,7 +853,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "ferriscd-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -882,7 +882,7 @@ dependencies = [
 
 [[package]]
 name = "ferriscd-controller"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -918,7 +918,7 @@ dependencies = [
 
 [[package]]
 name = "ferriscd-crd"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "jiff",
  "k8s-openapi",
@@ -932,7 +932,7 @@ dependencies = [
 
 [[package]]
 name = "ferriscd-engine"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "dashmap",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "ferriscd-server"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
