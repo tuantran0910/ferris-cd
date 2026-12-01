@@ -69,7 +69,7 @@ flowchart LR
 
 ## Verifying Release Artifacts
 
-Tagged releases (`vX.Y.Z`) built by [`.github/workflows/release.yml`](.github/workflows/release.yml) publish keyless Cosign signatures on immutable `sha256:` image digests, per-platform CycloneDX SBOM attestations, and SLSA Level 3 provenance for binaries, Helm `.tgz` archives, and images. All third-party GitHub Actions are pinned to 40-char commit SHAs.
+Tagged releases (`vX.Y.Z`) built by [`.github/workflows/release.yml`](.github/workflows/release.yml) publish keyless Cosign signatures on immutable `sha256:` digests for both OCI container images and the OCI Helm chart (`oci://ghcr.io/tuantran0910/ferris-cd/charts/ferriscd`), per-platform CycloneDX SBOM attestations, and SLSA Level 3 provenance for binaries, Helm `.tgz` archives, and images. All third-party GitHub Actions are pinned to 40-char commit SHAs.
 
 Always verify by **immutable `sha256:` digest**, never a mutable tag:
 

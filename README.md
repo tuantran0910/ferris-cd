@@ -32,7 +32,7 @@ FerrisCD combines an Argo CD-grade operator experience (`Application`, `AppProje
 - **Progressive Delivery & Policy Gates:** Sync waves & lifecycle hooks, pre-sync CEL (and optional OPA/Rego) policy gates, `AppProject` sync windows, Gateway API / Rollouts / Flagger health evaluators, and Prometheus metric gates with automated rollback.
 - **Multi-Tenancy & Fleet Scale:** `AppProject` isolation, Apps-in-any-namespace with `ServiceAccount` impersonation, `ApplicationSet` generators, opt-in near-real-time `DriftWatcher`, native `Lease` HA, and deterministic sharding.
 - **Unified Control Plane & UI:** Single-binary controller + in-process REST/OpenAPI 3.1/SSE API (`TokenReview`, OIDC PKCE/BFF, default-deny live RBAC, hardened webhooks), unified `ferriscd` CLI (including secret-free DR `backup export/restore`), and React Web Dashboard.
-- **Hardened Supply Chain:** Non-root UID `65532` read-only OCI images signed by digest (Cosign, CycloneDX SBOM, SLSA provenance), SHA-256 checksummed & SLSA-attested Helm chart, and default-deny `NetworkPolicy`.
+- **Hardened Supply Chain:** Non-root UID `65532` read-only OCI images and OCI Helm chart signed by digest (Cosign, CycloneDX SBOM, SLSA provenance), plus default-deny `NetworkPolicy`.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/adr/](docs/adr/) for the full reconciliation pipeline, safety invariants, and crate architecture.
 
@@ -61,8 +61,8 @@ Requires any Kubernetes `v1.29+` cluster (e.g., `kind`, `k3s`, `minikube`, or Do
 **1. Install FerrisCD** (control plane, CRDs, `default` project, and an admin RBAC rule for the demo):
 
 ```bash
-helm install ferriscd \
-  https://github.com/tuantran0910/ferris-cd/releases/download/v1.0.0/ferriscd-1.0.0.tgz \
+helm install ferriscd oci://ghcr.io/tuantran0910/ferris-cd/charts/ferriscd \
+  --version 1.0.0 \
   -n ferriscd-system --create-namespace \
   --set 'rbacPolicy.rules[0].subject.kind=user' \
   --set 'rbacPolicy.rules[0].subject.name=system:serviceaccount:ferriscd-system:ferriscd' \

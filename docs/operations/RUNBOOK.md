@@ -18,16 +18,16 @@ Day-2 procedures for installing, upgrading, troubleshooting, and recovering Ferr
 
 ### Helm (Recommended)
 
-Install from the packaged [GitHub Release](https://github.com/tuantran0910/ferris-cd/releases) chart tarball (or replace the URL with local `deploy/helm/ferriscd` when installing from a clone):
+Install from the GHCR OCI Helm chart (or local `deploy/helm/ferriscd` when installing from a clone):
 
 ```bash
-CHART="https://github.com/tuantran0910/ferris-cd/releases/download/v1.0.0/ferriscd-1.0.0.tgz"
+CHART="oci://ghcr.io/tuantran0910/ferris-cd/charts/ferriscd"
 
 # Single-replica
-helm install ferriscd "${CHART}" -n ferriscd-system --create-namespace
+helm install ferriscd "${CHART}" --version 1.0.0 -n ferriscd-system --create-namespace
 
 # Production HA (2 replicas + Lease election + PDB + anti-affinity)
-helm install ferriscd "${CHART}" \
+helm install ferriscd "${CHART}" --version 1.0.0 \
   -n ferriscd-system --create-namespace \
   -f deploy/helm/ferriscd/values-ha.yaml \
   -f values-prod.yaml
