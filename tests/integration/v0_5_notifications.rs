@@ -1,4 +1,18 @@
-//! Live `v0.5` acceptance for event-driven notifications (`T19.4`, finding **P19-H1**).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live end-to-end acceptance for event-driven notifications.
 //!
 //! # What only a real cluster can prove
 //!
@@ -209,7 +223,7 @@ fn notifications_deliver_once_per_trigger_to_a_private_ca_receiver() {
     // ------------------------------------------------------------------
     let log_dir = tempfile::tempdir().expect("create the log directory");
     let log_path = log_dir.path().join("controller.log");
-    // Finding P19-M3: the controller's Git scratch root defaults to `<system temp dir>/ferriscd-repos`,
+    // The controller's Git scratch root defaults to `<system temp dir>/ferriscd-repos`,
     // which a test run would leave behind on the developer's machine forever. The process gets its
     // own `TMPDIR` *and* an explicit `--work-root` inside it, so the assertion below can prove both
     // that the flag was honoured and that nothing landed in the default location.
@@ -383,7 +397,7 @@ fn notifications_deliver_once_per_trigger_to_a_private_ca_receiver() {
         "the destination URL's query string must never reach the controller log: {logs}"
     );
 
-    // Finding P19-M3: the Git scratch root really is where `--work-root` pointed, and the default
+    // The Git scratch root really is where `--work-root` pointed, and the default
     // `<system temp dir>/ferriscd-repos` was never created by this run.
     assert!(
         work_root.join("ferriscd-repos").is_dir(),
@@ -1214,7 +1228,7 @@ impl ControllerProcess {
             "--metrics-addr",
             flags.metrics_addr,
             "--enable-notifications",
-            // Finding P19-M3: an explicit scratch root, so the run cannot leave
+            // An explicit scratch root, so the run cannot leave
             // `<system temp dir>/ferriscd-repos` behind on the host.
             "--work-root",
         ]);
@@ -1267,7 +1281,7 @@ struct Phase {
     controller: Option<ControllerProcess>,
     log: PathBuf,
     metrics_addr: SocketAddr,
-    /// The child's `TMPDIR` (finding P19-M3): the default scratch root would land inside it.
+    /// The child's `TMPDIR`: the default scratch root would land inside it.
     scratch: tempfile::TempDir,
     /// The `--work-root` the child was given.
     work_root: PathBuf,
@@ -1297,7 +1311,7 @@ impl Phase {
         std::fs::read_to_string(&self.log).expect("the controller log must be readable")
     }
 
-    /// Finding P19-M3: the run's Git scratch root is the one `--work-root` named, and the default
+    /// The run's Git scratch root is the one `--work-root` named, and the default
     /// `<system temp dir>/ferriscd-repos` was never created inside the child's own `TMPDIR`.
     fn assert_no_scratch_leftover(&self) {
         assert!(

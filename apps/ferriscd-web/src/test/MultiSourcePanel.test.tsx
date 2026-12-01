@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -25,7 +39,7 @@ function sourceCard(app: ApplicationSummary): HTMLElement {
   return screen.getByTestId("source-card");
 }
 
-describe("SourcePanel multi-source (T20.1)", () => {
+describe("SourcePanel multi-source", () => {
   it("badges the application as multi-source and names every declared source", () => {
     const card = sourceCard(sampleMultiSourceApp);
 
@@ -138,7 +152,7 @@ describe("SourcePanel multi-source (T20.1)", () => {
   });
 
   it("shows no per-source block for a multi-source app that has never synced", () => {
-    // `T20.1` finding N2: the block is gated on the revision data, not on the
+    // The block is gated on the revision data, not on the
     // multi-source badge. An unsynced multi-source application still renders the
     // badge and the declared sources, but an empty `Source Revisions` heading
     // would read as a controller bug.

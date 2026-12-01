@@ -1,4 +1,18 @@
-//! Rate-limited Kubernetes Events on `Application` resources (`T15.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Rate-limited Kubernetes Events on `Application` resources.
 //!
 //! # Why deduplication sits **in front of** `kube::runtime::events::Recorder`
 //!
@@ -8,7 +22,7 @@
 //! still hammer the API server and `etcd` on every retry.
 //!
 //! [`EventRecorder`] sits **in front of** [`EventPublisher`] (which wraps `Recorder` in
-//! production) and enforces the `T15.2` trap guard before any API call is attempted:
+//! production) and enforces deduplication and redaction invariants before any API call is attempted:
 //!
 //! * Identical consecutive `Warning` reasons for the same `(app_namespace, app_name)` are
 //!   suppressed within a configurable window (default [`DEFAULT_WARNING_DEDUP_WINDOW`] = 5 min).
@@ -393,7 +407,7 @@ struct DedupState {
     next_seq: u64,
 }
 
-/// Rate-limited, deduplicating Kubernetes Event recorder (`T15.2`).
+/// Rate-limited, deduplicating Kubernetes Event recorder.
 ///
 /// Cheap to clone (`Arc` inside) so the controller loop shares one deduplication table across all
 /// concurrent reconciles.
@@ -735,7 +749,7 @@ mod tests {
         application
     }
 
-    /// **`T15.2` Trap Guard:** repeated identical `Warning SyncFailed` for the same app within 5
+    /// **Invariant:** repeated identical `Warning SyncFailed` for the same app within 5
     /// minutes emits only **1** event (zero spam); advancing the fake clock past 5 minutes emits
     /// again — with zero `tokio::time::sleep`.
     #[tokio::test]
@@ -1052,7 +1066,7 @@ mod tests {
         assert_eq!(event.action.chars().count(), MAX_EVENT_ACTION_CHARS);
     }
 
-    /// Live `kind` verification for `T15.2` (requires a `kind-*` cluster with CRDs installed).
+    /// Live `kind` verification for (requires a `kind-*` cluster with CRDs installed).
     #[tokio::test]
     #[ignore = "requires a live kind cluster (asserts kind-* context)"]
     async fn live_kind_publishes_rate_limited_events_on_application() {

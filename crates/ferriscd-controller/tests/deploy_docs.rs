@@ -1,12 +1,26 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Guards for the operator-facing documentation in `deploy/README.md`.
 //!
 //! The README is the only place an operator reads the RBAC they must grant *before* turning
 //! multi-tenancy on, so a regression there is a security regression that no other test would
-//! catch: the Phase 12 review found the sample `ClusterRole` shipping
+//! catch: a sample `ClusterRole` shipping
 //! `apiGroups: ["*"], resources: ["*"]`, which grants `secrets` **cluster-wide** and directly
-//! contradicts the namespaced-`Role` rule the same document states, and the Phase 20 review found
-//! the policy section redefining `ClusterRole/ferriscd-controller` (which `kubectl apply` *replaces*
-//! rather than extends). These tests parse the YAML samples in that file, so the documentation cannot
+//! contradicts the namespaced-`Role` rule the same document states, and redefining
+//! `ClusterRole/ferriscd-controller` in another section would cause `kubectl apply` to *replace*
+//! rather than extend it. These tests parse the YAML samples in that file, so the documentation cannot
 //! drift back into either shape, and pin the operational notes (the tenant-finalizer wedge and its
 //! `force-delete` escape hatch).
 
@@ -121,11 +135,11 @@ fn rbac_identities() -> Vec<RbacIdentity> {
     identities
 }
 
-/// **Finding H1:** every documented RBAC object must be a *distinct* object, and the policy
+/// Every documented RBAC object must be a *distinct* object, and the policy
 /// `ConfigMap` must be granted by a namespaced `Role` — never by redefining `ferriscd-controller`.
 ///
-/// The Phase 20 review found the policy section shipping a second
-/// `ClusterRole/metadata.name: ferriscd-controller` with a single `configmaps: get` rule. Applying
+/// Shipping a second `ClusterRole/metadata.name: ferriscd-controller` with a single
+/// `configmaps: get` rule is dangerous: applying
 /// that document does not merge with the controller's existing `ClusterRole`: it **replaces** it,
 /// silently dropping the Application, AppProject, events and workload verbs the rest of this document
 /// requires. A `ClusterRole` rule is also cluster-wide by construction, so a `configmaps` `get` there
@@ -202,8 +216,8 @@ fn documented_rbac_objects_are_distinct_and_the_policy_grant_is_namespaced() {
     );
 }
 
-/// **Finding M1:** the documented sample must never grant every GroupKind — that includes
-/// `secrets`, i.e. cluster-wide secret reads, which `T12.4` deliberately forbids.
+/// The documented sample must never grant every GroupKind — that includes
+/// `secrets`, i.e. cluster-wide secret reads, which deliberately forbids.
 #[test]
 fn the_documented_rbac_never_grants_cluster_wide_wildcards() {
     let documents = rbac_documents();
@@ -222,7 +236,7 @@ fn the_documented_rbac_never_grants_cluster_wide_wildcards() {
     }
 }
 
-/// **Finding M1 (the `secrets` half):** no `ClusterRole` sample may include `secrets`; the only
+/// No `ClusterRole` sample may include `secrets`; the only
 /// documented `secrets` grant is the namespaced `Role`.
 #[test]
 fn no_cluster_role_sample_grants_secrets() {
@@ -261,8 +275,8 @@ fn repository_credentials_are_documented_as_namespaced_only() {
     }
 }
 
-/// **`T13.1`/`T13.2`:** the remote-cluster and HA RBAC must be documented as namespaced grants, and
-/// the trap guards (TLS verification, the reserved `in-cluster` name, the finalizer escape hatch)
+/// The remote-cluster and HA RBAC must be documented as namespaced grants, and
+/// the safety invariants (TLS verification, the reserved `in-cluster` name, the finalizer escape hatch)
 /// must be stated where an operator reads them.
 #[test]
 fn the_remote_cluster_and_ha_rbac_is_documented_as_namespaced() {
@@ -285,7 +299,7 @@ fn the_remote_cluster_and_ha_rbac_is_documented_as_namespaced() {
     // `no_cluster_role_sample_grants_secrets` test above already proves it is not a `ClusterRole`
     // rule). Filtering by name matters: the repository-credentials `Role` also grants `secrets`
     // (for `ferriscd.io/secret-type=repository`), so a kind-only match would let the cluster
-    // registry's grant vanish from the documentation while this test still passed (finding M9).
+    // registry's grant vanish from the documentation while this test still passed.
     let documents = rbac_documents();
     let registry = documents.iter().find(|(kind, name, rules)| {
         kind == "Role"
@@ -305,7 +319,7 @@ fn the_remote_cluster_and_ha_rbac_is_documented_as_namespaced() {
     );
 }
 
-/// **Finding M4:** the tenant finalizer wedge and the `force-delete` escape hatch must be
+/// The tenant finalizer wedge and the `force-delete` escape hatch must be
 /// documented for operators, not only in a code comment.
 #[test]
 fn the_tenant_finalizer_wedge_and_its_escape_hatch_are_documented() {
@@ -328,9 +342,9 @@ fn the_tenant_finalizer_wedge_and_its_escape_hatch_are_documented() {
     );
 }
 
-/// **`T13.3`:** the sharding flags, the per-shard `Lease` naming and the refusals that make
+/// The sharding flags, the per-shard `Lease` naming and the refusals that make
 /// "sharding plus one shared leader" unconfigurable must be documented where an operator reads them
-/// — the same place the `T13.2` lease notes live — and the `leases` grant must not be duplicated:
+/// — the same place the lease notes live — and the `leases` grant must not be duplicated:
 /// every per-shard `Lease` is namespaced, so the existing `Role` covers them.
 #[test]
 fn the_sharding_flags_and_per_shard_leases_are_documented() {
@@ -355,8 +369,8 @@ fn the_sharding_flags_and_per_shard_leases_are_documented() {
     );
 }
 
-/// **`T15.1`:** the metrics listener is a documented, separate port with an env fallback, and the
-/// cardinality trap guard is stated where an operator (or a future contributor) reads it — the eleven
+/// The metrics listener is a documented, separate port with an env fallback, and the
+/// cardinality invariant is stated where an operator (or a future contributor) reads it — the eleven
 /// families must all be listed, or a dashboard is built against metrics nothing exports.
 #[test]
 fn the_metrics_listener_and_its_cardinality_contract_are_documented() {
@@ -385,7 +399,7 @@ fn the_metrics_listener_and_its_cardinality_contract_are_documented() {
     for forbidden in ["commit_sha", "error_message", "resource name"] {
         assert!(
             README.contains(forbidden),
-            "the trap guard must name {forbidden:?}: an operator has to be told why the label is \
+            "the cardinality docs must name {forbidden:?}: an operator has to be told why the label is \
              absent, not left to add it"
         );
     }
@@ -396,7 +410,7 @@ fn the_metrics_listener_and_its_cardinality_contract_are_documented() {
     );
 }
 
-/// **`T20.2` finding N-A:** the documented policy sample must pair each `expression` with a
+/// The documented policy sample must pair each `expression` with a
 /// `matchKinds` list of the **same shape**.
 ///
 /// `object` is the matched resource, so `object.spec.template.spec.containers` is meaningless for a
@@ -409,7 +423,7 @@ fn the_metrics_listener_and_its_cardinality_contract_are_documented() {
 fn the_policy_sample_pairs_each_expression_with_matching_kinds() {
     // These are literal substring matches on the **dotted** spelling (`object.spec.containers`), so
     // the guard is bound to that spelling: a sample that wrote `object["spec"]["containers"]` or
-    // `object.spec["containers"]` would evade it (finding N1). Widening it to a parse of the path
+    // `object.spec["containers"]` would evade it. Widening it to a parse of the path
     // would be a second CEL front end in a docs test, so the guard is deliberately narrow and this
     // note is the trade-off — keep samples in dotted form.
     const WORKLOAD_PATH: &str = "object.spec.template.spec.";
@@ -483,12 +497,12 @@ fn the_policy_sample_pairs_each_expression_with_matching_kinds() {
         "the README must document at least one `ConfigMap/ferriscd-policies-cm` rule sample"
     );
 
-    // The trap guard itself is part of the contract: a missing field is a blocking error.
+    // Fail-closed evaluation is part of the contract: a missing field is a blocking error.
     assert!(
         README.contains("fails to evaluate"),
         "the policy section must warn that a path the matched kind does not carry fails to evaluate"
     );
-    // ... and it is stated with **one** phrasing (finding N2) — in the annotated sample and in the
+    // ... and it is stated with **one** phrasing — in the annotated sample and in the
     // behaviour table row an operator skims — so the two cannot drift apart or be satisfied by a
     // half-edit of the sentence.
     assert!(
@@ -535,8 +549,8 @@ fn otlp_tracing_and_kubernetes_events_rbac_are_documented() {
     );
 }
 
-/// **`T18.1`:** the ownership-label opt-in, its env fallback and the two labels it stamps must be
-/// documented where an operator decides to turn it on — including the immutability trap guard, so
+/// The ownership-label opt-in, its env fallback and the two labels it stamps must be
+/// documented where an operator decides to turn it on — including the immutability invariant, so
 /// nobody "improves" the stamp by writing into `spec.selector.matchLabels`.
 #[test]
 fn the_ownership_labels_and_their_trap_guard_are_documented() {
@@ -564,7 +578,7 @@ fn the_ownership_labels_and_their_trap_guard_are_documented() {
 }
 
 // ---------------------------------------------------------------------------
-// `T19.3`: the shipped RBAC for the opt-in `ApplicationSet` controller
+// The shipped RBAC for the opt-in `ApplicationSet` controller
 // ---------------------------------------------------------------------------
 
 const MANIFEST_RBAC: &str = include_str!(concat!(
@@ -617,7 +631,7 @@ fn grants(rule: &Value, resource: &str, verb: &str) -> bool {
     contains(rule, "resources", resource) && contains(rule, "verbs", verb)
 }
 
-/// **Finding H1:** the shipped manifest is the least-privilege default — the `ApplicationSet`
+/// The shipped manifest is the least-privilege default — the `ApplicationSet`
 /// controller is opt-in, so nothing it needs may be granted until an operator asks for it, and the
 /// opt-in block must document the verbs the code actually uses.
 #[test]
@@ -672,7 +686,7 @@ fn the_shipped_manifest_documents_but_does_not_grant_the_applicationset_rbac() {
     );
 }
 
-/// **Finding M-c:** the opt-in `ApplicationSet` prune (`spec.syncPolicy.prune: true`, or
+/// **C:** the opt-in `ApplicationSet` prune (`spec.syncPolicy.prune: true`, or
 /// `preserveResourcesOnDeletion: false`) is the only path that deletes generated `Application`s, so
 /// `delete` must be a second, separately documented opt-in — never part of the default grant.
 #[test]
@@ -745,7 +759,7 @@ fn the_applicationset_prune_grant_is_a_documented_separate_opt_in() {
     }
 }
 
-/// **Finding H1 (Helm half):** the chart must keep the grants behind a value that defaults to
+/// The chart must keep the grants behind a value that defaults to
 /// `false`, and the flag the controller reads must be nameable from `values.yaml`.
 #[test]
 fn the_helm_chart_gates_the_applicationset_rbac_behind_a_default_off_value() {
@@ -799,7 +813,7 @@ fn the_helm_chart_gates_the_applicationset_rbac_behind_a_default_off_value() {
     );
 }
 
-/// **Finding H1 (docs half):** the operator-facing README must carry the same grants, the
+/// The operator-facing README must carry the same grants, the
 /// `in-cluster` exclusion, the non-destructive default, and the disabling caveat.
 #[test]
 fn the_applicationset_controller_grants_and_caveats_are_documented() {
@@ -847,7 +861,7 @@ fn the_applicationset_controller_grants_and_caveats_are_documented() {
     );
 }
 
-/// **`T18.2`:** the opt-in drift watcher's operator surface — the kind allow-list, the `403`
+/// The opt-in drift watcher's operator surface — the kind allow-list, the `403`
 /// fallback contract, the metadata-only/label-scoped wire shape and the four metric families — must
 /// be documented where an operator turns it on and grants its RBAC.
 ///

@@ -1,11 +1,25 @@
-//! Runtime resource health (`T09.3`): `Pod`, `Job`, `Service`, `Ingress`, `PersistentVolumeClaim`.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Runtime resource health: `Pod`, `Job`, `Service`, `Ingress`, `PersistentVolumeClaim`.
 //!
 //! Three traps live here:
 //!
 //! * **A `Job` retry is not a failure.** A `Job` with `backoffLimit: 6` reports `status.failed: 1`
 //!   while it is still retrying inside its own budget. Only `conditions[type=Failed, status=True]`
 //!   means the `Job` gave up; treating `status.failed > 0` as `Degraded` fails a sync wave that a
-//!   `PreSync` migration would have completed seconds later (`T09.3` trap guard).
+//!   `PreSync` migration would have completed seconds later.
 //! * **`ImagePullBackOff`/`CrashLoopBackOff` are `Degraded`, not `Progressing`.** The pod is
 //!   `Running`/`Pending` with a container that will *never* start without a human changing the
 //!   image or the config, so reporting "still converging" hides the failure behind an infinite
@@ -32,7 +46,7 @@ use super::{HealthConfig, HealthEvaluator, ResourceHealth};
 /// local-only `Service` while every other `LoadBalancer` keeps the production default.
 pub const LOAD_BALANCER_HEALTH_ANNOTATION: &str = "ferriscd.io/load-balancer-health";
 
-/// Container waiting reasons that will never resolve without a human (`T09.3`).
+/// Container waiting reasons that will never resolve without a human.
 pub const FATAL_WAITING_REASONS: [&str; 4] = [
     "CrashLoopBackOff",
     "ImagePullBackOff",
@@ -72,7 +86,7 @@ impl LoadBalancerPolicy {
     }
 }
 
-/// `Pod` health (`T09.3`).
+/// `Pod` health.
 #[derive(Debug, Clone, Copy)]
 pub struct PodHealth;
 
@@ -161,7 +175,7 @@ fn describe(reason: &str, message: &str) -> String {
     }
 }
 
-/// `Job` health (`T09.3`).
+/// `Job` health.
 #[derive(Debug, Clone, Copy)]
 pub struct JobHealth;
 
@@ -200,7 +214,7 @@ pub fn job(object: &DynamicObject) -> ResourceHealth {
     ))
 }
 
-/// `Service` health (`T09.3`).
+/// `Service` health.
 #[derive(Debug, Clone, Copy)]
 pub struct ServiceHealth;
 
@@ -250,7 +264,7 @@ fn annotation_policy(object: &DynamicObject) -> Option<LoadBalancerPolicy> {
     LoadBalancerPolicy::parse(raw)
 }
 
-/// `Ingress` health (`T09.3`).
+/// `Ingress` health.
 ///
 /// An `Ingress` has no condition type FerrisCD can trust: `status.loadBalancer.ingress` is
 /// controller-specific, and an `Ingress` pointing at a dead `Service` is still accepted by the API
@@ -266,7 +280,7 @@ impl HealthEvaluator for IngressHealth {
     }
 }
 
-/// `PersistentVolumeClaim` health (`T09.3`).
+/// `PersistentVolumeClaim` health.
 #[derive(Debug, Clone, Copy)]
 pub struct PersistentVolumeClaimHealth;
 
@@ -468,7 +482,7 @@ mod tests {
         );
     }
 
-    /// `T09.3` trap guard: a retrying `Job` is `Progressing`, never `Degraded`.
+    /// A retrying `Job` is `Progressing`, never `Degraded`.
     #[test]
     fn a_retrying_job_with_status_failed_is_progressing() {
         let retrying = job_fixture(

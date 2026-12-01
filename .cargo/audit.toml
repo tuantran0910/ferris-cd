@@ -1,4 +1,4 @@
-# Cargo Audit configuration for FerrisCD (`T17.5`).
+# Cargo Audit configuration for FerrisCD.
 #
 # Kept strictly in sync with `deny.toml`. Every ignored advisory MUST carry a documented
 # technical justification and expiry date.

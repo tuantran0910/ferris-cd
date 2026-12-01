@@ -1,9 +1,10 @@
-# FerrisCD Production Operations Runbook (`v1.0`)
+# FerrisCD Production Operations Runbook
 
-> Actionable Day-2 procedures verified against the `v1.0` `ferriscd` binary, Helm chart
+> Actionable Day-2 procedures verified against the `ferriscd` binary, Helm chart
 > ([`deploy/helm/ferriscd/`](../../deploy/helm/ferriscd/)), Kustomize overlay
 > ([`deploy/manifests/`](../../deploy/manifests/)), CRDs (`applications.ferriscd.io`,
-> `appprojects.ferriscd.io`), and Prometheus metrics listener (`:9090/metrics`).
+> `appprojects.ferriscd.io`, `applicationsets.ferriscd.io`), and Prometheus metrics listener
+> (`:9090/metrics`).
 >
 > **Safety first:** Before running any command below against a cluster, verify your `kubectl`
 > context (`kubectl config current-context`) and namespace (`-n ferriscd-system`).
@@ -53,7 +54,7 @@ On a brand-new cluster, apply the CRDs first so `appprojects.ferriscd.io` establ
 ```bash
 kubectl apply --server-side -f deploy/crds/
 kubectl wait --for=condition=Established --timeout=60s \
-  crd/applications.ferriscd.io crd/appprojects.ferriscd.io
+  crd/applications.ferriscd.io crd/appprojects.ferriscd.io crd/applicationsets.ferriscd.io
 kubectl apply -k deploy/manifests
 ```
 
@@ -429,7 +430,7 @@ Checklist when `ferriscd login` or API calls return `401`:
 
 `ferriscd server` loads project-scoped RBAC from `ConfigMap/ferriscd-rbac-cm` (key `policy.yaml`)
 in the control-plane namespace (default-deny: `rules: []`) and watches it live via a namespaced
-`ConfigMap` watch (`T17.1`), so updates apply automatically without restarting pods:
+`ConfigMap` watch, so updates apply automatically without restarting pods:
 
 - **Valid update:** Atomically swaps the active policy snapshot and increments
   `ferriscd_rbac_reload_total{outcome="ok"}`.
@@ -519,8 +520,8 @@ Deliberate exclusions:
   half-deleted object is not DR material.
 * **Labelled `Secret`s outside `--control-plane-namespace`.** The inventory is not "every labelled
   `Secret` in the cluster", because FerrisCD does not read credentials from anywhere else: Git
-  credentials (`T12.4`), cluster registrations (`T13.1`), the OIDC `Secret` (`T19.1`) and
-  notification channels (`T19.4`) are each read through a *namespaced* `Api<Secret>` in the
+  credentials, cluster registrations, the OIDC `Secret` and
+  notification channels are each read through a *namespaced* `Api<Secret>` in the
   controller's `--namespace`, and the shipped RBAC is a namespaced `Role` — a `Secret` a team creates
   in its own namespace is invisible to the controller by design, so it can never be a credential a
   restored control plane needs. Recording it would invent a restore dependency (and fail a restore
@@ -620,7 +621,7 @@ ferriscd backup restore payments-dr.yaml
   re-creates anything.
 * **Conflict policy.** `--on-conflict=abort` (default) stops at the first `409` field-ownership
   conflict and names the object; `--on-conflict=skip` reports it and continues with the rest of the
-  bundle. A restore **never** forces (`force: false`, the `AGENTS.md` SSA default): a field another
+  bundle. A restore **never** forces (`force: false`, matching FerrisCD's safe SSA default): a field another
   manager owns is resolved there — re-apply from its source of truth (Git/Helm), delete the object
   first, or restore into a clean namespace. A restore is not a transaction: objects applied before
   the conflict are left in place, and re-running the bundle afterwards completes it (each apply is
@@ -731,7 +732,7 @@ kubectl -n ferriscd-system rollout status deployment/ferriscd --timeout=300s
 kubectl -n ferriscd-system get pods -w -l app.kubernetes.io/name=ferriscd
 ```
 
-`/readyz` is the rollout gate (`T17.1`): a cold pod answers `503` with
+`/readyz` is the rollout gate: a cold pod answers `503` with
 `{"status":"not ready","reason":"waiting for initial control-plane readiness: …"}` until the
 `Application` watches, the cluster-registry seed and the initial `ferriscd-rbac-cm` load complete,
 and `200` afterwards. With a `/readyz` readiness probe, Kubernetes adds the new pod to the Service —

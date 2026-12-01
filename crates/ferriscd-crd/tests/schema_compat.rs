@@ -1,4 +1,18 @@
-//! `v1.0` → `v2.0` CRD backward-compatibility checker (`T20.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `v1.0` → `v2.0` CRD backward-compatibility checker.
 //!
 //! An in-place upgrade must never break an object that a `v1.0` control plane already accepted. The
 //! only way to know that is to keep the `v1.0` contract around and diff the current one against it,
@@ -380,7 +394,7 @@ fn the_frozen_baseline_is_really_v1_0() {
             .unwrap_or_default()
     };
 
-    // `v1.0` required `spec.source`; `T20.1` relaxed it to `Option` so `spec.sources` can be used.
+    // `v1.0` required `spec.source`; relaxed it to `Option` so `spec.sources` can be used.
     assert!(
         required_names(v1_spec).contains("source"),
         "the frozen baseline does not require spec.source, so it is not v1.0"
@@ -398,7 +412,7 @@ fn the_frozen_baseline_is_really_v1_0() {
         v2_spec["properties"].get("sources").is_some(),
         "spec.sources is missing from the current schema"
     );
-    // `v1.0` required `spec.source.git`; OCI sources (`T18.3`) made both arms optional.
+    // `v1.0` required `spec.source.git`; OCI sources made both arms optional.
     assert_eq!(
         v1_spec["properties"]["source"]["required"],
         serde_json::json!(["git"])

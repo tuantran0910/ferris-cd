@@ -1,4 +1,18 @@
-//! The four `ApplicationSet` generators (`T19.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The four `ApplicationSet` generators.
 //!
 //! | Generator | Input | Reused seam |
 //! |---|---|---|
@@ -310,7 +324,7 @@ async fn expand_git(
         .await
         // The retry classification travels with the error: a dropped connection is worth another
         // pass, a repository whose credentials are rejected (or a revision that does not exist) is
-        // not. Reporting every Git failure as retryable is what finding H2 fixed.
+        // not. Reporting every Git failure as retryable is what fixed.
         .map_err(|err| {
             ApplicationSetError::generator(
                 "git",
@@ -909,7 +923,7 @@ mod tests {
         assert!(glob_matches("", ""));
     }
 
-    /// **Finding M4:** a `**` chain must not be exponential. The old recursive matcher re-derived
+    /// A `**` chain must not be exponential. The old recursive matcher re-derived
     /// every suffix, so `**/**/…/**` against a segmented path cost `O(segments^k)` and could pin a
     /// reconcile thread. The table matcher is `O(pattern × path)`, and a pair that would exceed
     /// [`MAX_GLOB_CELLS`] is refused outright instead of being attempted.
@@ -1391,7 +1405,7 @@ mod tests {
         assert!(error.to_string().contains("git generator"), "{error}");
     }
 
-    /// **Finding H2:** the retry classification of the repository error underneath a generator
+    /// The retry classification of the repository error underneath a generator
     /// failure is *carried*, never guessed. `RevisionNotFound`, `AuthFailed`, and `UnsafeSymlink` are
     /// verdicts about the repository or the credentials — another pass with the same inputs changes
     /// nothing — while a dropped connection is exactly what the retry is for.

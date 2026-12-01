@@ -1,4 +1,18 @@
-//! Metric-gated wave promotion (`T20.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Metric-gated wave promotion.
 //!
 //! A canary that is *healthy* is not a canary that is *good*. This module is the second half of
 //! progressive delivery: after a sync wave has converged, an opt-in
@@ -24,7 +38,7 @@
 //! and what keeps the reconcile worker free while the bake runs.
 //!
 //! `intervalSeconds` is a *requeue hint*, never a `sleep`: [`GateStep::Hold`] carries the remaining
-//! time as data, exactly like the wave state machine's own requeue hints (`T10.1`).
+//! time as data, exactly like the wave state machine's own requeue hints.
 //!
 //! # SSRF: tenant manifests never name an endpoint
 //!
@@ -46,7 +60,7 @@
 //! | query timed out / transport error / `5xx` (retryable) | `Hold`, then `Failed` **as `Pause`** after [`MAX_GATE_QUERY_ERRORS`] | a flaky provider must not block forever, and must not pass either |
 //! | `4xx`, unparseable body, unsupported `resultType`, unparsable condition (terminal) | `Failed` **as `Pause`** | retrying cannot fix it, and it is not evidence of a regression |
 //!
-//! Only a **measurement breach** honours `failureAction` (`T20.3` finding M4). A gate that could not
+//! Only a **measurement breach** honours `failureAction`. A gate that could not
 //! be *evaluated* — a `successCondition` this build cannot parse, a `4xx` from the provider, a body
 //! that is not the Prometheus envelope, an unsupported `resultType` — says nothing about whether the
 //! canary regressed, so `failureAction: Rollback` must not revert a perfectly good deployment because
@@ -56,11 +70,11 @@
 //! # Remediation passes are never gated
 //!
 //! `failureAction: Rollback` writes the `ferriscd.io/operation` request and leaves the *existing*
-//! `T10.5` implementation to perform it. The next pass therefore renders the **pinned historical
+//! implementation to perform it. The next pass therefore renders the **pinned historical
 //! revision**, which is a remediation, not a promotion forward: sampling a gate on it would re-run
 //! the same query against the same bad dashboard, fail again, and overwrite the request the rollback
 //! path is trying to honour — an unbounded oscillation in which the remediation never lands
-//! (`T20.3` finding C1). The pass carries `gate_suppressed` for exactly the passes that render a
+//! . The pass carries `gate_suppressed` for exactly the passes that render a
 //! pinned revision, mirroring the rule that a *failing* wave is never gated.
 //!
 //! Every query is bounded: one request per pass, [`METRIC_GATE_QUERY_TIMEOUT`] per request, the
@@ -91,7 +105,7 @@ use tracing::debug;
 
 use crate::reconcile::ReconcileError;
 
-/// `ConfigMap` a cluster administrator configures Prometheus providers in (`T20.3`).
+/// `ConfigMap` a cluster administrator configures Prometheus providers in.
 ///
 /// Read from the control-plane namespace only, one scoped `GET` per reconcile that needs it — never
 /// a cluster-wide informer, and never from an `Application`'s own namespace.
@@ -127,7 +141,7 @@ pub const PROMETHEUS_QUERY_PATH: &str = "/api/v1/query";
 ///
 /// 32 hex characters = 128 bits = the first half of a SHA-256 digest: a 2^64 birthday bound, which is
 /// unreachable for the handful of gate revisions one `Application` can ever carry, in 32 bytes of the
-/// budgeted `/status` (trap T9).
+/// budgeted `/status`.
 pub const FINGERPRINT_HEX_CHARS: usize = 32;
 
 /// Why one metric query produced no usable measurement.
@@ -336,7 +350,7 @@ impl MetricQueryTransport for ReqwestMetricTransport {
     }
 }
 
-/// Classifies a `reqwest` failure **without** formatting it (`T20.3` secret hygiene).
+/// Classifies a `reqwest` failure **without** formatting it (secret hygiene).
 fn classify_transport_error(error: reqwest::Error) -> MetricQueryError {
     if error.is_timeout() {
         MetricQueryError::Timeout
@@ -550,7 +564,7 @@ impl fmt::Display for Comparison {
 ///
 /// `==`/`!=` compare decimal literals from a manifest (`0.001`) against floating-point samples that
 /// Prometheus computed, so an absolute `f64::EPSILON` comparison is the wrong scale at both ends of
-/// the range (`T20.3` nit): `EPSILON` is ~2.2e-16, which is far *tighter* than a double can hold for
+/// the range (nit): `EPSILON` is ~2.2e-16, which is far *tighter* than a double can hold for
 /// a value like `1e12` (where the spacing is ~1e-4) and far *looser* than necessary for one like
 /// `1e-9` (where distinct doubles differ by ~1e-25). A relative tolerance scaled by the magnitude —
 /// floored at 1.0 so it stays an absolute `EPSILON` near zero — is exact at both ends.
@@ -785,7 +799,7 @@ impl MetricProviderSet {
 /// boundary is that a tenant cannot supply it at all. Credentials are refused because they would be
 /// echoed by any transport error and there is no supported way to rotate them out of a `ConfigMap`.
 ///
-/// It also refuses the addresses nothing legitimate is ever behind (`T20.3` nit, mirroring the
+/// It also refuses the addresses nothing legitimate is ever behind (nit, mirroring the
 /// `ferriscd-server` webhook guard): loopback, the unspecified address, and the IPv4 link-local range
 /// that hosts the cloud metadata endpoint. A "Prometheus" on `127.0.0.1:9090` is either a typo that
 /// silently queries the controller's own sidecar, or an admin (or a compromised `ConfigMap` write)
@@ -933,7 +947,7 @@ impl MetricProviderSource for ApiMetricProviderSource {
 
 /// Resolves the provider a gate names, or the terminal refusal the pass must raise.
 ///
-/// This is the `T20.3` SSRF trap guard in one place: the only URLs the controller will ever dial are
+/// This is the SSRF guard in one place: the only URLs the controller will ever dial are
 /// the ones an administrator wrote in the control-plane `ConfigMap`, and a gate naming anything else
 /// stops the sync instead of being skipped.
 ///
@@ -1021,7 +1035,7 @@ pub fn gate_after_wave(gates: &[MetricGate], wave: i32) -> Option<&MetricGate> {
     gates.iter().find(|gate| gate.after_wave == wave)
 }
 
-/// The declared gates whose `afterWave` names no wave of the rendered bundle (`T20.3` finding M6).
+/// The declared gates whose `afterWave` names no wave of the rendered bundle.
 ///
 /// A gate is evaluated at the boundary **after** its wave, so a gate naming a wave the bundle never
 /// renders has no boundary to fire on: it is inert. That is never a bypass — the promotion it was
@@ -1044,12 +1058,12 @@ pub fn unmatched_gates<'a>(gates: &'a [MetricGate], wave_numbers: &[i32]) -> Vec
 /// must not restart a bake. Persisted in [`MetricGateState::fingerprint`] so an operator's edit
 /// restarts the gate instead of crediting samples taken under different rules.
 ///
-/// A truncated SHA-256 rather than a 64-bit non-cryptographic hash (`T20.3` finding M2): the
+/// A truncated SHA-256 rather than a 64-bit non-cryptographic hash: the
 /// fingerprint is the *only* thing that separates "these samples were taken under these rules" from
 /// "these samples were taken under different rules", so a collision silently credits a bake to a
 /// gate nobody measured — a fail-open. 128 bits puts the birthday bound at 2^64 fingerprints, far
 /// beyond the handful of spec revisions one `Application` ever sees, while staying 32 characters in
-/// the budgeted `/status` (trap T9). Every part is length-prefixed, so `("ab", "c")` and `("a", "bc")`
+/// the budgeted `/status`. Every part is length-prefixed, so `("ab", "c")` and `("a", "bc")`
 /// cannot hash alike, and no delimiter can be smuggled in through a `provider`/`query`/condition.
 #[must_use]
 pub fn fingerprint(gate: &MetricGate) -> String {
@@ -1114,7 +1128,7 @@ pub fn plan(gate: &MetricGate, persisted: Option<&MetricGateState>, now: &Time) 
         // gate would let a flapping provider promote the rollout it just aborted.
         MetricGatePhase::Passed => return GateStep::Passed { state },
         MetricGatePhase::Failed => {
-            // The *decided* action is persisted, not re-read from `spec` (`T20.3` finding M4): a gate
+            // The *decided* action is persisted, not re-read from `spec`: a gate
             // that failed because it could not be evaluated must stay a pause even though the spec
             // says `Rollback`.
             let action = state.failure_action;
@@ -1244,7 +1258,7 @@ pub fn record(
         }
         Err(error) => {
             state.consecutive_errors = state.consecutive_errors.saturating_add(1);
-            // `count` is a count of **consecutive usable samples** (`T20.3` finding H1): a failed
+            // `count` is a count of **consecutive usable samples**: a failed
             // query breaks the run. Leaving the successes in place would let `count: 3` pass on
             // samples separated by error passes that measured nothing at all — a fail-open.
             state.consecutive_successes = 0;
@@ -1264,7 +1278,7 @@ pub fn record(
             }
             let attempts = state.consecutive_errors;
             // A provider that cannot be queried (or answers with something unusable) is not a
-            // measurement breach: always pause, never roll back (`T20.3` finding M4).
+            // measurement breach: always pause, never roll back.
             fail(
                 state,
                 MetricGateFailureAction::Pause,
@@ -1281,7 +1295,7 @@ pub fn record(
 /// Marks `state` failed and builds the terminal step.
 ///
 /// `action` is the action the failure **earned**, not the one `spec` declares: only a measurement
-/// breach is allowed to honour `failureAction: Rollback` (finding M4). It is recorded in
+/// breach is allowed to honour `failureAction: Rollback`. It is recorded in
 /// [`MetricGateState::failure_action`] so a resumed `Failed` verdict cannot be upgraded to a rollback
 /// later.
 fn fail(mut state: MetricGateState, action: MetricGateFailureAction, message: String) -> GateStep {
@@ -1304,8 +1318,8 @@ fn elapsed_seconds(now: &Time, then: &Time) -> u64 {
 /// Truncates a `/status` message to the CRD's own budget, on a UTF-8 boundary.
 ///
 /// `status.operationState.metricGate.message` lives in the same budgeted `/status` as every other
-/// message (trap T9), and part of it is operator-supplied (`successCondition`), so it is bounded
-/// before it is ever written. The ellipsis is *inside* the budget, not on top of it (`T20.3` nit):
+/// message, and part of it is operator-supplied (`successCondition`), so it is bounded
+/// before it is ever written. The ellipsis is *inside* the budget, not on top of it (nit):
 /// truncating to `MAX_STATUS_MESSAGE_CHARS` and then appending `…` produced a message one character
 /// over the limit the rest of `/status` is held to.
 fn bounded(message: &str) -> String {
@@ -1650,7 +1664,7 @@ mod tests {
 
     // --- failure classification ------------------------------------------------------------
 
-    /// `T20.3` finding H1: `count` counts **consecutive usable** samples. A pass whose query fails
+    /// `count` counts **consecutive usable** samples. A pass whose query fails
     /// measures nothing, so it must break the run — otherwise `success, error, success` would satisfy
     /// a `count: 2` gate on two samples that were never consecutive, which is a fail-open.
     #[test]
@@ -1801,7 +1815,7 @@ mod tests {
         ));
     }
 
-    /// `T20.3` finding M4: only a **measurement breach** may act on `failureAction`. A gate that
+    /// Only a **measurement breach** may act on `failureAction`. A gate that
     /// could not be evaluated — a bad condition, a `4xx`, a non-JSON body, an unsupported
     /// `resultType` — says nothing about whether the canary regressed, so it must always pause.
     #[test]
@@ -1960,7 +1974,7 @@ mod tests {
         assert!(err.to_string().contains("result[<index>]"), "{err}");
     }
 
-    /// `T20.3` nit: `==`/`!=` use a **relative** tolerance. An absolute `f64::EPSILON` is the wrong
+    /// nit: `==`/`!=` use a **relative** tolerance. An absolute `f64::EPSILON` is the wrong
     /// scale for a measurement that can be `1e-9` (error rate) or `1e12` (a request counter), and it
     /// made `result[0] == 1e12` false for a value a double physically cannot tell apart.
     #[test]
@@ -2256,7 +2270,7 @@ mod tests {
         }
     }
 
-    /// `T20.3` nit: the loopback/unspecified/link-local deny-list. An admin `ConfigMap` is not a
+    /// nit: the loopback/unspecified/link-local deny-list. An admin `ConfigMap` is not a
     /// secret store, so a sloppy (or tampered) entry must not turn the metrics client into a request
     /// forwarder onto the controller's own pod or onto the cloud metadata endpoint.
     #[test]
@@ -2492,7 +2506,7 @@ mod tests {
         }
     }
 
-    /// `T20.3` finding M6: a gate whose `afterWave` names no wave of the bundle can never fire, and
+    /// A gate whose `afterWave` names no wave of the bundle can never fire, and
     /// the controller must be able to say so (`prepare_pass` logs a `Warning` from this list).
     #[test]
     fn a_gate_that_matches_no_wave_is_reported() {
@@ -2509,7 +2523,7 @@ mod tests {
         assert_eq!(unmatched[0].after_wave, 42);
 
         // A gate on the **last** wave is *not* unmatched: a single-wave bundle is gated on the only
-        // boundary it has (`T20.3` finding M5), so nothing may be reported as inert there.
+        // boundary it has, so nothing may be reported as inert there.
         assert!(unmatched_gates(&[gate()], &[0]).is_empty());
         assert!(unmatched_gates(&[], &[0]).is_empty());
         // Nothing matches an empty plan, so every gate is reported (a bundle that rendered nothing).
@@ -2518,7 +2532,7 @@ mod tests {
 
     // --- the gate fingerprint ---------------------------------------------------------------
 
-    /// `T20.3` finding M2: the fingerprint is a truncated SHA-256 — stable across runs and across
+    /// The fingerprint is a truncated SHA-256 — stable across runs and across
     /// processes (it is compared against persisted `/status`), and wide enough that no two distinct
     /// gates of one `Application` can share one.
     #[test]
@@ -2601,7 +2615,7 @@ mod tests {
 
     // --- the `/status` message budget (nit) ---------------------------------------------------
 
-    /// The ellipsis is *inside* the budget (`T20.3` nit): a message that had to be truncated is one
+    /// The ellipsis is *inside* the budget (nit): a message that had to be truncated is one
     /// character over `MAX_STATUS_MESSAGE_CHARS` otherwise, which is the exact limit the rest of
     /// `/status` is held to.
     #[test]

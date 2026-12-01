@@ -1,10 +1,24 @@
-//! Phase 09 health assessment engine: the `HealthStatus` lattice, the `HealthEvaluator` trait
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Health assessment engine: the `HealthStatus` lattice, the `HealthEvaluator` trait
 //! with its `(group, kind)` registry, and the application-level aggregation used by
 //! `Application.status.health`.
 //!
 //! # Why a separate engine
 //!
-//! Sync status and health status answer different questions (`T09.5` trap guard: they must never
+//! Sync status and health status answer different questions (invariant: they must never
 //! be conflated):
 //!
 //! | Question | Field | Owner |
@@ -62,7 +76,7 @@ pub use progressive::{
 pub use runtime::{LOAD_BALANCER_HEALTH_ANNOTATION, LoadBalancerPolicy};
 
 /// Message every workload evaluator reports while `status.observedGeneration` lags
-/// `metadata.generation` (`T09.2`).
+/// `metadata.generation`.
 ///
 /// This check is mandatory and must come first: a `Deployment` whose `spec` just changed still
 /// carries the *previous* rollout's counters, so `updatedReplicas == availableReplicas == desired`
@@ -139,8 +153,8 @@ impl ResourceHealth {
 
 /// Aggregation precedence rank: strictly higher wins.
 ///
-/// `Degraded > Missing > Progressing > Suspended > Unknown > Healthy`, the order `T09.1` specifies
-/// and [`PRECEDENCE_ORDER`] spells out. `MASTER_PLAN` FR-08 and the roadmap use the same order, so
+/// `Degraded > Missing > Progressing > Suspended > Unknown > Healthy`, the order specifies
+/// and [`PRECEDENCE_ORDER`] spells out. The architecture specification uses the same order, so
 /// there is one contract and every lattice test pins it.
 #[must_use]
 pub const fn precedence(status: HealthStatus) -> u8 {
@@ -276,9 +290,9 @@ impl HealthRegistry {
         }
     }
 
-    /// The production registry: passive built-ins (`T09.1`), core workloads (`T09.2`), runtime
-    /// resources (`T09.3`), the generic CR heuristic (`T09.4`), and progressive delivery
-    /// (`T20.3`).
+    /// The production registry: passive built-ins, core workloads, runtime
+    /// resources, the generic CR heuristic, and progressive delivery
+    /// .
     #[must_use]
     pub fn builtin() -> Self {
         let mut registry = Self::empty();
@@ -291,7 +305,7 @@ impl HealthRegistry {
     fn register_builtins(&mut self) {
         use workloads::{DaemonSetHealth, DeploymentHealth, ReplicaSetHealth, StatefulSetHealth};
 
-        // --- T09.1: passive resources are Healthy whenever they exist ---------------------
+        // ---: passive resources are Healthy whenever they exist ---------------------
         for (group, kind) in [
             ("", "ConfigMap"),
             ("", "Secret"),
@@ -310,13 +324,13 @@ impl HealthRegistry {
             CustomResourceDefinitionHealth,
         );
 
-        // --- T09.2: core workloads --------------------------------------------------------
+        // ---: core workloads --------------------------------------------------------
         self.insert("apps", "Deployment", DeploymentHealth);
         self.insert("apps", "StatefulSet", StatefulSetHealth);
         self.insert("apps", "DaemonSet", DaemonSetHealth);
         self.insert("apps", "ReplicaSet", ReplicaSetHealth);
 
-        // --- T09.3: runtime resources -----------------------------------------------------
+        // ---: runtime resources -----------------------------------------------------
         self.insert("", "Pod", runtime::PodHealth);
         self.insert("batch", "Job", runtime::JobHealth);
         self.insert("", "Service", runtime::ServiceHealth);
@@ -327,7 +341,7 @@ impl HealthRegistry {
             runtime::PersistentVolumeClaimHealth,
         );
 
-        // --- T20.3: progressive delivery ---------------------------------------------------
+        // ---: progressive delivery ---------------------------------------------------
         // Keyed on `(group, kind)` like every other entry (ADR-003): a Gateway API `v1beta1` ->
         // `v1` upgrade, an Argo Rollouts `v1alpha1` promotion, or a Flagger `v1beta1` bump all keep
         // resolving to the same evaluator, so an API upgrade can never silently fall back to the
@@ -377,7 +391,7 @@ impl HealthRegistry {
     }
 }
 
-/// `Healthy` for any resource that has no rollout state worth watching (`T09.1` trap guard).
+/// `Healthy` for any resource that has no rollout state worth watching.
 ///
 /// A `ConfigMap`, `Secret`, `ServiceAccount`, `Namespace` or RBAC object is either present (and
 /// therefore serving its purpose) or absent. Reporting `Unknown` for them was the `v0.2`-era bug
@@ -404,7 +418,7 @@ impl HealthEvaluator for PassiveHealth {
 
 /// `CustomResourceDefinition` health: `Healthy` once the API server reports `Established=True`.
 ///
-/// Never `Unknown` (`T09.1` trap guard): a CRD that has not been observed yet is `Progressing`,
+/// Never `Unknown`: a CRD that has not been observed yet is `Progressing`,
 /// because the API server is actively registering it.
 #[derive(Debug, Clone, Copy)]
 pub struct CustomResourceDefinitionHealth;
@@ -523,7 +537,7 @@ impl HealthSummary {
     }
 
     /// Returns whether any resource is still converging, i.e. whether the controller should poll
-    /// faster (`T09.5` adaptive requeue).
+    /// faster (adaptive requeue).
     #[must_use]
     pub fn is_progressing(&self) -> bool {
         self.status == HealthStatus::Progressing
@@ -624,7 +638,7 @@ fn summary_message(status: HealthStatus, resources: &[ResourceAssessment]) -> St
 ///
 /// `/status` is capped by `etcd`, and a third-party controller's condition message is unbounded
 /// free-form text, so the engine bounds it before it ever reaches `Application.status`. Shared with
-/// the Phase 10 operation/history writers, which put messages in the same budgeted `/status`.
+/// the operation/history writers, which put messages in the same budgeted `/status`.
 pub(crate) fn truncate_message(message: &str) -> String {
     if message.chars().count() <= MAX_STATUS_MESSAGE_CHARS {
         return message.to_owned();
@@ -736,7 +750,7 @@ mod tests {
         assert_eq!(status_label(HealthStatus::Unknown), "Unknown");
     }
 
-    /// `T09.1` trap guard: a bundle of configuration resources is Health**, never `Unknown`.
+    /// A bundle of configuration resources is Health**, never `Unknown`.
     #[test]
     fn passive_resources_are_healthy_and_never_unknown() {
         let registry = HealthRegistry::builtin();

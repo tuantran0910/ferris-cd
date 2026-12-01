@@ -1,6 +1,20 @@
-//! OIDC / SSO bearer authentication (`T19.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! OIDC / SSO bearer authentication.
 //!
-//! `T14.3` authenticates every protected request with a Kubernetes `TokenReview`
+//! authenticates every protected request with a Kubernetes `TokenReview`
 //! ([`crate::auth::AuthPolicy::TokenReview`]), which is exactly right for a CI `ServiceAccount` and
 //! exactly wrong for a human operator: it forces them to mint and paste a raw cluster token, and it
 //! knows nothing about the corporate IdP's group lifecycle or MFA. This module adds the second
@@ -43,7 +57,7 @@
 //!    of tokens with random `kid`s cannot be turned into an outbound DoS storm against the IdP (and
 //!    a slow IdP can never stall a request: the refresh happens outside the cache lock). A caller
 //!    that arrives while a refresh is already in flight **waits for that refresh** (single-flight,
-//!    finding `M1`) instead of being refused, so a cold-start or rotation burst costs one fetch and
+//!    ) instead of being refused, so a cold-start or rotation burst costs one fetch and
 //!    one answer for every caller.
 //! 4. **Expired credentials are never served from cache.** [`OidcOutcome::Accepted`] carries
 //!    `exp - now`, which
@@ -52,13 +66,13 @@
 //!
 //! # Secrets
 //!
-//! There is no client secret here (`T19.2`'s PKCE/BFF flow needs one): a verified JWT's claims are
+//! There is no client secret here (PKCE/BFF flow needs one): a verified JWT's claims are
 //! public and the config holds an issuer, a client id, scopes and an optional CA bundle. The token
 //! itself is never stored, never logged and never formatted — it reaches a log line only as the
 //! 12-hex [`fingerprint_label`] of its SHA-256, exactly like a `TokenReview` token.
 //!
 //! The claims that *do* become an identity are screened, not trusted: a `sub` or a group carrying a
-//! control character is refused (finding `M3`), so an IdP — or an attacker who can get one claim
+//! control character is refused, so an IdP — or an attacker who can get one claim
 //! into a token — cannot use a newline or an ANSI escape to forge a log line or an audit record.
 //!
 //! # For embedders
@@ -72,7 +86,7 @@
 //!
 //! [`OidcTokenAuthenticator`] fails closed for every failure, and distinguishes the two kinds: a
 //! token *it judged* and refused is `Ok(None)` (a `401`), while a key set that could not be
-//! refreshed at all — an IdP outage, finding `M2` — is `Err(crate::error::ApiError::Backend)`, which the
+//! refreshed at all — an IdP outage, — is `Err(crate::error::ApiError::Backend)`, which the
 //! middleware logs and audits as a backend failure rather than as an attacker's token.
 //! [`CompositeTokenAuthenticator`] (`--auth-policy token-review-or-oidc`) consults OIDC **first**
 //! and calls the `TokenReview` fallback only when the token is not one of ours at all
@@ -118,7 +132,7 @@ pub const DEFAULT_GROUPS_PREFIX: &str = "oidc:";
 /// server itself never uses a scope (it only verifies the resulting token).
 pub const DEFAULT_SCOPES: [&str; 3] = ["openid", "profile", "email"];
 
-/// The largest tolerated clock skew when checking `exp`/`nbf` (`T19.1`: "clock skew `<= 30s`").
+/// The largest tolerated clock skew when checking `exp`/`nbf` ("clock skew `<= 30s`").
 ///
 /// A hard ceiling, not a default: a larger value is refused at startup because it would extend every
 /// expired token's life for that much longer.
@@ -129,7 +143,7 @@ pub const DEFAULT_CLOCK_SKEW: Duration = MAX_CLOCK_SKEW;
 
 /// How often an unknown `kid` may trigger an on-demand JWKS refetch.
 ///
-/// The `T19.1` trap guard: at most one outbound fetch per 60 s per server instance, so a caller
+/// Rate-limit invariant: at most one outbound fetch per 60 s per server instance, so a caller
 /// sending 100 tokens with 100 random `kid`s costs the IdP **one** request.
 pub const DEFAULT_JWKS_MIN_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -506,7 +520,7 @@ fn validate_issuer(issuer: &str, allow_insecure_http: bool) -> Result<(), OidcCo
     };
     match url.scheme() {
         "https" => {}
-        // The trap guard: `http://` is refused unless the operator passed the local-dev flag.
+        // Security invariant: `http://` is refused unless the operator passed the local-dev flag.
         "http" if allow_insecure_http => {}
         "http" => return Err(OidcConfigError::InsecureIssuer),
         _ => return Err(OidcConfigError::IssuerNotAbsolute),
@@ -1019,11 +1033,11 @@ pub enum OidcError {
     /// The refresh was rate limited.
     #[error("an OIDC key-set refresh was refused: at most one per {0:?}")]
     RefreshRateLimited(Duration),
-    /// A zero refresh interval, which would disable the "at most one fetch per 60 s" trap guard.
+    /// A zero refresh interval, which would disable the "at most one fetch per 60 s" rate limit.
     #[error("the OIDC key-set refresh interval must be longer than zero")]
     ZeroRefreshInterval,
     /// No key set is cached and none can be fetched right now: every token is unverifiable, so this
-    /// is an outage (finding `M2`), not a verdict about the caller's credential.
+    /// is an outage, not a verdict about the caller's credential.
     #[error("no OIDC key set is cached and the refresh is rate limited: at most one per {0:?}")]
     KeySetUnavailable(Duration),
 }
@@ -1050,7 +1064,7 @@ pub trait JwksSource: Send + Sync + 'static {
 /// `await`).
 ///
 /// The rate limit bounds how often the IdP is asked; **single-flight** bounds how many callers one
-/// refresh answers (finding `M1`). A caller that arrives while a fetch is already in flight awaits
+/// refresh answers. A caller that arrives while a fetch is already in flight awaits
 /// that fetch's result instead of being told "rate limited" — otherwise the first burst after a
 /// cold start (or after a key rotation) would answer `401` to every caller but the leader, for a
 /// token that is perfectly valid.
@@ -1174,8 +1188,8 @@ impl JwksCache {
     ///
     /// # Errors
     ///
-    /// [`OidcError::ZeroRefreshInterval`] when `min_refresh_interval` is zero. Finding `N5`: the
-    /// `T19.1` trap guard ("at most one outbound fetch per 60 s") lives in this cache, so a zero
+    /// [`OidcError::ZeroRefreshInterval`] when `min_refresh_interval` is zero.: the
+    /// rate-limit invariant ("at most one outbound fetch per 60 s") lives in this cache, so a zero
     /// interval would let an **embedder** — anything that builds the cache without going through
     /// [`OidcConfig::validate`] — turn a 100-token burst with 100 random `kid`s into 100 requests to
     /// the IdP. The guard is not optional, so the constructor refuses rather than silently
@@ -1236,7 +1250,7 @@ impl JwksCache {
     /// Fetches the key set now, subject to the rate limit.
     ///
     /// A caller that finds a fetch already in flight waits for **that** fetch instead of being
-    /// refused (finding `M1`), so a burst of concurrent requests produces exactly one outbound
+    /// refused, so a burst of concurrent requests produces exactly one outbound
     /// request and one answer for all of them.
     ///
     /// # Errors
@@ -1322,7 +1336,7 @@ impl JwksCache {
     ///
     /// A transport/parse failure of a fetch that was actually attempted, and
     /// [`OidcError::KeySetUnavailable`] when the cache holds no key set at all and cannot fetch one
-    /// right now. The distinction is finding `M2`: with an empty cache *every* token is
+    /// right now. The distinction is: with an empty cache *every* token is
     /// unverifiable, which is an IdP outage (retryable), not a verdict about the caller's
     /// credential.
     pub async fn keys_for(
@@ -1719,7 +1733,7 @@ impl Rejection {
 
 /// The outcome of evaluating one bearer token as an OIDC credential.
 ///
-/// Finding `N2a`: this carried an `identity()` convenience that no caller used — the
+/// Note: this intentionally omits any `identity` convenience field — the
 /// [`TokenAuthenticator`] seam only ever wants the [`AuthenticatedCredential`] (it carries the
 /// `exp - now` lifetime the cache is clamped to), so the unused accessor was removed rather than
 /// documented as public API.
@@ -1955,7 +1969,7 @@ fn refusal(token: &str, rejection: Rejection) -> OidcOutcome {
 /// Three failures, two answers. A token this server judged and refused — a bad signature, a wrong
 /// audience, an expired `exp` — is `Ok(None)`: the client gets the ordinary `401`, an attacker
 /// learns nothing, and the audit trail records a rejected *token*. A key set that could not be
-/// refreshed **at all** is `Err(ApiError::Backend)` (finding `M2`), so an IdP outage is
+/// refreshed **at all** is `Err(ApiError::Backend)`, so an IdP outage is
 /// distinguishable from an attacker's token in the log, in the audit trail and in the response —
 /// it is a retryable condition, not a verdict about the caller's credential.
 fn seam_outcome(outcome: OidcOutcome) -> Result<Option<AuthenticatedCredential>, ApiError> {
@@ -2027,7 +2041,7 @@ fn verify_claims(
         .map(str::trim)
         .filter(|subject| !subject.is_empty() && subject.chars().count() <= MAX_SUBJECT_CHARS)
         .ok_or(Rejection::MissingSubject)?;
-    // Finding `M3`: a `sub` becomes a username that reaches a log line, an audit record and a
+    // A `sub` becomes a username that reaches a log line, an audit record and a
     // `TokenFingerprint`-adjacent event. A newline or an ANSI escape in it could forge one of those
     // records, so the claim is screened exactly like a bearer token is (`BearerToken::parse`) and
     // the token is refused rather than sanitized: a subject that is not a plain name is not an
@@ -2091,7 +2105,7 @@ fn verify_claims(
         // A single string is a common (non-standard) shape; treat anything else as "no groups"
         // rather than refusing an otherwise valid token.
         //
-        // Finding `N1`: this branch enforces the **same two budgets** as the array branch above —
+        // This branch enforces the **same two budgets** as the array branch above —
         // a control character is refused and an over-long group is dropped — so the single-string
         // shape cannot carry something the array shape would reject. An over-long single group is
         // filtered to "no groups" (exactly like an over-long array element), never truncated.
@@ -2175,7 +2189,7 @@ fn unix_seconds(now: SystemTime) -> i64 {
 /// if it fails, is *refused* — it is never forwarded to the Kubernetes API server, so a caller sending
 /// malformed OIDC tokens cannot turn the API server into an etcd write amplifier. Only a token that is
 /// not ours at all ([`NotApplicable`]) reaches the fallback, which is exactly the CI
-/// `ServiceAccount`-token case (`T19.1` risks/trade-offs).
+/// `ServiceAccount`-token case (risks/trade-offs).
 pub struct CompositeTokenAuthenticator {
     oidc: Arc<OidcTokenAuthenticator>,
     fallback: Arc<dyn TokenAuthenticator>,
@@ -2220,7 +2234,7 @@ impl TokenAuthenticator for CompositeTokenAuthenticator {
         Box::pin(async move {
             match self.oidc.evaluate(token).await {
                 // Only "not ours to judge" falls through. A rejection — and, above all, a key-source
-                // failure (finding `M2`) — is this server's verdict and is returned as it stands: an
+                // failure — is this server's verdict and is returned as it stands: an
                 // unreachable IdP must not turn into a `TokenReview` against the API server.
                 OidcOutcome::NotApplicable(reason) => {
                     tracing::debug!(

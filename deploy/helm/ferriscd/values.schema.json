@@ -144,7 +144,7 @@
     },
     "driftWatcher": {
       "type": "object",
-      "description": "Opt-in label-scoped PartialObjectMetadata drift watcher (T18.2).",
+      "description": "Opt-in label-scoped PartialObjectMetadata drift watcher.",
       "properties": {
         "enabled": { "type": "boolean" },
         "kinds": { "type": "string" }

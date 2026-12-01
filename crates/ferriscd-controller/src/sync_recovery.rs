@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Recovering from the two Server-Side Apply pain points that block real teams: immutable
-//! fields and brownfield field-manager ownership (T08.4).
+//! fields and brownfield field-manager ownership.
 //!
 //! # 1. Immutable fields (`422 Invalid`)
 //!
@@ -24,7 +38,7 @@
 //! DELETE  ->  poll GET until 404 NotFound  ->  SSA apply
 //! ```
 //!
-//! The poll is the whole point (finding M3): an asynchronous `Delete` leaves the object present
+//! The poll is the whole point: an asynchronous `Delete` leaves the object present
 //! for a while (finalizers!), and re-applying immediately answers `409 AlreadyExists`. The wait is
 //! bounded; when it expires the pass returns a **retryable** error instead of hammering the API
 //! server, and the next reconcile simply re-reads live state and continues.
@@ -43,7 +57,7 @@
 //!
 //! The retry is then a single, logged (`Normal`) forced apply of that one resource. If any
 //! conflicting manager is *not* listed — `kube-controller-manager`, an HPA, another operator — the
-//! apply is not forced at all: an HPA's `spec.replicas` must never be clobbered (trap T5), and the
+//! apply is not forced at all: an HPA's `spec.replicas` must never be clobbered, and the
 //! failure names the manager so the operator can decide.
 
 use std::sync::Arc;
@@ -188,7 +202,7 @@ pub fn conflicting_managers(status: &Status) -> Vec<String> {
 ///
 /// A `422`/`400` can quote the value it rejected (a `Secret` payload), and an error message ends up
 /// in `Application.status` (readable by anyone with `get` on the CR), so the quote is redacted and
-/// length-bounded first (trap T4, finding on Secret safety).
+/// length-bounded first to preserve Secret safety.
 fn quoted_server_message(status: &Status) -> String {
     crate::reconcile::bounded(status.message.trim())
 }
@@ -218,11 +232,11 @@ pub struct ReplaceRecovery<'a> {
     discovery: &'a DiscoveryCache,
     owner: &'a TrackingOwner,
     policy: ReplacePolicy,
-    /// `T18.2` (finding C1): where the delete this replacement issues is recorded, so the opt-in
+    /// Where the delete this replacement issues is recorded, so the opt-in
     /// drift watcher does not mistake FerrisCD's own `Delete` event for an out-of-band one. `None`
     /// (the default) records nothing, which is exactly the disabled behaviour.
     echo: Option<Arc<SelfEchoCache>>,
-    /// `T18.2` (finding M-1): the destination cluster the replace goes to
+    /// The destination cluster the replace goes to
     /// (`spec.destination.cluster`), part of the recorded echo's identity.
     echo_cluster: String,
 }
@@ -256,13 +270,13 @@ impl<'a> ReplaceRecovery<'a> {
         }
     }
 
-    /// Records the delete of a replacement in `echo` (builder style, `T18.2`).
+    /// Records the delete of a replacement in `echo` (builder style).
     ///
     /// `Replace=true` is a FerrisCD-issued delete just like a prune, so its `Delete` watch event must
     /// be suppressed by a prune marker rather than mistaken for an out-of-band `kubectl delete`
     /// (which repeats the object's last written resource version and therefore cannot be told apart
     /// from our own write). `cluster` is the destination cluster, part of the marker's identity
-    /// (finding M-1).
+    /// .
     #[must_use]
     pub fn with_self_echo(
         mut self,
@@ -276,7 +290,7 @@ impl<'a> ReplaceRecovery<'a> {
 
     /// Replaces `resource` in `namespace`, returning the freshly applied object.
     ///
-    /// The delete is guarded by the same re-read that guards a prune (finding H2): the live object
+    /// The delete is guarded by the same re-read that guards a prune: the live object
     /// is re-fetched and its `ferriscd.io/tracking-id` re-verified immediately before the delete,
     /// so a `Replace` can never delete an object another `Application` took over between the
     /// pass-level read and this call.
@@ -287,7 +301,7 @@ impl<'a> ReplaceRecovery<'a> {
     /// * the object is owned by somebody else (terminal: never delete it),
     /// * the object was still present when the bounded wait expired:
     ///   [`ReconcileError::SyncRetry`] — retryable, because the next pass re-reads live state and
-    ///   continues instead of re-applying into an existing object (finding M3).
+    ///   continues instead of re-applying into an existing object.
     pub async fn replace(
         &self,
         key: &ResourceKey,
@@ -303,7 +317,7 @@ impl<'a> ReplaceRecovery<'a> {
         }
 
         // Delete-recreate race closed (or the name was already free): the apply cannot answer
-        // `409 AlreadyExists` (finding M3).
+        // `409 AlreadyExists`.
         self.applier
             .apply(ApplyRequest {
                 resource,
@@ -336,17 +350,17 @@ impl<'a> ReplaceRecovery<'a> {
                         namespace,
                     })
                     .await?;
-                // `T18.2` (finding C1): this delete is ours, so its `Delete` event must be
+                // This delete is ours, so its `Delete` event must be
                 // suppressed by a marker.
                 //
-                // Finding N-5: a delete the API server answers with `404`/`410` (`AlreadyGone`)
+                // A delete the API server answers with `404`/`410` (`AlreadyGone`)
                 // records the same marker as a `200`. FerrisCD *did* issue that delete; the answer
                 // only says the object was already absent, which is also what a retried delete of
                 // our own reports. The invariant is therefore "a marker exists for every delete
                 // FerrisCD issued, and for no other delete" — the same rule `Pruner::prune` applies
                 // to its own `AlreadyGone` — so the marker is not skipped here (and the object is
                 // re-applied immediately below, so a drift this could suppress is corrected in this
-                // very pass). The marker is one-shot (finding M-2), so it can absorb at most the one
+                // very pass). The marker is one-shot, so it can absorb at most the one
                 // event it was written for.
                 if matches!(outcome, DeleteOutcome::Deleted | DeleteOutcome::AlreadyGone)
                     && let Some(echo) = self.echo.as_ref()
@@ -465,7 +479,7 @@ mod tests {
 
     const NAMESPACE: &str = "payments";
 
-    /// The destination cluster the recovery fixtures record into (`T18.2` finding M-1).
+    /// The destination cluster the recovery fixtures record into.
     const CLUSTER: &str = "in-cluster";
 
     fn status(value: serde_json::Value) -> Status {
@@ -531,7 +545,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard (T5/H6):** one unlisted manager (an HPA, `kube-controller-manager`) blocks the
+    /// One unlisted manager (an HPA, `kube-controller-manager`) blocks the
     /// takeover, and the failure names it.
     #[test]
     fn an_unlisted_conflicting_manager_is_never_forced() {
@@ -576,7 +590,7 @@ mod tests {
         assert!(message.contains(TAKEOVER_FIELD), "{message}");
     }
 
-    /// **Trap guard (T7):** an immutable field fails cleanly and tells the operator exactly which
+    /// An immutable field fails cleanly and tells the operator exactly which
     /// annotation opts in.
     #[test]
     fn an_immutable_field_failure_suggests_replace() {
@@ -896,7 +910,7 @@ mod tests {
     }
 
     /// **Verification:** the sequence is `re-verify ownership` → `delete` → wait for `404` →
-    /// `apply`, never a bare re-apply into the still-present object (findings H2/M3).
+    /// `apply`, never a bare re-apply into the still-present object.
     #[tokio::test]
     async fn replace_deletes_waits_for_the_404_then_applies_once() {
         let cluster = FakeCluster::default().with_object(live_job(
@@ -943,7 +957,7 @@ mod tests {
         );
     }
 
-    /// **`T18.2` finding C1:** the delete a `Replace=true` issues is FerrisCD's own, so it records a
+    /// The delete a `Replace=true` issues is FerrisCD's own, so it records a
     /// prune marker — otherwise the opt-in drift watcher sees the `Delete` event (which repeats the
     /// object's last written resource version, indistinguishable from our own write) and cannot tell
     /// it apart from an out-of-band `kubectl delete`.
@@ -1026,7 +1040,7 @@ mod tests {
         assert!(unwired.is_empty(), "an unwired recovery records nothing");
     }
 
-    /// **Finding N-5:** a `Replace` whose delete answers `404`/`410` (`AlreadyGone`) records the
+    /// A `Replace` whose delete answers `404`/`410` (`AlreadyGone`) records the
     /// same prune marker as a `200`, exactly like `Pruner::prune` treats the same answer.
     ///
     /// FerrisCD *did* issue that delete; the answer only says the object vanished between the
@@ -1098,7 +1112,7 @@ mod tests {
             Some(SelfEcho::Prune),
             "a delete FerrisCD issued and the API server answered with 404/410 is still ours"
         );
-        // …and it is one-shot, exactly like `Pruner::prune`'s marker (finding M-2): a later,
+        // …and it is one-shot, exactly like `Pruner::prune`'s marker: a later,
         // external delete of the re-applied object must trigger.
         assert_eq!(
             echo.suppresses(&marker, std::time::Instant::now()),
@@ -1107,7 +1121,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard (H2):** a `Replace` re-verifies `tracking-id` on the freshly read object and
+    /// A `Replace` re-verifies `tracking-id` on the freshly read object and
     /// refuses to delete an object another `Application` took over.
     #[tokio::test]
     async fn replace_never_deletes_another_applications_object() {
@@ -1300,7 +1314,7 @@ mod tests {
         assert!(REPLACE_HINT.contains("Replace=true"));
     }
 
-    /// **Secret safety (trap T4):** a server message that quotes a rejected `Secret` value never
+    /// **Secret safety:** a server message that quotes a rejected `Secret` value never
     /// reaches the actionable failure verbatim.
     #[test]
     fn a_quoted_secret_payload_is_redacted_from_the_failure_message() {

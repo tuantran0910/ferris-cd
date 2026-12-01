@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { AlertTriangle, Info, RefreshCw, ShieldOff } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type {
@@ -18,7 +32,7 @@ export interface SyncModalProps {
   targetRevision: string;
   disabledByRbac?: boolean;
   /**
-   * The `AppProject` sync-window verdict for this application (`T17.4`).
+   * The `AppProject` sync-window verdict for this application.
    *
    * The server evaluated it at request time, so the dialog explains exactly what the controller
    * will do: a blocked window with `manualOverride: false` disables Confirm (the pass would be
@@ -69,7 +83,7 @@ export function SyncModal({
   }
 
   const isForbidden = forbidden || disabledByRbac;
-  // `T17.4`: a deny window the project did not opt out of makes a manual sync a no-op. Blocking
+  // A deny window the project did not opt out of makes a manual sync a no-op. Blocking
   // the button is honest; the dry-run preview stays available, because a window never suppresses
   // drift detection.
   const blockedByWindow = Boolean(syncWindow?.blocked && !syncWindow.manualOverride);

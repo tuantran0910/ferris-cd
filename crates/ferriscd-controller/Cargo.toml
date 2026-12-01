@@ -11,7 +11,7 @@ description = "Kubernetes controller runtime, watch predicates, discovery cache,
 workspace = true
 
 [features]
-# `T20.2`: wire the embedded OPA/Rego engine (`ferriscd-engine/opa-policy`) into the default sync
+# Wire the embedded OPA/Rego engine (`ferriscd-engine/opa-policy`) into the default sync
 # pipeline, so `Rego` policy rules become reachable from `ferriscd controller` and the API server.
 # Off by default: the CEL engine needs no extra dependency, and a build without this feature keeps
 # a `Rego` rule a compile error (fail closed) instead of silently skipping it.
@@ -19,11 +19,11 @@ opa-policy = ["ferriscd-engine/opa-policy"]
 
 [dependencies]
 anyhow.workspace = true
-# `T15.1`: the dedicated `/metrics` listener. `axum`/`hyper` are already in the lock file (the API
+# The dedicated `/metrics` listener. `axum`/`hyper` are already in the lock file (the API
 # server uses them), so serving the scrape endpoint here adds no package — and it has to live in
 # this crate because `ferriscd controller` (no API server) serves it too.
 axum.workspace = true
-# The `T13.1` cluster registry (`DashMap<ClusterName, Arc<ClusterHandle>>`) and the `T13.2`
+# The cluster registry (`DashMap<ClusterName, Arc<ClusterHandle>>`) and the
 # leader-lease cancellation token. Both are already in the lock file.
 dashmap.workspace = true
 tokio-util.workspace = true
@@ -39,12 +39,12 @@ ferriscd-engine.workspace = true
 # Stream combinators for driving `kube_runtime::Controller` and boxing the
 # pipeline/status-writer seams.
 futures.workspace = true
-# `T17.2`: OS CSPRNG for audit `eventId` UUIDv4 generation (already in Cargo.lock).
+# OS CSPRNG for audit `eventId` UUIDv4 generation (already in Cargo.lock).
 getrandom.workspace = true
-# `T17.2`: optional async batched HTTPS audit webhook sink (already in workspace deps).
+# Optional async batched HTTPS audit webhook sink (already in workspace deps).
 reqwest.workspace = true
 serde.workspace = true
-# `T12.3`: the `Impersonate-User`/`Impersonate-Group` tower layer, and the ONE shared hyper
+# The `Impersonate-User`/`Impersonate-Group` tower layer, and the ONE shared hyper
 # connector every impersonated `kube::Client` is built over (no per-reconcile connector).
 http.workspace = true
 hyper-timeout.workspace = true
@@ -57,13 +57,13 @@ tower.workspace = true
 k8s-openapi.workspace = true
 # `unstable-runtime` is required for `Controller::for_stream`, the only kube 5.1 API
 # that accepts a pre-filtered watch stream. Without it the composite watch predicate
-# (T05.2) could only be applied *after* a reconcile had already been enqueued.
+# could only be applied *after* a reconcile had already been enqueued.
 kube = { workspace = true, features = ["runtime", "client", "rustls-tls", "unstable-runtime"] }
 # Merge-patch bodies for the always-update-status wrapper.
 serde_json.workspace = true
-# `T15.1`: the metric families, their typed label sets, and the text (0.0.4) exposition.
+# The metric families, their typed label sets, and the text (0.0.4) exposition.
 prometheus-client.workspace = true
-# `T15.2`: optional OpenTelemetry OTLP tracing layer (no-op unless `OTEL_EXPORTER_OTLP_ENDPOINT`
+# Optional OpenTelemetry OTLP tracing layer (no-op unless `OTEL_EXPORTER_OTLP_ENDPOINT`
 # is set).
 opentelemetry.workspace = true
 opentelemetry_sdk.workspace = true

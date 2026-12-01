@@ -9,7 +9,7 @@ description: >-
 
 # FerrisCD Task Execution Cycle
 
-Use this procedure for a task `TXX.Y` from `docs/roadmap/`. The standing
+Use this procedure for non-trivial FerrisCD implementation tasks. The standing
 instructions live in `.commandcode/agents/`, so keep each per-task prompt short.
 
 ## Step 0: Pick the path
@@ -18,10 +18,9 @@ instructions live in `.commandcode/agents/`, so keep each per-task prompt short.
 - **Everything else:** run the subagent cycle below.
 
 ## Step 1: Load the contract (Coordinator)
-Read the exact `TXX.Y` entry (`Why`, `Detailed Requirements`, `Outputs`,
-`Verification`, `Trap Guard`) and the relevant `docs/MASTER_PLAN.md` section.
-Write a compact brief: task ID, spec path, outputs, trap guard, branch, and any
-binding decisions. Do **not** paste the whole spec into the subagent prompt.
+Read the relevant requirements, `docs/ARCHITECTURE.md`, and the target files.
+Write a compact brief: scope, outputs, safety invariants/trap guards, branch,
+and any binding decisions. Do **not** paste huge specs into the subagent prompt.
 
 ## Step 2: Optional research (parallel, only if API is uncertain)
 Delegate to **`ferriscd-researcher`** for exact `gix`/`kube`/`serde-saphyr`

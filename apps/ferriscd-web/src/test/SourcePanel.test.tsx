@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
@@ -49,7 +63,7 @@ describe("SourcePanel repository affordances", () => {
   });
 });
 
-describe("SourcePanel (T18.4)", () => {
+describe("SourcePanel", () => {
   it("names the source kind and splits an OCI tag from its pinned digest", () => {
     const card = sourceCard(sampleOciApp);
 
@@ -92,7 +106,7 @@ describe("SourcePanel (T18.4)", () => {
   });
 
   it("falls back to a single revision row when the API omits both OCI fields", () => {
-    // A pre-`T18.4` server (or a partially-populated status) must still render
+    // An older server (or a partially-populated status) must still render
     // something an operator can act on rather than an empty card.
     const card = sourceCard({
       ...sampleOciApp,

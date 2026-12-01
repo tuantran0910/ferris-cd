@@ -1,10 +1,24 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 #![allow(clippy::expect_used, clippy::unwrap_used)]
-//! HTTP-level tests for the `T17.3` observability surfaces:
+//! HTTP-level tests for the observability surfaces:
 //! `GET /api/v1/applications/{namespace}/{name}/events` and the SSE feed
 //! `GET /api/v1/applications/stream`.
 //!
 //! Everything runs in-process with `tower::ServiceExt::oneshot`: the real router, the real auth
-//! middleware, the real `T14.4` RBAC matcher and the real DTO mapping, with only the cluster replaced
+//! middleware, the real RBAC matcher and the real DTO mapping, with only the cluster replaced
 //! by fakes. What is asserted is exactly what the roadmap's verification bullets say:
 //!
 //! * `/events` is `404` when the caller cannot see the `Application` (indistinguishable from "does
@@ -808,7 +822,7 @@ async fn a_failing_snapshot_ends_the_stream_with_one_error_frame() {
     assert_eq!(snapshots.dropped(), 1);
 }
 
-/// **Trap guard:** the bearer token comes from the `Authorization` header. A token in the query
+/// The bearer token comes from the `Authorization` header. A token in the query
 /// string (the only thing an `EventSource` could do) is not a credential here.
 #[tokio::test]
 async fn the_stream_authenticates_from_the_header_only_never_from_the_query() {

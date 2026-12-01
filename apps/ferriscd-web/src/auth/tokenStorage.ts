@@ -1,7 +1,21 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 /**
  * Bearer token storage for FerrisCD Web UI.
  *
- * Security invariant (Trap Guard T16.1):
+ * Security invariant:
  * - Tokens are stored ONLY in process memory and `window.sessionStorage`.
  * - Tokens are NEVER written to `localStorage` or serialized into URL query/hash parameters.
  * - URL query/hash parameters are never trusted as a token source.

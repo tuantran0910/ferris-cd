@@ -1,10 +1,24 @@
-//! Deterministic Kubernetes priority-tier ordering (T08.1).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Deterministic Kubernetes priority-tier ordering.
 //!
 //! Applying a bundle in filesystem order is broken in both directions:
 //!
 //! * a `Deployment` applied before its `Namespace` fails with `404`,
 //! * a custom resource applied before its `CustomResourceDefinition` fails with
-//!   `NoMatchesForKind` (trap T6), and
+//!   `NoMatchesForKind`, and
 //! * pruning in apply order deletes a `Namespace` before the workloads inside it, which makes
 //!   the delete cascade look like a partial failure.
 //!
@@ -28,7 +42,7 @@
 //! | 10 | `Ingress`, `NetworkPolicy`, `HorizontalPodAutoscaler`, `PodDisruptionBudget` | attach to a workload/service |
 //! | 11 | everything else (custom resources, webhooks, …) | depends on a CRD applied in tier 2 |
 //!
-//! # Trap guard: custom resources never outrank a CRD
+//! # Ordering invariant: custom resources never outrank a CRD
 //!
 //! Tier lookup matches on **group + kind**, never on `kind` alone. A custom resource may legally
 //! be called `Service`, `Deployment`, or even `CustomResourceDefinition` in its own API group; a
@@ -111,7 +125,7 @@ pub fn tier(resource: &DesiredResource) -> u8 {
 ///
 /// Tier matching is **group-aware** on purpose: a custom resource is free to be called
 /// `Service` or `Deployment` in its own API group, and matching on `kind` alone would sort it
-/// into a native tier — i.e. before the `CustomResourceDefinition` that defines it (trap T6).
+/// into a native tier — i.e. before the `CustomResourceDefinition` that defines it.
 #[must_use]
 pub fn tier_of(group: &str, kind: &str) -> u8 {
     match (group, kind) {
@@ -376,7 +390,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard (T6):** whatever a bundle contains, every
+    /// Whatever a bundle contains, every
     /// `CustomResourceDefinition` is applied before every custom resource.
     #[test]
     fn custom_resources_always_sort_after_every_crd() {

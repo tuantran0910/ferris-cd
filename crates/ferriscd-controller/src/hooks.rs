@@ -1,4 +1,18 @@
-//! Lifecycle-hook **execution** (`T10.3`, `T10.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Lifecycle-hook **execution**.
 //!
 //! [`ferriscd_engine::graph::hooks`] owns the pure half: which rendered resources are hooks, which
 //! phases they run in, and which deletion policy applies. This module owns the impure half, and it
@@ -23,7 +37,7 @@
 //! `metadata.name` to key on. A requeue therefore observes *that* `Job` instead of creating
 //! another one.
 //!
-//! # Deletion policies (`T10.4`)
+//! # Deletion policies
 //!
 //! | policy | when the object is deleted |
 //! |---|---|
@@ -32,13 +46,13 @@
 //! | `HookFailed` | as soon as the hook is observed `Degraded` |
 //!
 //! `BeforeHookCreation` never deletes and creates in one pass: `Delete` is asynchronous in
-//! Kubernetes, so re-creating immediately answers `409 AlreadyExists` (finding M3). The pass that
+//! Kubernetes, so re-creating immediately answers `409 AlreadyExists`. The pass that
 //! deleted returns [`HookRun::pending_delete`], and the next pass sees `404` and creates.
 //!
 //! # Failure semantics
 //!
 //! A hook that reports `Degraded` is observed as `Degraded`, which makes the wave state machine
-//! enter `SyncFail` (`T10.1`). A failing **`SyncFail`** hook can never hang an operation: the
+//! enter `SyncFail`. A failing **`SyncFail`** hook can never hang an operation: the
 //! machine turns it into the terminal `Failed` phase (`SyncFail hooks did not complete`), so the
 //! cleanup path is best-effort by construction.
 
@@ -61,7 +75,7 @@ use crate::sync::DeleteOutcome;
 /// lifecycle — including the async `404` wait — is provable without a cluster.
 ///
 /// Deliberately not `'static`: `PassHooks` **borrows** the pass's cluster access, because a hook
-/// must be created and observed as the identity that pass deploys with (`T12.3`).
+/// must be created and observed as the identity that pass deploys with.
 pub trait HookCluster: Send + Sync {
     /// Creates the hook object, returning the object the API server persisted.
     ///
@@ -97,8 +111,8 @@ pub struct HookRun {
     pub records: Vec<ActiveHook>,
     /// Health observed for each *created* hook object, keyed by its live [`ResourceKey`].
     ///
-    /// The caller merges these into the step's health set (`T10.1`): a `ferriscd.io/hook: Sync`
-    /// `Job` that is still `Progressing` must keep its wave open (finding M-2).
+    /// The caller merges these into the step's health set: a `ferriscd.io/hook: Sync`
+    /// `Job` that is still `Progressing` must keep its wave open.
     pub observed: BTreeMap<ResourceKey, HealthStatus>,
     /// Names of hook objects whose delete this pass confirmed (metrics/log seam).
     pub deleted: Vec<String>,
@@ -106,7 +120,7 @@ pub struct HookRun {
     pub created: usize,
     /// A named hook whose previous run is still being deleted (`BeforeHookCreation`).
     ///
-    /// The step must requeue instead of creating: the delete is asynchronous (finding M3). Its
+    /// The step must requeue instead of creating: the delete is asynchronous. Its
     /// presence also means "the phase is not satisfied yet", which is what the caller reports.
     pub pending_delete: Option<String>,
 }
@@ -123,7 +137,7 @@ impl HookRun {
 ///
 /// The partial run is not an afterthought: the record of a hook created before the error is the
 /// only thing that keeps the retry from creating a second `generateName` object (a second database
-/// migration, finding H-NEW). Returning the error alone would throw that record away, so the caller
+/// migration). Returning the error alone would throw that record away, so the caller
 /// must merge [`Self::run`] into `status.operationState.activeHooks` *before* it looks at
 /// [`Self::error`].
 #[derive(Debug, Default)]
@@ -172,7 +186,7 @@ pub const fn hook_phase(phase: SyncPhase) -> Option<HookPhase> {
 /// identity).
 ///
 /// A failure never discards what the pass already did: [`HookStep::run`] carries the records of
-/// every hook created before the error, and the caller persists them (finding H-NEW).
+/// every hook created before the error, and the caller persists them.
 ///
 /// A *hook verdict* is never an error: a `Degraded` hook is data that the state machine turns into
 /// `SyncFail`; only an API/policy failure lands in [`HookStep::error`].
@@ -226,7 +240,7 @@ async fn run_step_into(
                     .contains(&HookDeletePolicy::BeforeHookCreation)
             {
                 // Delete a previous run first, and never create in the same pass: the delete is
-                // asynchronous, so an immediate re-create answers `409 AlreadyExists` (finding M3).
+                // asynchronous, so an immediate re-create answers `409 AlreadyExists`.
                 if let DeleteOutcome::Deleted = cluster.delete_hook(hook.key(), version).await? {
                     run.pending_delete = Some(hook.key().name.clone());
                     return Ok(());
@@ -250,8 +264,8 @@ async fn run_step_into(
                 .to_owned();
             let key = hook_key(hook, &name);
             run.created = run.created.saturating_add(1);
-            // Freshly created: the pass observed it *before* writing, so it is `Progressing` (the
-            // `T09.5` rule) — never `Healthy`, which would advance the wave on a Job that has not
+            // Freshly created: the pass observed it *before* writing, so it is `Progressing`
+            // — never `Healthy`, which would advance the wave on a Job that has not
             // even started.
             run.observed.insert(key, HealthStatus::Progressing);
             run.records
@@ -532,10 +546,10 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // T10.3: creation, `generateName`, tracking
+    // Creation, `generateName`, tracking
     // ---------------------------------------------------------------------
 
-    /// Finding H2: a `generateName` hook is created exactly once, and its generated name is what
+    /// A `generateName` hook is created exactly once, and its generated name is what
     /// the following requeues observe — never a second `Job`.
     #[test]
     fn a_generate_name_hook_is_created_once_and_tracked_by_its_generated_name() {
@@ -655,7 +669,7 @@ mod tests {
                 .map(|hook| hook.key().name.clone())
                 .collect::<Vec<_>>(),
             vec!["migrate".to_owned(), "smoke".to_owned()],
-            "T10.3: PreSync hooks run sorted by wave"
+            "PreSync hooks run sorted by wave"
         );
         assert_eq!(
             hooks_for_step(&partition, SyncStep::sync_fail(0))
@@ -676,7 +690,7 @@ mod tests {
         );
     }
 
-    /// Finding M-2: a `ferriscd.io/hook: Sync` hook belongs to the wave it shares a number with,
+    /// A `ferriscd.io/hook: Sync` hook belongs to the wave it shares a number with,
     /// and to no other wave.
     #[test]
     fn sync_hooks_belong_to_their_own_wave_only() {
@@ -714,10 +728,10 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // T10.4: delete policies
+    // Delete policies
     // ---------------------------------------------------------------------
 
-    /// Finding M3: `BeforeHookCreation` deletes the previous run and *does not* create in the same
+    /// `BeforeHookCreation` deletes the previous run and *does not* create in the same
     /// pass; the next pass sees `404` and creates.
     #[test]
     fn before_hook_creation_deletes_then_waits_for_404_before_recreating() {
@@ -738,7 +752,7 @@ mod tests {
         assert_eq!(
             cluster.creates(),
             Vec::<String>::new(),
-            "creating in the same pass as the delete answers 409 AlreadyExists (finding M3)"
+            "creating in the same pass as the delete answers 409 AlreadyExists"
         );
         assert_eq!(first.pending_delete.as_deref(), Some("migrate"));
         assert!(first.records.is_empty());
@@ -919,7 +933,7 @@ mod tests {
         assert_eq!(run.records[0].health, HealthStatus::Degraded);
     }
 
-    /// **Finding H-NEW:** a step that fails on the *second* hook still reports what it created, so
+    /// A step that fails on the *second* hook still reports what it created, so
     /// the caller can persist it and the retry observes hook #1 instead of creating a duplicate
     /// `generateName` object (a second migration).
     #[test]

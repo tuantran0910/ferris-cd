@@ -1,4 +1,18 @@
-//! Live `v2.0` disaster-recovery and zero-downtime-upgrade suite (`T20.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live `v2.0` disaster-recovery and zero-downtime-upgrade suite.
 //!
 //! Two stories, in the order an operator lives them:
 //!
@@ -104,7 +118,7 @@ const BACKUP_SECRET_PASSWORD: &str = "s3cr3t-pa55word-never-in-a-bundle";
 /// A **tenant** namespace that holds a decoy credential `Secret` (`H-NEW-1`).
 ///
 /// FerrisCD reads every credential type it consumes from the control-plane namespace only (a
-/// namespaced `Api<Secret>`; `T12.4`/`T13.1`/`T19.1`/`T19.4`), so a labelled `Secret` here is not a
+/// namespaced `Api<Secret>`), so a labelled `Secret` here is not a
 /// credential a restore can depend on and a bundle must not record it — the review's
 /// "`team-a/payments-repo`" scenario.
 const BACKUP_TENANT_NAMESPACE: &str = "ferriscd-backup-tenant";
@@ -142,7 +156,7 @@ fn acquire(lock: &'static Mutex<()>) -> std::sync::MutexGuard<'static, ()> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// **`T20.4` acceptance:** a `v1.0` → `v2.0` in-place upgrade disturbs nothing.
+/// **Acceptance:** a `v1.0` → `v2.0` in-place upgrade disturbs nothing.
 #[test]
 #[ignore = "requires a live kind cluster (make kind-up), git, kubectl and a registry:2 image"]
 fn a_v1_0_to_v2_0_upgrade_keeps_ten_workloads_running() {
@@ -327,7 +341,7 @@ fn a_v1_0_to_v2_0_upgrade_keeps_ten_workloads_running() {
     new.stop();
 }
 
-/// **`T20.4` acceptance:** `ferriscd backup export`/`restore` is secret-free, ordered, idempotent and
+/// **Acceptance:** `ferriscd backup export`/`restore` is secret-free, ordered, idempotent and
 /// pre-flights its credentials.
 #[test]
 #[ignore = "requires a live kind cluster (make kind-up) and kubectl"]
@@ -415,7 +429,7 @@ fn a_backup_bundle_round_trips_through_a_disaster_recovery_restore() {
         document.contains("sha256:"),
         "the bundle must carry an integrity digest"
     );
-    // The **trap guard**: no secret material, in any shape.
+    // Security invariant: no secret material, in any shape.
     for forbidden in [
         BACKUP_SECRET_PASSWORD,
         "stringData",

@@ -1,4 +1,18 @@
-//! Low-cardinality Prometheus metrics (`T15.1`) and the dedicated `/metrics` listener.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Low-cardinality Prometheus metrics and the dedicated `/metrics` listener.
 //!
 //! # Why every label is a *type*
 //!
@@ -7,14 +21,14 @@
 //! information an operator would *like* to see: the commit SHA, the error message, the resource
 //! name, the repository URL. On a fleet of a few hundred `Application`s these grow without bound —
 //! one series per commit per app, one per distinct error string — and they take the Prometheus
-//! server down with them, which is the opposite of observability (roadmap `T15.1` trap guard).
+//! server down with them, which is the opposite of observability.
 //!
 //! So the label sets here are *not* `HashMap<String, String>`. They are three private structs whose
 //! fields are `&'static str` (or, for the two labels the roadmap requires, the `Application`'s
 //! identity), built only from [`ReconcileResult`], [`crate::controller::FailureClass`],
 //! [`SyncStatus`], [`HealthStatus`] and `CacheOutcome`. There is no constructor that accepts a
 //! runtime string, so `commit_sha=…`, `error_message=…` or `resource=…` cannot be expressed at all —
-//! and the `T15.1` tests assert the exposed label *names* against an allow-list per family, so a
+//! and the tests assert the exposed label *names* against an allow-list per family, so a
 //! future field cannot sneak in unnoticed either.
 //!
 //! | Family | Type | Labels | Cardinality |
@@ -44,7 +58,7 @@
 //! `axum` listener on its own port (`--metrics-addr`,
 //! `FERRISCD_METRICS_ADDR`, default [`DEFAULT_METRICS_ADDR`]) and is **never** routed by
 //! `ferriscd-server`'s API router: the API port carries the bearer-protected `/api/v1/*` surface and
-//! the unauthenticated `/healthz`, `/readyz` probes (`T14.3`), and mixing scrapes into it would
+//! the unauthenticated `/healthz`, `/readyz` probes, and mixing scrapes into it would
 //! either expose the API to a scraper's network or force a credential onto Prometheus.
 //!
 //! # Where the observations come from
@@ -120,18 +134,18 @@ pub const APP_HEALTH_STATUS: &str = "ferriscd_app_health_status";
 
 /// Scraped name of the Git fetch latency histogram.
 ///
-/// `T18.4` added the labelled [`SOURCE_FETCH_DURATION_SECONDS`] family for both source kinds; this
-/// unlabelled one is kept so the dashboards and alerts written against `T15.1` keep working.
+/// [`SOURCE_FETCH_DURATION_SECONDS`] is the labelled family for both source kinds; this
+/// unlabelled one is kept so the dashboards and alerts written against keep working.
 pub const GIT_FETCH_DURATION_SECONDS: &str = "ferriscd_git_fetch_duration_seconds";
 
-/// Scraped name of the source-fetch latency histogram, labelled by `source_kind` (`T18.4`).
+/// Scraped name of the source-fetch latency histogram, labelled by `source_kind`.
 pub const SOURCE_FETCH_DURATION_SECONDS: &str = "ferriscd_source_fetch_duration_seconds";
 
-/// The `source_kind` label values (`T18.4`).
+/// The `source_kind` label values.
 ///
 /// A **closed enum rendered as `&'static str`**, exactly like the other bounded labels: the registry
 /// host, the repository, the tag and the digest are all high-cardinality (and the digest is
-/// attacker-influenced), so none of them may ever become a label (`T18.4` trap guard).
+/// attacker-influenced), so none of them may ever become a label.
 pub const SOURCE_KINDS: [&str; 2] = ["git", "oci"];
 
 /// Registered name of the render-cache counter (see [`RECONCILE_COUNTER`] for the `_total` suffix).
@@ -143,54 +157,54 @@ pub const RENDER_CACHE_TOTAL: &str = "ferriscd_render_cache_total";
 /// Scraped name of the in-flight reconcile gauge.
 pub const ACTIVE_RECONCILES: &str = "ferriscd_active_reconciles";
 
-/// Registered name of the live RBAC reload counter (`T17.1`).
+/// Registered name of the live RBAC reload counter.
 pub const RBAC_RELOAD_COUNTER: &str = "ferriscd_rbac_reload";
 
-/// Scraped name of the live RBAC reload counter (`T17.1`).
+/// Scraped name of the live RBAC reload counter.
 pub const RBAC_RELOAD_TOTAL: &str = "ferriscd_rbac_reload_total";
 
-/// Registered name of the RBAC watch error counter (`T17.1`).
+/// Registered name of the RBAC watch error counter.
 pub const RBAC_WATCH_ERRORS: &str = "ferriscd_rbac_watch_errors";
 
-/// Scraped name of the RBAC watch error counter (`T17.1`).
+/// Scraped name of the RBAC watch error counter.
 pub const RBAC_WATCH_ERRORS_TOTAL: &str = "ferriscd_rbac_watch_errors_total";
-/// Registered name of the compliance audit events counter (`T17.2`).
+/// Registered name of the compliance audit events counter.
 pub const AUDIT_EVENTS_COUNTER: &str = "ferriscd_audit_events";
 
-/// Scraped name of the compliance audit events counter (`T17.2`).
+/// Scraped name of the compliance audit events counter.
 pub const AUDIT_EVENTS_TOTAL: &str = "ferriscd_audit_events_total";
 
-/// Registered name of the dropped compliance audit events counter (`T17.2`).
+/// Registered name of the dropped compliance audit events counter.
 pub const AUDIT_DROPPED_COUNTER: &str = "ferriscd_audit_dropped";
 
-/// Scraped name of the dropped compliance audit events counter (`T17.2`).
+/// Scraped name of the dropped compliance audit events counter.
 pub const AUDIT_DROPPED_TOTAL: &str = "ferriscd_audit_dropped_total";
 
-/// Registered name of the `T18.2` drift-watcher fallback counter.
+/// Registered name of the drift-watcher fallback counter.
 pub const DRIFT_FALLBACK_COUNTER: &str = "ferriscd_drift_watcher_fallback";
 
-/// Scraped name of the `T18.2` drift-watcher fallback counter.
+/// Scraped name of the drift-watcher fallback counter.
 pub const DRIFT_FALLBACK_TOTAL: &str = "ferriscd_drift_watcher_fallback_total";
 
-/// Registered name of the `T18.2` drift-watcher event counter.
+/// Registered name of the drift-watcher event counter.
 pub const DRIFT_EVENTS_COUNTER: &str = "ferriscd_drift_watcher_events";
 
-/// Scraped name of the `T18.2` drift-watcher event counter.
+/// Scraped name of the drift-watcher event counter.
 pub const DRIFT_EVENTS_TOTAL: &str = "ferriscd_drift_watcher_events_total";
 
-/// Registered name of the `T18.2` drift-trigger counter (one per enqueued reconcile).
+/// Registered name of the drift-trigger counter (one per enqueued reconcile).
 pub const DRIFT_TRIGGERS_COUNTER: &str = "ferriscd_drift_watcher_triggers";
 
-/// Scraped name of the `T18.2` drift-trigger counter.
+/// Scraped name of the drift-trigger counter.
 pub const DRIFT_TRIGGERS_TOTAL: &str = "ferriscd_drift_watcher_triggers_total";
 
-/// Scraped name of the `T18.2` active-metadata-watch gauge.
+/// Scraped name of the active-metadata-watch gauge.
 pub const DRIFT_ACTIVE_WATCHES: &str = "ferriscd_drift_watcher_active_watches";
 
-/// Registered name of the notification delivery counter (`T19.4`).
+/// Registered name of the notification delivery counter.
 pub const NOTIFICATIONS_COUNTER: &str = "ferriscd_notifications";
 
-/// Scraped name of the notification delivery counter (`T19.4`).
+/// Scraped name of the notification delivery counter.
 pub const NOTIFICATIONS_TOTAL: &str = "ferriscd_notifications_total";
 
 /// The **complete** `result` label set, in the order it is documented.
@@ -212,17 +226,17 @@ pub const HEALTH_STATUS_VALUES: [&str; 6] = [
 /// The **complete** `outcome` label set of [`RENDER_CACHE_TOTAL`].
 pub const CACHE_OUTCOMES: [&str; 2] = ["hit", "miss"];
 
-/// The **complete** `outcome` label set of [`RBAC_RELOAD_TOTAL`] (`T17.1`).
+/// The **complete** `outcome` label set of [`RBAC_RELOAD_TOTAL`].
 pub const RBAC_RELOAD_OUTCOMES: [&str; 3] = ["ok", "error", "deleted"];
 
-/// The **complete** `reason` label set of [`DRIFT_FALLBACK_TOTAL`] (`T18.2`).
+/// The **complete** `reason` label set of [`DRIFT_FALLBACK_TOTAL`].
 ///
 /// These are exactly the three answers that mean "this watch will never succeed": the controller
 /// cannot list/watch that kind in that scope. Every other error (a `429`, a `500`, a dropped
 /// connection) is transient and must not park a watcher for fifteen minutes.
 pub const DRIFT_FALLBACK_REASONS: [&str; 3] = ["forbidden", "not_found", "method_not_allowed"];
 
-/// The **complete** `outcome` label set of [`DRIFT_EVENTS_TOTAL`] (`T18.2`).
+/// The **complete** `outcome` label set of [`DRIFT_EVENTS_TOTAL`].
 ///
 /// Six fixed values: the five classifications of one watch event plus `dropped`, which counts a
 /// trigger the bounded controller queue refused. A drop is a latency event (Model 1 still converges
@@ -237,17 +251,16 @@ pub const DRIFT_EVENT_OUTCOMES: [&str; 6] = [
     "dropped",
 ];
 
-/// The **complete** `service` label set of [`NOTIFICATIONS_TOTAL`] (`T19.4`).
+/// The **complete** `service` label set of [`NOTIFICATIONS_TOTAL`].
 pub const NOTIFICATION_SERVICES: [&str; 4] = ["slack", "teams", "pagerduty", "webhook"];
 
-/// The **complete** `outcome` label set of [`NOTIFICATIONS_TOTAL`] (`T19.4`).
+/// The **complete** `outcome` label set of [`NOTIFICATIONS_TOTAL`].
 ///
 /// `suppressed` **is** recorded in production: the observer's deduplication and rate-limit gates
 /// emit it (`notifications::observer`) and it is the label that answers "how much am I being rate
 /// limited / deduplicated?" after an alert storm. `dropped` covers an unresolvable channel, a
 /// service mismatch and a full queue. Keeping the set fixed here means a future outcome cannot
-/// become a cardinality surprise (finding **R1-N3**: the previous comment claimed `suppressed` was
-/// unused, which was wrong).
+/// become a cardinality surprise.
 pub const NOTIFICATION_OUTCOMES: [&str; 4] = ["delivered", "failed", "dropped", "suppressed"];
 
 /// First bucket of the latency histograms (5 ms).
@@ -324,11 +337,11 @@ impl CacheOutcome {
     }
 }
 
-/// Which kind of source a fetch resolved (`T18.4`).
+/// Which kind of source a fetch resolved.
 ///
 /// The `source_kind` label set ([`SOURCE_KINDS`]). Deliberately a two-variant enum: a registry host,
 /// a repository, a tag or a digest would each be an unbounded series, and a digest is directly
-/// attacker-influenced (`T18.4` trap guard).
+/// attacker-influenced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
     /// A Git repository (`spec.source.git`).
@@ -348,7 +361,7 @@ impl SourceKind {
     }
 }
 
-/// `source_kind` label set for [`SOURCE_FETCH_DURATION_SECONDS`] (`T18.4`).
+/// `source_kind` label set for [`SOURCE_FETCH_DURATION_SECONDS`].
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct SourceKindLabels {
     source_kind: &'static str,
@@ -376,7 +389,7 @@ impl ResultLabels {
     }
 }
 
-/// Outcome of one live `ferriscd-rbac-cm` policy reload (`T17.1`).
+/// Outcome of one live `ferriscd-rbac-cm` policy reload.
 ///
 /// The variants are the fixed `outcome` label set ([`RBAC_RELOAD_OUTCOMES`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -441,7 +454,7 @@ impl ReasonLabels {
     }
 }
 
-/// Why a `T18.2` metadata watch gave up and parked on the `15m` cooldown.
+/// Why a metadata watch gave up and parked on the `15m` cooldown.
 ///
 /// The variants are exactly the `reason` label set ([`DRIFT_FALLBACK_REASONS`]): a fixed
 /// three-value set, so the family's cardinality cannot grow with the fleet or with the error
@@ -480,7 +493,7 @@ impl DriftFallbackReason {
     }
 }
 
-/// How one `T18.2` metadata watch event was handled.
+/// How one metadata watch event was handled.
 ///
 /// The variants are exactly the `outcome` label set ([`DRIFT_EVENT_OUTCOMES`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -555,7 +568,7 @@ struct RenderCacheSeen {
     misses: u64,
 }
 
-/// How one notification delivery ended (`T19.4`).
+/// How one notification delivery ended.
 ///
 /// The variants are the `outcome` label set ([`NOTIFICATION_OUTCOMES`]): a receiver's status code or
 /// error message never reaches a label.
@@ -585,7 +598,7 @@ impl NotificationOutcome {
     }
 }
 
-/// `service`/`outcome` label set for [`NOTIFICATIONS_TOTAL`] (`T19.4`).
+/// `service`/`outcome` label set for [`NOTIFICATIONS_TOTAL`].
 ///
 /// Both labels are `&'static str` drawn from the fixed sets above, so the series count is at most
 /// `4 × 4` regardless of how many `Application`s notify.
@@ -604,7 +617,7 @@ impl NotificationLabels {
     }
 }
 
-/// `category`/`outcome` label set for [`AUDIT_EVENTS_TOTAL`] (`T17.2`).
+/// `category`/`outcome` label set for [`AUDIT_EVENTS_TOTAL`].
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct AuditEventLabels {
     category: &'static str,
@@ -662,7 +675,7 @@ impl std::fmt::Debug for Metrics {
 /// `(family, type)` of everything [`Metrics::new`] registers, for `Debug` and the docs.
 ///
 /// **Advisory only:** it is hand-maintained documentation of the registry, not the source of truth
-/// — the registration in [`Metrics::new`] and the `T15.1` tests are. A family added there without a
+/// — the registration in [`Metrics::new`] and the tests are. A family added there without a
 /// row here does not break anything (and is caught by the tests), it just reads as an omission.
 const FAMILY_DESCRIPTIONS: [(&str, &str); 17] = [
     (RECONCILE_DURATION_SECONDS, "histogram"),
@@ -694,7 +707,7 @@ fn latency_histogram() -> Histogram {
 }
 
 impl Metrics {
-    /// Creates a registry with every `T15.1` / `T17.1` family registered.
+    /// Creates a registry with every / family registered.
     #[must_use]
     pub fn new() -> Self {
         let reconcile_duration =
@@ -856,7 +869,7 @@ impl Metrics {
                 .render_cache_total
                 .get_or_create_owned(&OutcomeLabels::of(outcome));
         }
-        // `T18.4`: both source kinds are zero-instantiated, so a fresh replica exposes
+        // Both source kinds are zero-instantiated, so a fresh replica exposes
         // `source_kind="git"` and `source_kind="oci"` before its first fetch.
         for source_kind in [SourceKind::Git, SourceKind::Oci] {
             metrics
@@ -890,7 +903,7 @@ impl Metrics {
                     .get_or_create_owned(&AuditEventLabels::of(category, outcome));
             }
         }
-        // `T18.2`: the drift watcher's two fixed sets are zero-instantiated, so a replica that
+        // The drift watcher's two fixed sets are zero-instantiated, so a replica that
         // opted in but has not received a watch event yet still exposes a `0` series (a missing
         // series and a zero series alert differently). `drift_triggers_total` is a plain counter
         // and `drift_active_watches` a plain gauge: both encode without a series.
@@ -915,7 +928,7 @@ impl Metrics {
                 .drift_events_total
                 .get_or_create_owned(&OutcomeLabels::of_drift(outcome));
         }
-        // `T19.4`: the notification families are pre-created too, so `rate(failures)` exists (as a
+        // The notification families are pre-created too, so `rate(failures)` exists (as a
         // zero) on a replica that has not delivered anything yet.
         for service in NOTIFICATION_SERVICES {
             for outcome in [
@@ -932,14 +945,14 @@ impl Metrics {
         metrics
     }
 
-    /// Records one handled metadata-watch event of the opt-in drift watcher (`T18.2`).
+    /// Records one handled metadata-watch event of the opt-in drift watcher.
     pub fn record_drift_event(&self, outcome: DriftWatchOutcome) {
         self.drift_events_total
             .get_or_create_owned(&OutcomeLabels::of_drift(outcome))
             .inc();
     }
 
-    /// Records one watch that parked on the `T18.2` fallback cooldown.
+    /// Records one watch that parked on the fallback cooldown.
     pub fn record_drift_fallback(&self, reason: DriftFallbackReason) {
         self.drift_fallback_total
             .get_or_create_owned(&ReasonLabels::of(reason))
@@ -951,19 +964,19 @@ impl Metrics {
         self.drift_triggers_total.inc();
     }
 
-    /// Sets how many `PartialObjectMetadata` watches are active right now (`T18.2`).
+    /// Sets how many `PartialObjectMetadata` watches are active right now.
     pub fn set_drift_active_watches(&self, watches: usize) {
         self.drift_active_watches.set(watches as i64);
     }
 
-    /// Records one live `ferriscd-rbac-cm` policy reload outcome (`T17.1`).
+    /// Records one live `ferriscd-rbac-cm` policy reload outcome.
     pub fn record_rbac_reload(&self, outcome: RbacReloadOutcome) {
         self.rbac_reload_total
             .get_or_create_owned(&OutcomeLabels::of_rbac_reload(outcome))
             .inc();
     }
 
-    /// Records one RBAC watch failure (`T17.1`).
+    /// Records one RBAC watch failure.
     ///
     /// Kept separate from [`Self::record_rbac_reload`]: an operator alerting on
     /// `outcome="error"` must see *bad policy edits*, not API-server watch blips, while a
@@ -972,7 +985,7 @@ impl Metrics {
         self.rbac_watch_errors.inc();
     }
 
-    /// Records one notification delivery attempt (`T19.4`).
+    /// Records one notification delivery attempt.
     ///
     /// The `service` label is derived from the typed enum, so a runtime string (a channel name, a
     /// URL) can never become a label and the set stays at [`NOTIFICATION_SERVICES`].
@@ -982,19 +995,19 @@ impl Metrics {
             .inc();
     }
 
-    /// Records one emitted compliance audit event (`T17.2`).
+    /// Records one emitted compliance audit event.
     pub fn record_audit_event(&self, category: AuditCategory, outcome: AuditOutcome) {
         self.audit_events_total
             .get_or_create_owned(&AuditEventLabels::of(category, outcome))
             .inc();
     }
 
-    /// Records one compliance audit event dropped by a non-blocking external sink (`T17.2`).
+    /// Records one compliance audit event dropped by a non-blocking external sink.
     pub fn record_audit_dropped(&self) {
         self.audit_dropped_total.inc();
     }
 
-    /// Records `count` compliance audit events dropped by a non-blocking external sink (`T17.2`).
+    /// Records `count` compliance audit events dropped by a non-blocking external sink.
     pub fn record_audit_dropped_by(&self, count: u64) {
         self.audit_dropped_total.inc_by(count);
     }
@@ -1055,7 +1068,7 @@ impl Metrics {
     /// Called when an `Application` is deleted (`CleanupDisposition::Release`): the object is gone,
     /// so its `ferriscd_app_sync_status`/`ferriscd_app_health_status` series would otherwise stay in
     /// the exposition forever, reporting a status nobody can act on and slowly growing the registry
-    /// (the cardinality trap `T15.1` exists to avoid). Families with no series left simply stop
+    /// (the cardinality trap exists to avoid). Families with no series left simply stop
     /// being exposed, exactly as before the first `Application` was observed.
     pub fn remove_app(&self, app_namespace: &str, app_name: &str) {
         for (family, statuses) in [
@@ -1075,14 +1088,14 @@ impl Metrics {
     /// Records one Git resolve/checkout duration in seconds.
     ///
     /// Writes both the historical unlabelled `ferriscd_git_fetch_duration_seconds` family and the
-    /// `T18.4` labelled one, so existing dashboards keep working while `source_kind` becomes
+    /// labelled one, so existing dashboards keep working while `source_kind` becomes
     /// queryable.
     pub fn record_git_fetch(&self, duration: Duration) {
         self.git_fetch_duration.observe(duration.as_secs_f64());
         self.record_source_fetch(SourceKind::Git, duration);
     }
 
-    /// Records one source resolve/materialize duration, by `source_kind` (`T18.4`).
+    /// Records one source resolve/materialize duration, by `source_kind`.
     ///
     /// The only label is the closed [`SourceKind`] enum, so the registry host, the repository, the
     /// tag and the digest can never widen the series count.
@@ -1194,7 +1207,7 @@ pub enum MetricsEncodeError {
 ///
 /// It wraps the real writer instead of re-deriving the outcome, because the *persisted* status is
 /// the one an operator sees: a pass that failed still patches `/status` (the always-update-status
-/// contract, trap T3), and the gauges must follow the same path.
+/// contract), and the gauges must follow the same path.
 pub struct MetricsStatusWriter {
     inner: Arc<dyn StatusWriter>,
     metrics: Metrics,
@@ -1353,7 +1366,7 @@ async fn scrape(State(metrics): State<Metrics>) -> Response {
 // Test support
 // ---------------------------------------------------------------------------
 
-/// Parser for the exposition format, shared by the `T15.1` tests in every module so a label
+/// Parser for the exposition format, shared by the tests in every module so a label
 /// assertion is made against *parsed* series instead of a hand-spelled line (which would silently
 /// pass if the encoder reordered labels).
 #[cfg(test)]
@@ -1609,7 +1622,7 @@ mod tests {
             (ACTIVE_RECONCILES, "gauge"),
             (RBAC_RELOAD_TOTAL, "counter"),
             (RBAC_WATCH_ERRORS_TOTAL, "counter"),
-            // `T18.2`: zero-instantiated, so a replica that opted in exposes the family (with a
+            // Zero-instantiated, so a replica that opted in exposes the family (with a
             // `0` series per reason) before its first watch event.
             (DRIFT_FALLBACK_TOTAL, "counter"),
             (DRIFT_EVENTS_TOTAL, "counter"),
@@ -1674,7 +1687,7 @@ mod tests {
         assert_eq!(exposition::samples_of(&samples, APP_HEALTH_STATUS).len(), 6);
     }
 
-    /// **Finding H1.** One Git fetch is **one** observation of each family.
+    /// One Git fetch is **one** observation of each family.
     ///
     /// `record_git_fetch` writes the historical unlabelled
     /// `ferriscd_git_fetch_duration_seconds` family *and* forwards to
@@ -1855,7 +1868,7 @@ mod tests {
             .expect("no serve error");
     }
 
-    /// **Trap guard:** the `result`/`status`/`outcome` values are the fixed sets and nothing else —
+    /// The `result`/`status`/`outcome` values are the fixed sets and nothing else —
     /// every variant is exercised, and the union of the exposed values must equal the documented
     /// constant.
     #[test]
@@ -1890,7 +1903,7 @@ mod tests {
             entries: 1,
             capacity: 1,
         });
-        // `T18.4`: both `source_kind` values, so the assertion below cannot pass vacuously.
+        // Both `source_kind` values, so the assertion below cannot pass vacuously.
         metrics.record_git_fetch(Duration::from_millis(5));
         metrics.record_source_fetch(SourceKind::Oci, Duration::from_millis(7));
         metrics.record_render_cache(RenderCacheStats {
@@ -1899,7 +1912,7 @@ mod tests {
             entries: 1,
             capacity: 1,
         });
-        // `T19.4`: every (service, outcome) pair, so the union below is the documented set.
+        // Every (service, outcome) pair, so the union below is the documented set.
         for service in [
             crate::notifications::NotificationService::Slack,
             crate::notifications::NotificationService::Teams,
@@ -1988,7 +2001,7 @@ mod tests {
         assert_eq!(CACHE_OUTCOMES.len(), 2);
     }
 
-    /// **Trap guard (the cardinality half):** no family labels anything unbounded. The label
+    /// No family labels anything unbounded. The label
     /// *names* are asserted against an allow-list per family, so a `commit_sha`, `error_message`,
     /// `repo_url` or `resource` label cannot be added without failing here.
     #[test]
@@ -2043,7 +2056,7 @@ mod tests {
             (APP_SYNC_STATUS, &["app_namespace", "app_name", "status"]),
             (APP_HEALTH_STATUS, &["app_namespace", "app_name", "status"]),
             (GIT_FETCH_DURATION_SECONDS, &["le"]),
-            // `T18.4`: the source-fetch histogram is labelled by the closed `source_kind` enum only
+            // The source-fetch histogram is labelled by the closed `source_kind` enum only
             // — never by a registry host, a repository, a tag or a digest.
             (SOURCE_FETCH_DURATION_SECONDS, &["source_kind", "le"]),
             (RENDER_CACHE_TOTAL, &["outcome"]),
@@ -2052,13 +2065,13 @@ mod tests {
             (RBAC_WATCH_ERRORS_TOTAL, &[]),
             (AUDIT_EVENTS_TOTAL, &["category", "outcome"]),
             (AUDIT_DROPPED_TOTAL, &[]),
-            // `T18.2`: the drift watcher's surface is `reason`/`outcome` plus two unlabelled
+            // The drift watcher's surface is `reason`/`outcome` plus two unlabelled
             // series — never a cluster name, a GVK, an object name or an error message.
             (DRIFT_FALLBACK_TOTAL, &["reason"]),
             (DRIFT_EVENTS_TOTAL, &["outcome"]),
             (DRIFT_TRIGGERS_TOTAL, &[]),
             (DRIFT_ACTIVE_WATCHES, &[]),
-            // `T19.4`: the notification counter is bounded to the `service` × `outcome` sets.
+            // The notification counter is bounded to the `service` × `outcome` sets.
             (NOTIFICATIONS_TOTAL, &["service", "outcome"]),
         ];
         assert_eq!(
@@ -2098,7 +2111,7 @@ mod tests {
         }
     }
 
-    /// **Trap guard (the injection half):** a hostile, absurdly long value cannot break out of its
+    /// A hostile, absurdly long value cannot break out of its
     /// label — it is escaped by the encoder, so it can neither forge a metric line nor change the
     /// number of series. The only free-form labels are the `Application`'s own identity, which the
     /// API server bounds (`metadata.namespace`/`metadata.name`).
@@ -2148,7 +2161,7 @@ mod tests {
         assert_eq!(exposition::samples_of(&samples, APP_SYNC_STATUS).len(), 3);
     }
 
-    /// **Trap guard (the growth half):** series are created per `Application`, never per reconcile.
+    /// Series are created per `Application`, never per reconcile.
     /// Fifty passes over two applications leave the same number of series as one pass.
     #[test]
     fn the_series_count_follows_applications_not_reconciles() {
@@ -2400,7 +2413,7 @@ mod tests {
             RECONCILE_DURATION_SECONDS,
             RECONCILE_TOTAL,
             GIT_FETCH_DURATION_SECONDS,
-            // `T18.4`: both source kinds are zero-instantiated, so `source_kind="git"` and
+            // Both source kinds are zero-instantiated, so `source_kind="git"` and
             // `source_kind="oci"` exist before the first fetch.
             SOURCE_FETCH_DURATION_SECONDS,
             RENDER_CACHE_TOTAL,
@@ -2409,7 +2422,7 @@ mod tests {
             RBAC_WATCH_ERRORS_TOTAL,
             AUDIT_EVENTS_TOTAL,
             AUDIT_DROPPED_TOTAL,
-            // `T18.2`: the drift watcher's two fixed label sets are instantiated up front too, so an
+            // The drift watcher's two fixed label sets are instantiated up front too, so an
             // opted-in replica exposes `0` series (rather than no series) before its first event.
             DRIFT_FALLBACK_TOTAL,
             DRIFT_EVENTS_TOTAL,

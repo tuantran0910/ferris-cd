@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { describe, expect, it, vi } from "vitest";
 import {
   base64UrlDecode,
@@ -22,7 +36,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-describe("PKCE S256 (T19.2)", () => {
+describe("PKCE S256", () => {
   it("reproduces the RFC 7636 appendix B test vector", async () => {
     // RFC 7636 §Appendix B: verifier -> S256 challenge.
     const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -94,7 +108,7 @@ describe("PKCE S256 (T19.2)", () => {
   });
 
   /**
-   * **`T19.2` finding `H2`:** the redirect URI must be one fixed, registered value, not
+   * Invariant: the redirect URI must be one fixed, registered value, not
    * `origin + pathname` — otherwise every deep link is a different URI the IdP has not registered,
    * and the tempting "fix" is a wildcard redirect URI (an open redirect).
    */

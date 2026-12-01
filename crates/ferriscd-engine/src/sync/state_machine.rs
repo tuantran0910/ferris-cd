@@ -1,4 +1,18 @@
-//! Re-entrant, non-blocking sync-operation state machine (`T10.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Re-entrant, non-blocking sync-operation state machine.
 //!
 //! A wave `-1` database-migration `Job` can take minutes. A reconcile worker must **never** sleep
 //! on it: blocking would starve every other `Application`, and a pod restart would lose all
@@ -30,13 +44,13 @@
 //! crash-safe (a worker killed after persisting `operationState` but before writing simply writes
 //! on the next pass).
 //!
-//! That re-dispatch is a *property of the same step*, not a new attempt (finding H-1): it keeps the
+//! That re-dispatch is a *property of the same step*, not a new attempt: it keeps the
 //! existing `phaseStartedAt` (otherwise every unobserved pass would reset the wave timeout and a
 //! wave that is legitimately taking minutes could never time out) and the existing `message`
 //! (otherwise the recorded `SyncFail` reason would be replaced by a generic "running SyncFail hooks"
 //! before it ever reached `/status`).
 //!
-//! # `Sync` hooks are part of the wave (finding M-2)
+//! # `Sync` hooks are part of the wave
 //!
 //! A `ferriscd.io/hook: Sync` hook runs next to the wave it shares a number with, so its health
 //! belongs in that wave's expected set: the caller must merge it into the [`StepHealth`] it passes
@@ -112,11 +126,11 @@ pub const fn is_terminal(phase: SyncPhase) -> bool {
 ///
 /// The trade-off is exposed as an explicit enum instead of a hidden rule, and is opt-in per
 /// [`SyncMachine`]: `v1alpha1` has **no `spec` field** for it, so the controller always uses the
-/// default [`WaveGate::HealthyOnly`] unless a caller deliberately overrides it (finding M-8 —
+/// default [`WaveGate::HealthyOnly`] unless a caller deliberately overrides it (—
 /// this is not a user-configurable setting yet; adding one is a future `spec` change).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WaveGate {
-    /// Only `Healthy` satisfies the gate (default; the `T10.1` contract).
+    /// Only `Healthy` satisfies the gate (default; the contract).
     #[default]
     HealthyOnly,
     /// `Healthy` **or** `Suspended` satisfies the gate (paused workloads stay syncable).
@@ -126,7 +140,7 @@ pub enum WaveGate {
     HealthyOrSuspended,
 }
 
-/// Timeouts that bound a sync operation (`T10.1`).
+/// Timeouts that bound a sync operation.
 ///
 /// Both default to ten minutes, as the roadmap specifies. The operation timeout is the outer bound
 /// (measured from `startedAt`); the wave timeout is the inner one (measured from
@@ -231,7 +245,7 @@ impl SyncSchedule {
         Self { steps }
     }
 
-    /// Builds the schedule of a wave plan (`T10.2` -> `T10.1` seam).
+    /// Builds the schedule of a wave plan (-> seam).
     #[must_use]
     pub fn from_plan(plan: &WavePlan) -> Self {
         Self::from_waves(plan.wave_numbers())
@@ -296,7 +310,7 @@ impl StepHealth {
     ///
     /// Only valid for a **hook** phase. A `Sync` wave with no expected resource is trivially
     /// satisfied too, which would advance the wave without applying anything — use
-    /// [`StepHealth::wave`] for a wave step, which rejects that (finding M-1).
+    /// [`StepHealth::wave`] for a wave step, which rejects that.
     #[must_use]
     pub fn empty() -> Self {
         Self::default()
@@ -308,7 +322,7 @@ impl StepHealth {
     ///
     /// Debug-asserts that `expected` is non-empty. An empty expected set makes the step trivially
     /// satisfied (`StepHealth::verdict`), so a mis-wired wave would be "applied" and reported
-    /// `Healthy` without a single write (finding M-1). A legitimately empty desired set is a
+    /// `Healthy` without a single write. A legitimately empty desired set is a
     /// decision for the caller — it must not start an operation at all — not a wave step.
     #[must_use]
     pub fn wave(expected: impl IntoIterator<Item = ResourceKey>) -> Self {
@@ -701,7 +715,7 @@ impl SyncMachine {
     /// `revision` is the revision the caller just resolved for this pass (normally the commit SHA
     /// `spec.source` resolves to, `None` when it could not be resolved). When it differs from
     /// `persisted.revision` the operation is **restarted at `PreSync` for the new revision**
-    /// (finding H-3): continuing would judge the already-applied waves of the old commit, skip the
+    /// : continuing would judge the already-applied waves of the old commit, skip the
     /// waves of the new one that happen to be "done", and report `Succeeded` for resources that were
     /// never applied. `None` means "unknown this pass" and never triggers a restart, while a state
     /// that recorded **no** revision counts as differing the first time one is resolved (it cannot
@@ -720,7 +734,7 @@ impl SyncMachine {
 
         // A finished operation is stable: re-running it never resurrects a sync. The stored
         // `phase`/`syncPhase` pair is normalized first, because a hand-patched status can pair a
-        // terminal sync phase with `phase: Running` (finding M-3) — a `Running` operation that the
+        // terminal sync phase with `phase: Running` — a `Running` operation that the
         // controller was told is `Finished` would stay `Running` in `/status` forever.
         if is_terminal(phase) {
             return StepOutcome {
@@ -729,7 +743,7 @@ impl SyncMachine {
             };
         }
 
-        // The desired commit moved while this operation was running (finding H-3). A state that
+        // The desired commit moved while this operation was running. A state that
         // records no revision at all (`v0.2`/legacy, or an operation started before the commit could
         // be resolved) cannot prove it is operating on the commit this pass resolved, so it is
         // restarted too — re-applying from `PreSync` is idempotent, skipping forward is not.
@@ -776,7 +790,7 @@ impl SyncMachine {
     /// Moves to `step` and returns `Execute` for it.
     ///
     /// A dispatch of the **same** step (the `Unobserved` re-dispatch) keeps the existing
-    /// `phaseStartedAt` and `message` (finding H-1): it is the same attempt, not a new one, so it
+    /// `phaseStartedAt` and `message`: it is the same attempt, not a new one, so it
     /// must neither reset the wave timeout nor overwrite the recorded failure reason. A dispatch of
     /// a *different* step stamps a fresh phase start (the timeout base moves with the step).
     fn dispatch(
@@ -814,7 +828,7 @@ impl SyncMachine {
         }
     }
 
-    /// Restarts the operation at `PreSync` for `revision` (finding H-3).
+    /// Restarts the operation at `PreSync` for `revision`.
     ///
     /// The operation timeout clock restarts with the revision: the operation now running is the new
     /// commit's, and a commit pushed shortly before the deadline must not fail before its first
@@ -835,7 +849,7 @@ impl SyncMachine {
         state.phase_started_at = Some(now.clone());
         state.revision = Some(revision.to_owned());
         state.active_hooks.clear();
-        // `T20.3`: a metric gate's samples belong to the revision they were taken on. Carrying them
+        // A metric gate's samples belong to the revision they were taken on. Carrying them
         // across a restart would credit a bake that measured a *different* commit's canary, which is
         // the one way a re-entrant gate could promote without a single sample of the new revision.
         state.metric_gate = None;
@@ -966,7 +980,7 @@ fn dispatch_message(step: SyncStep) -> String {
 /// `OperationPhase` wins whenever it is terminal, so a hand-patched or half-written status can
 /// never resurrect a finished operation. While `Running`, the persisted `syncPhase` decides —
 /// `OperationPhase::Running` alone covers `PreSync`, `Sync`, `PostSync`, **and** `SyncFail`.
-/// States written before Phase 10 carry no `syncPhase`; a `Running` operation was then applying
+/// Legacy states carry no `syncPhase`; a `Running` operation was then applying
 /// waves, so it resumes at `Sync(currentWave)`.
 fn phase_of(state: &OperationState) -> SyncPhase {
     match state.phase {
@@ -981,7 +995,7 @@ fn elapsed_seconds(now: &Time, then: &Time) -> u64 {
     u64::try_from(now.0.duration_since(then.0).as_secs()).unwrap_or(0)
 }
 
-/// Rewrites a terminal state so `phase` and `syncPhase` agree (finding M-3).
+/// Rewrites a terminal state so `phase` and `syncPhase` agree.
 ///
 /// `phase_of` can report a terminal sync phase while the stored `phase` is `Running` (a
 /// hand-patched or half-written status) or `Error` (an aborted operation). A `Finished` outcome must
@@ -1172,7 +1186,7 @@ mod tests {
         assert_eq!(SyncStep::sync_fail(3).to_string(), "SyncFail");
     }
 
-    /// The `T10.1` headline contract: a 3-wave rollout resumed from persisted state after every
+    /// The headline contract: a 3-wave rollout resumed from persisted state after every
     /// single pass (i.e. across controller restarts) converges to `Succeeded`.
     #[test]
     fn three_wave_happy_path_survives_a_restart_between_every_pass() {
@@ -1567,7 +1581,7 @@ mod tests {
 
     #[test]
     fn a_legacy_state_without_a_sync_phase_resumes_at_its_wave() {
-        // A status written by `v0.2`/Phase 07 carries `phase: Running` + `currentWave` only.
+        // A legacy status carries `phase: Running` + `currentWave` only.
         let machine = SyncMachine::default();
         let schedule = three_wave_schedule();
         let now = at("2026-11-24T12:00:00Z");
@@ -1666,7 +1680,7 @@ mod tests {
             "at most {MAX_FAILING_KEYS_IN_MESSAGE} keys are named: {described}"
         );
 
-        // The persisted message stays inside the `/status` message budget (trap T9).
+        // The persisted message stays inside the `/status` message budget.
         let reason = SyncFailureReason::Degraded {
             step: SyncStep::sync(0),
             resources: keys,
@@ -1747,7 +1761,7 @@ mod tests {
         }
     }
 
-    /// Finding M-3: `phase: Running` + `syncPhase: Succeeded` (a half-written status, or a controller
+    /// `phase: Running` + `syncPhase: Succeeded` (a half-written status, or a controller
     /// killed between the two writes) must not stay `Running` in `/status` once the machine reports
     /// `Finished` — nothing would ever requeue it again.
     #[test]
@@ -1824,7 +1838,7 @@ mod tests {
         assert_eq!(wave.expected().len(), 2);
     }
 
-    /// Chaos finding (`T15.4`): a wave whose resource #1 landed but whose resource #2 was never
+    /// Chaos finding: a wave whose resource #1 landed but whose resource #2 was never
     /// written (transient failure, or a `SIGKILL` between the two applies) must be re-dispatched,
     /// not waited on until the wave timeout.
     #[test]
@@ -1912,7 +1926,7 @@ mod tests {
         );
     }
 
-    /// Finding M-1: an empty expected set is trivially satisfied, so a `Sync` wave must never be
+    /// An empty expected set is trivially satisfied, so a `Sync` wave must never be
     /// wired through it — the constructor rejects an empty wave in debug builds.
     #[test]
     #[should_panic(expected = "a Sync wave step must expect at least one resource")]
@@ -1920,7 +1934,7 @@ mod tests {
         let _ = StepHealth::wave(Vec::<ResourceKey>::new());
     }
 
-    /// Finding H-1: re-dispatching the *same* step on `Unobserved` is not a new attempt, so it must
+    /// Re-dispatching the *same* step on `Unobserved` is not a new attempt, so it must
     /// not move `phaseStartedAt`. Otherwise every pass would restart the wave timeout and a wave
     /// that never converges could never time out.
     #[test]
@@ -1985,7 +1999,7 @@ mod tests {
         );
     }
 
-    /// Finding H-1: the `SyncFail` reason is the operator's only explanation of a failed sync, so it
+    /// The `SyncFail` reason is the operator's only explanation of a failed sync, so it
     /// must survive the `Unobserved` passes and become the terminal `/status` message.
     #[test]
     fn a_sync_fail_reason_survives_an_unobserved_pass_and_reaches_status() {
@@ -2071,7 +2085,7 @@ mod tests {
             (Some(SyncPhase::Sync), 3, SyncStep::sync(3)),
             (Some(SyncPhase::PostSync), 0, SyncStep::post_sync()),
             (Some(SyncPhase::SyncFail), 2, SyncStep::sync_fail(2)),
-            // A state written before Phase 10 carries no `syncPhase`; a `Running` operation was
+            // A legacy state carries no `syncPhase`; a `Running` operation was
             // then applying waves, so it resumes at `Sync(currentWave)`.
             (None, 1, SyncStep::sync(1)),
         ] {
@@ -2110,7 +2124,7 @@ mod tests {
         assert_eq!(machine.current_step(&terminal).phase, SyncPhase::Succeeded);
     }
 
-    /// Finding H-3: a commit that lands mid-operation may not contain the wave the operation is on.
+    /// A commit that lands mid-operation may not contain the wave the operation is on.
     /// Skipping forward would report `Succeeded` for resources that were never applied, so the
     /// operation restarts at `PreSync` for the new revision instead.
     #[test]

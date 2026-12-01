@@ -1,8 +1,22 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `Application` custom resource: the user-facing declaration of a GitOps workload.
 //!
 //! The schema is deliberately built so invalid states are unrepresentable:
 //! [`SyncPolicy::automated`] is an `Option`, therefore `automated: false` combined with
-//! `selfHeal: true` cannot be expressed at all (review finding P1-06 / trap M5-class bug).
+//! `selfHeal: true` cannot be expressed at all (trap M5-class bug).
 
 use std::collections::BTreeSet;
 
@@ -102,7 +116,7 @@ pub struct ApplicationSpec {
 
     /// Where the desired manifests come from and how they are rendered.
     ///
-    /// `T20.1` relaxed this from a required [`SourceSpec`] to `Option<SourceSpec>` so a
+    /// relaxed this from a required [`SourceSpec`] to `Option<SourceSpec>` so a
     /// multi-source `Application` can declare [`Self::sources`] instead. The two are **mutually
     /// exclusive**, enforced by the injected CEL rule ([`crate::generate::SOURCE_DECLARATION_RULE`])
     /// and by [`Self::validate`] with identical verdicts. Everything a `v1.0` client writes is
@@ -111,7 +125,7 @@ pub struct ApplicationSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceSpec>,
 
-    /// Additional sources for a split chart/values layout (`T20.1`).
+    /// Additional sources for a split chart/values layout.
     ///
     /// Each entry is an independent Git repository or OCI artifact. An entry that declares a
     /// `renderer` contributes manifests; one that does not is a **values-only** source that can be
@@ -160,7 +174,7 @@ fn default_revision_history_limit() -> i32 {
     DEFAULT_REVISION_HISTORY_LIMIT
 }
 
-/// Highest number of accepted `spec.sources` entries (`T20.1`).
+/// Highest number of accepted `spec.sources` entries.
 ///
 /// The cap bounds both the checkout fan-out of one pass and the size of the per-source revision
 /// list written back to `status`, so a single `Application` cannot bloat its `/status` subresource
@@ -172,7 +186,7 @@ pub const MAX_SOURCES: usize = 16;
 /// Longest accepted `spec.sources[].ref` alias.
 pub const MAX_SOURCE_REF_LEN: usize = 63;
 
-/// One entry of `spec.sources` (`T20.1`).
+/// One entry of `spec.sources`.
 ///
 /// Carries exactly one of `git`/`oci` (the mirrored CEL rule and
 /// [`ApplicationSpec::validate`] both refuse neither-set and both-set), an **optional**
@@ -359,7 +373,7 @@ fn validate_git_source(git: &GitSourceSpec) -> Result<(), SpecValidationError> {
 /// Source of the desired state: exactly one Git repository **or** one OCI artifact, plus its
 /// renderer.
 ///
-/// `T18.3` evolved this type **additively**: `git` became optional and `oci` was added, so every
+/// evolved this type **additively**: `git` became optional and `oci` was added, so every
 /// `v1alpha1` `Application` already stored in `etcd` keeps validating and round-tripping
 /// byte-identically (both fields are `skip_serializing_if = "Option::is_none"`, and a Git
 /// application never gains an `oci` key). Exactly-one-of is enforced twice: server-side by the
@@ -454,7 +468,7 @@ fn default_target_revision() -> String {
     DEFAULT_TARGET_REVISION.to_owned()
 }
 
-/// OCI artifact coordinates for an [`Application`] (`T18.3`).
+/// OCI artifact coordinates for an [`Application`].
 ///
 /// The artifact is a single layer of a Helm chart (`application/vnd.cncf.helm.chart.content.v1.tar+gzip`)
 /// or a manifest bundle (`application/vnd.oci.image.layer.v1.tar+gzip`,
@@ -537,7 +551,7 @@ impl OciSourceSpec {
 ///
 /// So `validate()` passing is necessary but not sufficient: a reference accepted offline can still
 /// be refused by the engine, which is where the error belongs (the engine is the component that
-/// dials the registry, and `T18.4` — not this schema — owns the transport flag). The direction
+/// dials the registry, and — not this schema — owns the transport flag). The direction
 /// matters: the reverse (offline refusing what the engine accepts) would make a valid stored
 /// `Application` unusable, and the schema must never do that without a version bump.
 fn validate_oci_reference_url(url: &str) -> Result<(), SpecValidationError> {
@@ -599,7 +613,7 @@ fn validate_oci_reference_url(url: &str) -> Result<(), SpecValidationError> {
 /// and the *only* references that carry userinfo are precisely the ones being rejected, so an
 /// unredacted echo would publish the credential as part of refusing it.
 ///
-/// The redaction is **scheme-agnostic** (finding H-A): a caller that forgets the scheme still
+/// The redaction is **scheme-agnostic**: a caller that forgets the scheme still
 /// writes `user:token@ghcr.io/org/chart`, and "there is no `://`, so there is no userinfo" was
 /// exactly the assumption that echoed that token. The rule is therefore: split an optional
 /// `scheme://`, take everything up to the first `/`, `?`, or `#` as the authority, and redact the
@@ -717,10 +731,7 @@ pub struct KustomizeRenderer {
     pub images: Vec<String>,
 }
 
-/// Helm renderer.
-///
-/// Deliberately minimal for `v1alpha1`: arbitrary chart value maps are added with the
-/// Helm integration (Phase 11) instead of leaking an untyped schema into the CRD now.
+/// Helm renderer configuration (`v1alpha1`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HelmRenderer {
@@ -773,13 +784,13 @@ pub struct SyncPolicy {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry: Option<RetryPolicy>,
 
-    /// Opt-in Prometheus metric gates that guard promotion **between** sync waves (`T20.3`).
+    /// Opt-in Prometheus metric gates that guard promotion **between** sync waves.
     ///
     /// An entry holds the rollout after wave `afterWave` until `count` consecutive evaluations of
     /// `query` satisfy `successCondition`. A gate can only name a provider that a cluster
     /// administrator allowlisted in `ConfigMap/ferriscd-metrics-providers-cm`: the endpoint itself
     /// is never part of `ApplicationSpec`, so a tenant cannot make the controller dial an arbitrary
-    /// URL (the `T20.3` SSRF trap guard).
+    /// URL (the SSRF guard).
     ///
     /// Additive on the wire: absent (never `[]`) when no gate is configured, so every stored
     /// `v1alpha1` object round-trips byte-identically.
@@ -948,14 +959,14 @@ impl Default for RetryBackoff {
     }
 }
 
-/// Highest number of `spec.syncPolicy.metricGates` entries (`T20.3`).
+/// Highest number of `spec.syncPolicy.metricGates` entries.
 ///
 /// Every gate is one bounded Prometheus query per pass while it holds a rollout, so the cap bounds
 /// both the query fan-out of one `Application` and the size of the `metricGate` record written back
 /// to `/status`.
 pub const MAX_METRIC_GATES: usize = 8;
 
-/// Highest accepted `spec.syncPolicy.metricGates[].count` (`T20.3`).
+/// Highest accepted `spec.syncPolicy.metricGates[].count`.
 ///
 /// A gate needs at least one sample and cannot require more than this many consecutive successes,
 /// so the number of reconciles one gate can hold a rollout for is bounded and known.
@@ -974,7 +985,7 @@ pub const MAX_METRIC_GATE_INTERVAL_SECONDS: u32 = 3_600;
 ///
 /// A PromQL query is executed by an admin-configured Prometheus, so its length is capped before it
 /// is ever sent: an arbitrarily long query is the cheapest way to overload the metrics backend
-/// (the `T20.3` "arbitrary PromQL execution" risk).
+/// (the "arbitrary PromQL execution" risk).
 pub const MAX_METRIC_QUERY_CHARS: usize = 2_048;
 
 /// Longest accepted `spec.syncPolicy.metricGates[].successCondition` (in `char`s).
@@ -983,7 +994,7 @@ pub const MAX_METRIC_CONDITION_CHARS: usize = 512;
 /// Longest accepted `spec.syncPolicy.metricGates[].provider` (in `char`s).
 pub const MAX_METRIC_PROVIDER_CHARS: usize = 253;
 
-/// One metric gate guarding promotion *after* a sync wave (`T20.3`).
+/// One metric gate guarding promotion *after* a sync wave.
 ///
 /// # Why there is no `prometheusUrl` field
 ///
@@ -1001,7 +1012,7 @@ pub struct MetricGate {
     /// Sync wave this gate guards: promotion **off** this wave (to the next one) waits for the gate.
     ///
     /// Matched against the rendered `ferriscd.io/sync-wave` numbers. A gate **on the last wave of a
-    /// bundle is still gated** (`T20.3` finding M5): declaring any gate puts the operation state
+    /// bundle is still gated**: declaring any gate puts the operation state
     /// machine in charge of the rollout, so the gate guards the promotion out of that wave — to
     /// `PostSync`, and with it to the prune and to `Synced`. A single-wave bundle is therefore *not*
     /// ungated; it is gated on the only boundary it has.
@@ -1015,7 +1026,7 @@ pub struct MetricGate {
     /// Key of `ConfigMap/ferriscd-metrics-providers-cm` naming the Prometheus provider to query.
     ///
     /// Never a URL: the endpoint is configured exclusively by a cluster administrator in the
-    /// control-plane namespace (`T20.3` trap guard).
+    /// control-plane namespace.
     pub provider: String,
 
     /// PromQL query returning the measurement the gate judges (an instant vector or scalar).
@@ -1068,7 +1079,7 @@ impl MetricGate {
     }
 }
 
-/// What a metric gate does when its condition is not satisfied (`T20.3`).
+/// What a metric gate does when its condition is not satisfied.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, JsonSchema, Default)]
 pub enum MetricGateFailureAction {
     /// Stop promoting and hold the operation in `Failed` for an operator to inspect (default).
@@ -1228,10 +1239,10 @@ pub enum SpecValidationError {
         /// The rejected value.
         value: i32,
     },
-    /// A `spec.syncPolicy.metricGates[index]` entry is unusable (`T20.3`).
+    /// A `spec.syncPolicy.metricGates[index]` entry is unusable.
     ///
     /// Terminal: the gate is deterministic input, so retrying can never fix it. Every variant names
-    /// the offending entry and what is wrong with it; the `provider` case is the SSRF trap guard.
+    /// the offending entry and what is wrong with it; the `provider` case enforces SSRF protection.
     #[error("spec.syncPolicy.metricGates[{index}] is not usable: {reason}")]
     InvalidMetricGate {
         /// Zero-based index of the offending entry.
@@ -1246,7 +1257,7 @@ impl ApplicationSpec {
     ///
     /// This mirrors the OpenAPI `minimum`/`maximum` bounds so a spec is rejected
     /// identically offline (CLI/controller) and online (API server 422) — with **one documented
-    /// exception** (`T20.1`): the `spec.sources[].ref` alias grammar
+    /// exception**: the `spec.sources[].ref` alias grammar
     /// ([`SpecValidationError::InvalidSourceRef`]) and the duplicate-alias rule
     /// ([`SpecValidationError::DuplicateSourceRef`]) are **offline-only**. The API server does not
     /// enforce them (see `validate_source_ref`), so the CLI and the controller are what reject a
@@ -1261,18 +1272,18 @@ impl ApplicationSpec {
         }
         // A *blank* cluster is not the default: `serde(default)` only applies when the field is
         // absent, so `cluster: "  "` is a typo that would otherwise be silently read as
-        // `in-cluster` by some call paths (which trim) and as `""` by others (finding M11).
+        // `in-cluster` by some call paths (which trim) and as `""` by others.
         if self.destination.cluster.trim().is_empty() {
             return Err(SpecValidationError::EmptyDestinationCluster);
         }
-        // `T18.3`/`T20.1`: exactly one source *declaration*. This mirrors the CEL rule on `spec`,
+        // Exactly one source *declaration*. This mirrors the CEL rule on `spec`,
         // so an `Application` rejected by the API server (422) is rejected identically by the CLI
         // and by the controller before anything is fetched.
         match (&self.source, self.sources.is_empty()) {
             (None, true) => return Err(SpecValidationError::MissingSourceDeclaration),
             (Some(_), false) => return Err(SpecValidationError::ConflictingSourceDeclaration),
             (Some(source), true) => {
-                // `T18.3`: exactly one source *arm*, mirroring the CEL rule on `SourceSpec`.
+                // Exactly one source *arm*, mirroring the CEL rule on `SourceSpec`.
                 match (&source.git, &source.oci) {
                     (None, None) => return Err(SpecValidationError::MissingSource),
                     (Some(_), Some(_)) => return Err(SpecValidationError::AmbiguousSource),
@@ -1313,12 +1324,12 @@ impl ApplicationSpec {
         Ok(())
     }
 
-    /// Validates `spec.syncPolicy.metricGates` (`T20.3`).
+    /// Validates `spec.syncPolicy.metricGates`.
     ///
     /// Every check here is deliberate rather than defensive:
     ///
     /// * a **provider** must be a `ConfigMap` key, never a URL — the endpoint is admin-authored, so
-    ///   a tenant-supplied endpoint must be unrepresentable (SSRF trap guard), and a value shaped
+    ///   a tenant-supplied endpoint must be unrepresentable (SSRF guard), and a value shaped
     ///   like `scheme://host` is rejected with a message that says exactly where the endpoint is
     ///   configured instead;
     /// * a **query** must be non-empty and length-bounded, because an unbounded PromQL string is the
@@ -1366,7 +1377,7 @@ impl ApplicationSpec {
             }
             // `chars().count()`, not `len()`: the bound the message promises is in characters, and a
             // byte count would reject a 253-character key that happens to be non-ASCII while letting
-            // a 253-character multi-byte key through as "too long" in a misleading unit (`T20.3`
+            // a 253-character multi-byte key through as "too long" in a misleading unit (
             // nit). It is the same rule every other bounded `metricGates` field states.
             if provider.chars().count() > MAX_METRIC_PROVIDER_CHARS
                 || provider.contains(char::is_whitespace)
@@ -1472,7 +1483,7 @@ impl ApplicationSpec {
         self.primary_source().and_then(SourceSpec::oci_source)
     }
 
-    /// **Every** declared Git source, in declaration order (`T20.1`).
+    /// **Every** declared Git source, in declaration order.
     ///
     /// `spec.source.git` first (when this is a `v1.0`-shaped `Application`), then the `git` arm of
     /// each `spec.sources` entry. An entry that carries `oci` therefore contributes nothing: it has
@@ -1488,7 +1499,7 @@ impl ApplicationSpec {
             .chain(self.sources.iter().filter_map(|entry| entry.git.as_ref()))
     }
 
-    /// Whether this `Application` declares the `T20.1` `spec.sources` list.
+    /// Whether this `Application` declares the `spec.sources` list.
     #[must_use]
     pub fn is_multi_source(&self) -> bool {
         !self.sources.is_empty()
@@ -1636,7 +1647,7 @@ spec:
         // snake_case keys must never leak onto the wire.
         assert!(spec.get("service_account_name").is_none());
         assert!(spec.get("revision_history_limit").is_none());
-        // `T18.3`: a Git application never gains an `oci` key on the wire, which is what keeps
+        // A Git application never gains an `oci` key on the wire, which is what keeps
         // every stored `v1alpha1` object byte-identical after the schema evolution.
         assert!(
             spec["source"].get("oci").is_none(),
@@ -1739,7 +1750,7 @@ spec:
     fn automated_sync_policy_cannot_be_false() {
         // `automated: false` (or a bare boolean) is not expressible: the field is an
         // optional struct, so the invalid `automated: false, selfHeal: true` state is
-        // impossible to write instead of being silently accepted (Finding P1-06).
+        // impossible to write instead of being silently accepted.
         let with_false_automated = r#"
 apiVersion: ferriscd.io/v1alpha1
 kind: Application
@@ -1819,7 +1830,7 @@ spec:
         );
 
         // A blank cluster is refused; an *omitted* one already defaulted to `in-cluster`, so this
-        // can only be a typo (`destination.cluster: "  "`), never the safe default (finding M11).
+        // can only be a typo (`destination.cluster: " "`), never the safe default.
         let mut blank_cluster = spec.clone();
         blank_cluster.destination.cluster = "   ".to_owned();
         assert_eq!(
@@ -1868,7 +1879,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // `T18.3`: additive OCI source
+    // Additive OCI source
     // ---------------------------------------------------------------------
 
     /// A complete, already-deployed `v1.0` Git `Application` fixture: the exact wire form the
@@ -1917,7 +1928,7 @@ spec:
         );
     }
 
-    /// The split chart + values layout the `T20.1` roadmap names: an OCI Helm chart plus an
+    /// The split chart + values layout the roadmap names: an OCI Helm chart plus an
     /// aliased Git values repository addressed through `$values/...`.
     const MULTI_SOURCE_APPLICATION: &str = r#"
 apiVersion: ferriscd.io/v1alpha1
@@ -2054,7 +2065,7 @@ spec:
         );
     }
 
-    /// **`T20.1`.** [`ApplicationSpec::git_sources`] answers with **every** declared Git repository
+    /// [`ApplicationSpec::git_sources`] answers with **every** declared Git repository
     /// — a split chart/values `Application` clones two, so anything that maps a remote event onto an
     /// `Application` (the `/webhook` push fan-out) must not stop at `spec.source`.
     #[test]
@@ -2254,7 +2265,7 @@ spec:
     /// The distinction that matters is three-way, not two-way: `Absent` is a missing key, `Null` is
     /// an explicit `x: null`, and `Set` is a usable value. `serde` collapses the first two into
     /// `None`, so a rule written with `has()` alone (true for `Null`, false for `Absent`) disagrees
-    /// with `validate()` exactly on the `Null` column — which is finding M1.
+    /// with `validate` exactly on the `Null` column — which is.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum Field {
         /// The key is not present at all (`has(self.x)` is false).
@@ -2266,7 +2277,7 @@ spec:
     }
 
     impl Field {
-        /// `has(self.x)`: true for an explicit `null`, which is what finding M1 is about.
+        /// `has(self.x)`: true for an explicit `null`, which is what is about.
         fn has(self) -> bool {
             !matches!(self, Self::Absent)
         }
@@ -2292,7 +2303,7 @@ spec:
         );
         assert_eq!(
             crate::generate::OCI_REFERENCE_RULE,
-            // `T18.4`: the `has(self.tag) && self.tag != null` spelling is a **static CEL error** —
+            // The `has(self.tag) && self.tag != null` spelling is a **static CEL error** —
             // a `nullable: true` *string* is typed `string`, and `string != null` has no overload —
             // so the API server refused the entire CRD. `self.?tag.hasValue()` is the same
             // "present and not null" predicate with the right static types.
@@ -2508,7 +2519,7 @@ spec:
                 "https://user:token@ghcr.io/example/payments",
                 "https://[REDACTED]@ghcr.io/example/payments",
             ),
-            // **Finding H-A.** A reference that forgot the scheme is still a reference with
+            // A reference that forgot the scheme is still a reference with
             // userinfo in it. The old rule ("no `://`, so there is no authority to redact") echoed
             // these verbatim; the redaction is scheme-agnostic now.
             (
@@ -2630,7 +2641,7 @@ spec:
             .expect("required must be an array")
             .clone();
         let required: Vec<&str> = required.iter().filter_map(Value::as_str).collect();
-        // `T20.1`: `spec.source` is no longer required — a multi-source `Application` declares
+        // `spec.source` is no longer required — a multi-source `Application` declares
         // `spec.sources` instead, and the exactly-one-of rule is CEL's job (both are optional in the
         // OpenAPI schema so a stored `v1.0` object and a `spec.sources` object can both validate).
         assert!(!required.contains(&"source"), "{required:?}");
@@ -2698,7 +2709,7 @@ spec:
         successCondition: len(result) > 0
 "#;
 
-    /// `T20.3`: metric gates parse, default, and round-trip; a policy without gates never emits the
+    /// Metric gates parse, default, and round-trip; a policy without gates never emits the
     /// key (so a stored `v1.0` object stays byte-identical).
     #[test]
     fn metric_gates_parse_default_and_round_trip() {
@@ -2746,8 +2757,8 @@ spec:
         assert!(policy.metric_gates().is_empty());
     }
 
-    /// `T20.3` validation: every rejection is terminal and names the offending entry — and the
-    /// provider case is the SSRF trap guard (an `Application` can never name an endpoint).
+    /// validation: every rejection is terminal and names the offending entry — and the
+    /// provider case enforces SSRF protection (an `Application` can never name an endpoint).
     #[test]
     fn metric_gate_validation_refuses_unsafe_or_ambiguous_gates() {
         fn gated(gates: Vec<MetricGate>) -> ApplicationSpec {
@@ -2862,7 +2873,7 @@ spec:
         .expect("boundary values are valid");
 
         // The provider bound is a **character** count, like every other bounded gate field
-        // (`T20.3` nit): a `MAX_METRIC_PROVIDER_CHARS`-long key is accepted even when it is
+        // (nit): a `MAX_METRIC_PROVIDER_CHARS`-long key is accepted even when it is
         // multi-byte, and one character more is refused.
         let multi_byte = "é".repeat(MAX_METRIC_PROVIDER_CHARS);
         assert!(

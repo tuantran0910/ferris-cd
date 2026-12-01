@@ -1,4 +1,18 @@
-//! Server-Side Apply `dryRun=All` evaluator: the impure half of Phase 07 drift detection.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Server-Side Apply `dryRun=All` evaluator for drift detection.
 //!
 //! For every **desired** resource the evaluator produces exactly one
 //! [`ferriscd_engine::diff::ResourceDiff`]. The interesting part is what it
@@ -11,13 +25,13 @@
 //! | [`LiveState::Present`] with [`Ownership::OwnedByForeign`] | `DiffStatus::OwnershipConflict` | **no** |
 //! | [`LiveState::Present`] otherwise | `Synced`/`OutOfSync` from the prediction | yes |
 //!
-//! Skipping the dry-run for `Missing`/deferred resources is finding C3: a commit that creates a
+//! Skipping the dry-run for `Missing`/deferred resources is deliberate: a commit that creates a
 //! `CustomResourceDefinition` and a custom resource together (or `createNamespace: true`) would
 //! otherwise fail in the diff phase, because the API server cannot dry-run-apply an object whose
 //! kind or namespace does not exist yet. A brand-new resource is `Missing`, i.e. "apply it", and
 //! the deferral already tells the controller to requeue.
 //!
-//! # Conflicting field managers (finding H6)
+//! # Conflicting field managers
 //!
 //! `dryRun` still evaluates field ownership, so a field owned by another manager (an HPA's
 //! `spec.replicas`, a `kubectl apply` from last year) answers `409 Conflict`. That is a
@@ -25,7 +39,7 @@
 //! structured [`FieldConflict`] entries, the resource is reported `OutOfSync`, and the operator
 //! sees which manager owns which field instead of an opaque API error.
 //!
-//! # What is compared (finding C1)
+//! # What is compared
 //!
 //! The live object and the prediction are compared as **full documents**
 //! (`apiVersion`/`kind`/`metadata`/`spec`/…), not as `DynamicObject::data`. `data` deliberately
@@ -48,7 +62,7 @@
 //!
 //! # Force
 //!
-//! `force` follows `syncOptions.serverSideForce` and defaults to `false` (trap T5). Forcing a
+//! `force` follows `syncOptions.serverSideForce` and defaults to `false`. Forcing a
 //! dry-run would silently hide exactly the conflicts the diff exists to report.
 //!
 //! # Async hygiene
@@ -85,7 +99,7 @@ pub const DRY_RUN_CONCURRENCY: usize = 16;
 /// Maximum number of [`FieldConflict`] entries reported for one resource.
 ///
 /// A `Status.details.causes` list is attacker-controllable in size; the conflicts end up in
-/// `Application.status`, which must stay small (trap T9).
+/// `Application.status`, which must stay small.
 pub const MAX_FIELD_CONFLICTS: usize = 16;
 
 /// Replacement for an API server message that may quote secret material.
@@ -117,7 +131,7 @@ pub struct DryRunTarget<'a> {
 }
 
 impl std::fmt::Debug for DryRunTarget<'_> {
-    /// Deliberately omits the apply body: it may be a `Secret` (trap T4).
+    /// Deliberately omits the apply body: it may be a `Secret`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DryRunTarget")
             .field("key", &self.key.canonical())
@@ -150,7 +164,7 @@ pub enum DryRunOutcome {
 
 impl std::fmt::Debug for DryRunOutcome {
     /// Deliberately omits the predicted object: it is a full live object, which for a `Secret`
-    /// carries every value (trap T4).
+    /// carries every value.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Predicted(_) => f.write_str("DryRunOutcome::Predicted(<redacted object>)"),
@@ -307,7 +321,7 @@ impl DynamicDryRunApi {
 /// Builds the `PatchParams` of one SSA dry-run.
 ///
 /// `dry_run()` sets `dryRun=All`; `force` follows `serverSideForce` and stays `false` by default
-/// (trap T5: forcing hides the very conflicts the diff must report).
+/// (forcing would hide the very field-ownership conflicts the diff must report).
 #[must_use]
 fn apply_patch_params(field_manager: &str, force: bool) -> PatchParams {
     let mut params = PatchParams::apply(field_manager).dry_run();
@@ -334,7 +348,7 @@ impl DryRunApi for DynamicDryRunApi {
     }
 }
 
-/// Classifies the result of one `dryRun=All` `Patch::Apply` (finding H6).
+/// Classifies the result of one `dryRun=All` `Patch::Apply`.
 ///
 /// A `409 Conflict` is a *result*, not a failure: the API server refused the apply because
 /// another field manager owns one of the fields, which is exactly what the diff exists to
@@ -361,7 +375,7 @@ fn classify_result(
 /// Serializes one object into the **full document** the comparison needs.
 ///
 /// [`DynamicObject::data`] is *not* the object: `metadata` and the type fields are separate struct
-/// fields, so diffing `data` reported every label/annotation edit as `Synced` (finding C1).
+/// fields, so diffing `data` reported every label/annotation edit as `Synced`.
 /// Serializing the whole object re-emits `apiVersion`, `kind`, and `metadata`, and the engine then
 /// strips the volatile parts itself.
 ///
@@ -598,7 +612,7 @@ impl DryRunEvaluator {
     ) -> Result<ResourceDiff, DryRunError> {
         let key = &resource.key;
         match live.get(key) {
-            // Never touch another Application's object (trap T10), and never dry-run it: a
+            // Never touch another Application's object, and never dry-run it: a
             // successful prediction would only tempt the sync into an apply that must not happen.
             Some(LiveState::Present(_, Ownership::OwnedByForeign(owner))) => {
                 Ok(ResourceDiff::ownership_conflict(key.clone(), owner.clone()))
@@ -608,7 +622,7 @@ impl DryRunEvaluator {
             }
             // `Missing`, `DeferredPendingCrd`, `DeferredPendingNamespace`, `OrphanGvkGone`, and
             // (defensively) a key the live pass never classified: all "apply this, do not
-            // dry-run it" (finding C3 — a brand-new CRD/CR or namespace must never fail here).
+            // dry-run it" (— a brand-new CRD/CR or namespace must never fail here).
             _ => Ok(ResourceDiff::missing(key.clone())),
         }
     }
@@ -657,7 +671,7 @@ impl DryRunEvaluator {
 
         Ok(match outcome {
             DryRunOutcome::Predicted(predicted) => {
-                // Finding C1: compare the **full documents**. `DynamicObject::data` excludes
+                // Compare the **full documents**. `DynamicObject::data` excludes
                 // `metadata` (and the type fields), so diffing it reported every label/annotation
                 // edit as `Synced`. `ResourceDiff::compare` strips the volatile metadata and
                 // `.status` itself.
@@ -1009,7 +1023,7 @@ mod tests {
 
     #[test]
     fn ssa_patch_params_are_a_dry_run_with_force_false_by_default() {
-        // Trap T5: forcing a dry-run hides the conflicts the diff exists to report.
+        // Forcing a dry-run hides the conflicts the diff exists to report.
         let field_manager = DynamicDryRunApi::field_manager();
         assert_eq!(
             field_manager,
@@ -1149,7 +1163,7 @@ mod tests {
         assert_eq!(summary.ownership_conflicts, 1);
         assert!(
             !summary.has_drift(),
-            "an ownership conflict is terminal (finding M4): self-healing it would loop forever"
+            "an ownership conflict is terminal: self-healing it would loop forever"
         );
         assert!(summary.has_ownership_conflicts());
         assert_eq!(
@@ -1209,7 +1223,7 @@ mod tests {
         assert_eq!(calls[0].name, "api");
         assert!(
             !calls[0].force,
-            "force must default to false (trap T5: never clobber a foreign field manager)"
+            "force must default to false (never clobber a foreign field manager)"
         );
     }
 
@@ -1270,10 +1284,10 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // Metadata drift (finding C1)
+    // Metadata drift
     // ---------------------------------------------------------------------
 
-    /// Finding C1 regression: `DynamicObject::data` excludes `metadata`, so a label or an
+    /// regression: `DynamicObject::data` excludes `metadata`, so a label or an
     /// annotation that drifted between live and the prediction was reported `Synced`.
     #[tokio::test]
     async fn a_label_or_annotation_change_is_out_of_sync() {
@@ -1364,7 +1378,7 @@ mod tests {
             "the pointer below is the escaped form of this annotation key"
         );
 
-        // The body a T07.5 caller must pass: already stamped by `stamp_tracking_id`, i.e. the
+        // The body a caller must pass: already stamped by `stamp_tracking_id`, i.e. the
         // exact slice the applier will send.
         let mut stamped = deployment_object(2);
         stamped["metadata"]["annotations"] = json!({ "ferriscd.io/tracking-id": TRACKING_ID });
@@ -1475,7 +1489,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unmanaged_live_object_is_still_diffed() {
-        // Brownfield adoption (T08.4): the object exists, nobody tracks it. The dry-run is a
+        // Brownfield adoption: the object exists, nobody tracks it. The dry-run is a
         // read-only prediction, so diffing it is safe and tells the operator what would change.
         let deployment = desired_deployment(3);
         let live = live_map(vec![(
@@ -1605,7 +1619,7 @@ mod tests {
         assert!(!err.is_retryable(), "a 403 is terminal");
     }
 
-    /// Finding M1: the `409` mapping is a pure function, unit-tested without an API server.
+    /// The `409` mapping is a pure function, unit-tested without an API server.
     #[test]
     fn classify_result_turns_a_409_into_structured_conflicts() {
         let config_map_key = key("", "ConfigMap", Some("payments"), "settings");
@@ -1730,7 +1744,7 @@ mod tests {
         );
     }
 
-    /// Trap T4: an immutable `v1/Secret` falling back to local diff must redact all `.data` /
+    /// An immutable `v1/Secret` falling back to local diff must redact all `.data` /
     /// `.stringData` values from `changes()`, `Debug`, and JSON serialization.
     #[tokio::test]
     async fn immutable_field_dry_run_redacts_secret_values() {
@@ -1861,7 +1875,7 @@ mod tests {
         );
     }
 
-    /// Finding M2: a `400`/`422` message for a `Secret` can quote the offending value, so it is
+    /// A `400`/`422` message for a `Secret` can quote the offending value, so it is
     /// never carried verbatim. Every other kind keeps the actionable server text.
     #[test]
     fn a_secret_error_message_is_redacted() {
@@ -2326,7 +2340,7 @@ mod tests {
         assert!(target_debug.contains("payments"), "{target_debug}");
     }
 
-    /// Finding H1: `kubectl apply` stashes the whole applied document — base64 `.data`
+    /// `kubectl apply` stashes the whole applied document — base64 `.data`
     /// included — in `metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"]`,
     /// which `redact_secret` never touched.
     #[tokio::test]
@@ -2551,7 +2565,7 @@ mod tests {
     // Live `kind` smoke test (ignored by default; see `make test-integration`)
     // ---------------------------------------------------------------------
 
-    /// T07.1 verification against a **real** cluster: API-defaulted fields produce zero diff and
+    /// Verification against a **real** cluster: API-defaulted fields produce zero diff and
     /// a field owned by another manager produces a structured [`FieldConflict`].
     ///
     /// Ignored by default and guarded by a `kind-` context assertion, so it can never touch a
@@ -2735,7 +2749,7 @@ mod tests {
             ignored[0].changes()
         );
 
-        // (4) T07.1 verification (3) / finding C3: a brand-new CRD and its custom resource in the
+        // (4) verification (3) /: a brand-new CRD and its custom resource in the
         //     same commit must not error in the diff phase. The CRD is not in the cluster, so
         //     discovery cannot resolve the CR's kind either — and neither is dry-run at all.
         let crd_key = key(

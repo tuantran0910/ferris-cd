@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Per-repository concurrency lock and commit-keyed immutable worktree cache.
 //!
 //! Multiple `Application` resources frequently point at the same monorepo — often at
@@ -1534,7 +1548,7 @@ mod tests {
         map
     }
 
-    /// `resolve_revision` is coalesced for the TTL and bypassed by the fresh path (`AUD-005`).
+    /// `resolve_revision` is coalesced for the TTL and bypassed by the fresh path.
     #[tokio::test]
     async fn resolve_revision_is_coalesced_for_the_ttl_and_bypassed_when_fresh() {
         let fx = build_fixture();
@@ -2300,7 +2314,7 @@ mod tests {
         assert_eq!(held.commit_sha(), fx.c2);
     }
 
-    /// Proves the lease refcount (Trap Guard) under concurrent acquisition + GC pressure.
+    /// Proves the lease refcount under concurrent acquisition + GC pressure.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_gc_never_deletes_a_live_worktree() {
         let work_root = tempfile::tempdir().expect("create cache work root");
@@ -2612,7 +2626,7 @@ mod tests {
         );
     }
 
-    /// Regression test for the publish-before-verify window (Trap Guard C7 bypass).
+    /// Regression test for the publish-before-verify window.
     ///
     /// `EntryState::Ready` must not become observable until [`sanitize_worktree`] accepted the
     /// tree. The stub materializes a tree containing an escaping symlink plus enough filler

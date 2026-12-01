@@ -1,13 +1,13 @@
 # Wave -1: the "database migration" that must finish before anything else is created.
 #
-# Two Phase 10 mechanisms meet here:
-#   * `ferriscd.io/sync-wave: "-1"` orders it before wave 0 (T10.2);
+# Two ordering mechanisms meet here:
+#   * `ferriscd.io/sync-wave: "-1"` orders it before wave 0;
 #   * `ferriscd.io/hook: PreSync` makes it a *hook*, so it is created imperatively (`Api::create`)
-#     and never enters `status.inventory` (T10.3).
+#     and never enters `status.inventory`.
 #
 # `generateName` is exactly why a hook needs `Api::create`: the API server picks the suffix, and the
 # controller records the generated name in `status.operationState.activeHooks` so a requeue observes
-# *this* Job instead of starting a second migration (finding H2).
+# *this* Job instead of starting a second migration.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -16,7 +16,7 @@ metadata:
     app.kubernetes.io/part-of: ferriscd-waves-hooks-example
   annotations:
     ferriscd.io/hook: PreSync
-    # Delete the completed Job on the next sync so the migration can run again (T10.4). Note that a
+    # Delete the completed Job on the next sync so the migration can run again. Note that a
     # `generateName` hook with neither `HookSucceeded` nor `HookFailed` is *never* reaped: it leaks
     # one completed Job per sync, because `BeforeHookCreation` only pre-deletes hooks that have an
     # explicit `metadata.name` (there is no prefix to delete safely). Use `HookSucceeded` here if the

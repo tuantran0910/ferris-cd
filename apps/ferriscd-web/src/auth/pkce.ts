@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 /**
- * PKCE (`S256`) and OIDC Authorization Code helpers for the FerrisCD Web UI (`T19.2`).
+ * PKCE (`S256`) and OIDC Authorization Code helpers for the FerrisCD Web UI.
  *
  * The rules this module encodes, once, so no component can get them wrong:
  *
@@ -298,7 +312,7 @@ export function decodeJwtExpiry(token: string): number | null {
 }
 
 /**
- * The **one** path the IdP redirects back to (`T19.2`, finding `H2`).
+ * The **one** path the IdP redirects back to.
  *
  * An OAuth client registers *exact* redirect URIs, so the URI this SPA sends must not depend on the
  * route the operator happens to be on: `origin + pathname` would make every deep link

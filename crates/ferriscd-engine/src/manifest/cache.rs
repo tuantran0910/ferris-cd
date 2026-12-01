@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Collision-free, bounded LRU cache for rendered manifests, plus a self-contained SHA-256.
 //!
 //! # Why the key is a *tuple*, not a commit
@@ -6,7 +20,7 @@
 //! can point at the same commit with different `path`s, different destinations, or different
 //! renderer options, and Helm output additionally depends on `.Release.Name`,
 //! `.Release.Namespace`, and `.Capabilities.KubeVersion`. Keying a cache on the commit alone
-//! silently deploys one tenant's manifests to another tenant's namespace (Finding M1), so the key
+//! silently deploys one tenant's manifests to another tenant's namespace, so the key
 //! is the canonical tuple:
 //!
 //! ```text
@@ -20,7 +34,7 @@
 //!
 //! # Counters
 //!
-//! [`RenderCache::stats`] exposes `hits`/`misses` (Phase 15 turns these into metrics) plus the
+//! [`RenderCache::stats`] exposes `hits`/`misses` (exported as Prometheus metrics) plus the
 //! current entry count. A cache hit performs **zero** subprocess invocations — the tests prove it
 //! with an invocation counter rather than assuming it.
 //!
@@ -52,7 +66,7 @@ pub const DEFAULT_CACHE_CAPACITY: usize = 128;
 ///
 /// The renderer configuration is deliberately **private**: its canonical form embeds Helm inline
 /// `values` and `--set`/`--set-string` pairs, which are exactly where repository-held secrets live
-/// (finding H1). [`fmt::Debug`] therefore prints only a SHA-256 digest of it.
+/// . [`fmt::Debug`] therefore prints only a SHA-256 digest of it.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct RenderCacheKey {
     /// Repository URL the checkout came from.
@@ -72,10 +86,10 @@ pub struct RenderCacheKey {
     /// Canonical form of the renderer configuration
     /// ([`super::renderer::RendererConfig::canonical`]): the hash pre-image, never printed.
     renderer_config: String,
-    /// `T20.1`: identity of every declared source of a multi-source `Application`, in declaration
+    /// Identity of every declared source of a multi-source `Application`, in declaration
     /// order.
     ///
-    /// Empty for a single-source `Application` — deliberately, so its pre-`T20.1` digest is
+    /// Empty for a single-source `Application` — deliberately, so its single-source digest is
     /// unchanged. When non-empty it is appended to the pre-image as the roadmap requires: "hash the
     /// length-prefixed canonical list of all `(source_url, resolved_revision, path, ref_alias)`
     /// tuples". Without it, editing a values repository at an unchanged chart commit would be a
@@ -127,7 +141,7 @@ impl RenderCacheKey {
     /// Unambiguous, length-prefixed pre-image of the key.
     ///
     /// Private on purpose: it embeds the credentialed `repo_url` and the canonical renderer
-    /// configuration, so it must never be formatted, logged, or returned to a caller (finding H1).
+    /// configuration, so it must never be formatted, logged, or returned to a caller.
     /// [`Self::digest`] is the only exposure.
     fn canonical_input(&self) -> String {
         let mut input = String::new();
@@ -144,10 +158,10 @@ impl RenderCacheKey {
                 &self.renderer_config,
             ],
         );
-        // `T20.1`: a multi-source render additionally depends on every declared source. The list is
+        // A multi-source render additionally depends on every declared source. The list is
         // length-prefixed twice (once per tuple field, once for the count) so a `path` containing a
         // delimiter cannot forge a different tuple list. A single-source render appends nothing and
-        // keeps its pre-`T20.1` digest.
+        // keeps its single-source digest.
         if !self.sources.is_empty() {
             let mut fields = vec![self.sources.len().to_string()];
             for source in &self.sources {
@@ -169,7 +183,7 @@ impl RenderCacheKey {
     }
 }
 
-/// Cache counters for Phase 15 metrics.
+/// Cache counters exported as Prometheus metrics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderCacheStats {
     /// Lookups served from the cache.
@@ -202,7 +216,7 @@ struct CacheEntry {
 
 impl fmt::Debug for CacheEntry {
     /// Prints the retained size, never the objects: a rendered `Secret` is a plaintext credential
-    /// in `.data` by the time it reaches the cache (finding M2).
+    /// in `.data` by the time it reaches the cache.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CacheEntry")
             .field("resource_count", &self.resources.len())
@@ -237,7 +251,7 @@ pub struct RenderCache {
 }
 
 impl fmt::Debug for RenderCache {
-    /// Counters only: the retained `DesiredResource`s may contain `Secret` bodies (finding M2).
+    /// Counters only: the retained `DesiredResource`s may contain `Secret` bodies.
     /// `try_lock` keeps `Debug` from ever blocking a worker behind a busy cache.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let entries = self.state.try_lock().map(|state| state.entries.len()).ok();
@@ -302,7 +316,7 @@ impl RenderCache {
     /// whether a source has to be materialized at all, and when it misses, the caller materializes
     /// the source and calls [`RenderPipeline::render`], which counts the one real miss. Counting the
     /// probe too would report two misses for a single pass — and `ferriscd_render_cache_total` is
-    /// exactly the counter operators read to decide whether rendering is paying off (`T18.4`).
+    /// exactly the counter operators read to decide whether rendering is paying off.
     #[must_use]
     pub fn probe(&self, key: &RenderCacheKey) -> Option<Arc<Vec<DesiredResource>>> {
         let Ok(mut state) = self.state.lock() else {
@@ -402,7 +416,7 @@ impl RenderCache {
 ///
 /// **Output is tier-sorted** (`crate::graph::sort_by_tier`): the pipeline returns
 /// apply-ordered resources, so a caller must not sort them again and the cached and uncached paths
-/// can never disagree about order (finding M8).
+/// can never disagree about order.
 ///
 /// The cache is **not single-flight**: two concurrent misses for the same key each render. A
 /// reconcile worker serializes per `Application`, so the duplicate work only happens across
@@ -448,7 +462,7 @@ impl RenderPipeline {
 
     /// Answers whether `ctx` is **already** rendered, without touching the source.
     ///
-    /// This is the seam that makes a cached digest hit cost nothing at all (`T18.4`): an OCI source
+    /// This is the seam that makes a cached digest hit cost nothing at all: an OCI source
     /// whose `commit_sha` is the pinned manifest digest can be looked up *before* the artifact is
     /// resolved or downloaded, so a periodic requeue at an unchanged digest issues **zero** registry
     /// requests and starts **zero** renderer subprocesses.
@@ -845,7 +859,7 @@ mod tests {
         assert!(!rendered.contains("s3cr3t-token"), "{rendered}");
         assert!(rendered.contains("robot:***@"), "{rendered}");
 
-        // Finding C1: a *bare* userinfo is a token (`https://ghp_…@github.com/...`), not a
+        // A *bare* userinfo is a token (`https://ghp_…@github.com/...`), not a
         // username, so printing it as one would leak the credential.
         let mut bare = key("apps/a", "payments");
         bare.repo_url = "https://ghp_16C7e42Ftoken@github.com/org/repo.git".to_owned();
@@ -864,7 +878,7 @@ mod tests {
         );
     }
 
-    /// Finding H1: the key's canonical renderer configuration contains Helm inline values and
+    /// The key's canonical renderer configuration contains Helm inline values and
     /// `--set` pairs verbatim, so `Debug` must print a digest instead of the pre-image.
     #[test]
     fn cache_key_debug_hides_inline_values_and_the_renderer_pre_image() {
@@ -915,7 +929,7 @@ mod tests {
         assert_ne!(key.renderer_config_digest(), other.renderer_config_digest());
     }
 
-    /// Finding M2: `RenderCache`/`CacheState`/`CacheEntry` must not print rendered objects.
+    /// `RenderCache`/`CacheState`/`CacheEntry` must not print rendered objects.
     #[test]
     fn cache_debug_prints_counters_not_rendered_objects() {
         let cache = RenderCache::new(4);
@@ -1042,7 +1056,7 @@ mod tests {
         assert_eq!(stats.entries, 1);
     }
 
-    /// **`T18.4` non-functional criterion.** A probe answers "is this already rendered?" without
+    /// **Non-functional criterion.** A probe answers "is this already rendered?" without
     /// paying for a miss: a probe that hits counts a hit, a probe that misses counts nothing (the
     /// authoritative `render` counts the one real miss).
     #[test]
@@ -1235,7 +1249,7 @@ mod tests {
         assert_eq!(pipeline.cache().stats().hits, 0);
     }
 
-    /// Finding M8: the pipeline returns tier (apply) order on both the render and the cache path,
+    /// The pipeline returns tier (apply) order on both the render and the cache path,
     /// so no caller has to sort — and the two paths cannot disagree about order.
     #[tokio::test]
     async fn pipeline_output_is_tier_sorted() {
@@ -1282,7 +1296,7 @@ mod tests {
         assert_eq!(pipeline.cache().stats().hits, 1);
     }
 
-    /// **`T20.1` acceptance criterion.** The key hashes every declared source, so a moved values
+    /// **Acceptance criterion.** The key hashes every declared source, so a moved values
     /// repository is a *different* key (and therefore re-renders) even when the chart commit, the
     /// path, and the renderer configuration are identical.
     #[test]
@@ -1358,7 +1372,7 @@ mod tests {
             );
         }
 
-        // A single-source render appends nothing, so its digest is exactly the pre-`T20.1` formula —
+        // A single-source render appends nothing, so its digest is exactly the single-source formula —
         // which is what keeps an already-rendered bundle valid across the upgrade. The expectation is
         // recomputed here from that formula rather than from another `RenderCacheKey`, so a change
         // that silently appended an empty list to the pre-image would fail this test.

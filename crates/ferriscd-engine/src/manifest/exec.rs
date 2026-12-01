@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Hardened subprocess runner for external manifest renderers (`kustomize`, `helm`).
 //!
 //! Rendering an untrusted Git repository by shelling out is one of the sharpest edges in a
@@ -33,7 +47,7 @@
 //!
 //! The child still runs with the controller's uid/gid and filesystem view. Pod-level isolation
 //! (a dedicated renderer pod, `automountServiceAccountToken: false`, a `NetworkPolicy` that
-//! denies egress) is the Phase 16 deployment story; see
+//! denies egress) is handled at the deployment/Helm layer; see
 //! `docs/lessons/11-safe-manifest-rendering-helm-and-kustomize.md`.
 
 use std::ffi::{OsStr, OsString};
@@ -49,7 +63,7 @@ use tokio::process::Command;
 /// Default hard execution deadline for one external renderer invocation.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Default per-stream output cap (20 MiB), matching the YAML budget head-room of Phase 03.
+/// Default per-stream output cap (20 MiB), matching the YAML parser budget head-room.
 pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 20 * 1024 * 1024;
 
 /// Maximum number of stderr bytes quoted in a failure message.
@@ -175,7 +189,7 @@ pub struct SandboxedOutput {
     ///
     /// Bounded is **not** redacted: `helm`/`kustomize` diagnostics quote chart and kustomization
     /// content, which a repository can populate with credentials. Callers must treat this as
-    /// untrusted text and never log it unredacted (finding M2).
+    /// untrusted text and never log it unredacted.
     pub stderr: String,
     /// Exit status (always success, since non-zero exits are errors).
     pub status: ExitStatus,
@@ -532,7 +546,7 @@ fn hardened_env(home: &Path, tmp: &Path) -> Vec<(&'static str, OsString)> {
 
 /// Resolves `program` to an absolute path.
 ///
-/// **Only two forms are executable** (finding M1):
+/// **Only two forms are executable**:
 ///
 /// * an absolute path (`/usr/local/bin/kustomize`), used as-is, and
 /// * a bare name (`kustomize`), searched on the **parent** `PATH` so the lookup is independent of
@@ -1004,7 +1018,7 @@ mod tests {
         assert!(rendered.contains("--namespace"), "{rendered}");
     }
 
-    /// Finding M2: the captured stdout of a renderer can be a `Secret`; `Debug` prints sizes only.
+    /// The captured stdout of a renderer can be a `Secret`; `Debug` prints sizes only.
     #[cfg(unix)]
     #[tokio::test]
     async fn sandboxed_output_debug_prints_sizes_not_the_rendered_text() {
@@ -1036,7 +1050,7 @@ mod tests {
         ));
     }
 
-    /// Finding M1: a relative program path is refused — including the repo-provided
+    /// A relative program path is refused — including the repo-provided
     /// `./kustomize` that used to be executed verbatim against the checkout as its working
     /// directory.
     #[test]

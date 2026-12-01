@@ -1,4 +1,18 @@
-//! Kubernetes `Secret`-backed Git repository credentials (`T12.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Kubernetes `Secret`-backed Git repository credentials.
 //!
 //! An `Application` that clones a private repository needs an identity. FerrisCD keeps those
 //! identities in `Secret`s that live **only in the control-plane namespace** (`ferriscd-system`
@@ -18,7 +32,7 @@
 //!   password: <personal access token>       # or `token:` alone for a bearer token
 //! ```
 //!
-//! ## Scope: never cluster-wide (trap guard for `T12.4`)
+//! ## Scope: never cluster-wide
 //!
 //! [`SecretCredentialStore`] holds an `Api<Secret>` created with `Api::namespaced`, and every read
 //! is one label-filtered **list inside that namespace**. It therefore can never observe a
@@ -41,7 +55,7 @@
 //! | [`KEY_TOKEN`] (`token`) | no | HTTPS bearer / personal access token |
 //! | [`KEY_SSH_PRIVATE_KEY`] (`sshPrivateKey`) | no | unencrypted SSH private key (PEM / OpenSSH) |
 //! | [`KEY_KNOWN_HOSTS`] (`knownHosts`) | no | `known_hosts` entry pinning the SSH host key |
-//! | [`KEY_DOCKERCONFIGJSON`] (`.dockerconfigjson`) | no | Docker `config.json` document, for `oci://` registries (`T18.3`) |
+//! | [`KEY_DOCKERCONFIGJSON`] (`.dockerconfigjson`) | no | Docker `config.json` document, for `oci://` registries |
 //!
 //! `data` values are base64 on the wire and plain text once decoded (that is what
 //! `k8s-openapi`'s `ByteString` gives us); `stringData` is accepted too, which is what makes a
@@ -54,7 +68,7 @@
 //! other scheme is a terminal error rather than a credential that could never be used — FerrisCD's
 //! Git layer rejects plaintext remotes and refuses to send credentials over them at all.
 //!
-//! An `oci://` template (`T18.3`) is a **registry** credential: it accepts
+//! An `oci://` template is a **registry** credential: it accepts
 //! `username`/`password`/`token` and the Docker `config.json` document under
 //! [`.dockerconfigjson`](KEY_DOCKERCONFIGJSON), and rejects `sshPrivateKey`/`knownHosts` (a registry
 //! has no SSH identity, and its TLS trust comes from the system trust store). The Docker document is
@@ -88,7 +102,7 @@
 //! against a now-public repository), instead of a `Ready=False` naming the `Secret` to repair.
 //!
 //! No match is **not** an error: the repository is cloned anonymously, which is the behaviour
-//! before `T12.4` and the correct one for public repositories.
+//! before and the correct one for public repositories.
 //!
 //! ## Secret hygiene
 //!
@@ -108,7 +122,7 @@
 //!
 //! granted through a namespaced `Role`/`RoleBinding` in `ferriscd-system` (or a `ClusterRole`
 //! that is *bound* namespaced — a `ClusterRole` alone grants nothing). Never a cluster-wide
-//! `Secret` read: `T13.1`'s cluster registry will read its own
+//! `Secret` read: cluster registry will read its own
 //! `ferriscd.io/secret-type=cluster` `Secret`s from the same namespace under the same rule.
 
 use std::collections::BTreeMap;
@@ -158,7 +172,7 @@ pub const KEY_SSH_PRIVATE_KEY: &str = "sshPrivateKey";
 pub const KEY_KNOWN_HOSTS: &str = "knownHosts";
 
 /// Secret data key holding a Docker `config.json` document (`.dockerconfigjson`), for OCI
-/// registries (`T18.3`).
+/// registries.
 ///
 /// The document is the standard `{"auths": {"<registry>": {...}}}` shape, so an operator can copy
 /// the file they already use for `docker login` / `helm registry login`: `auth`
@@ -177,7 +191,7 @@ const SCHEME_HTTP: &str = "http";
 /// `ssh` scheme name.
 const SCHEME_SSH: &str = "ssh";
 
-/// `oci` scheme name (`T18.3`): an artifact registry, authenticated by HTTPS credentials.
+/// `oci` scheme name: an artifact registry, authenticated by HTTPS credentials.
 const SCHEME_OCI: &str = "oci";
 
 /// Problems with a repository credential `Secret`.
@@ -231,7 +245,7 @@ impl CredentialError {
 ///
 /// The seam exists so the sync pipeline never talks to the API server directly: production wires
 /// [`SecretCredentialStore`], hermetic tests wire a map, and a pipeline with no source at all
-/// clones anonymously (the pre-`T12.4` behaviour, still correct for public repositories).
+/// clones anonymously (the default behaviour, still correct for public repositories).
 pub trait CredentialSource: Send + Sync + 'static {
     /// Returns the credentials to use for `repo_url`.
     ///
@@ -360,7 +374,7 @@ impl CredentialTemplate {
                 }
                 http_credentials(&ctx, &data, username, password, token, false)?
             }
-            // `T18.3`: an OCI registry speaks the same credentials as HTTPS, plus the Docker
+            // An OCI registry speaks the same credentials as HTTPS, plus the Docker
             // `config.json` document an operator already has from `helm registry login`. An SSH key
             // or a `knownHosts` entry is meaningless over the registry API, so a `Secret` that
             // carries one is an operator mistake rather than something to silently ignore.
@@ -1706,7 +1720,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // `T18.3`: `oci://` registry credentials
+    // `oci://` registry credentials
     // ---------------------------------------------------------------------
 
     #[test]
@@ -1991,7 +2005,7 @@ mod tests {
         }
     }
 
-    /// **Trap guard (`T18.3`).** A registry credential is redacted everywhere, exactly like a Git
+    /// **Security invariant:** A registry credential is redacted everywhere, exactly like a Git
     /// one: `Debug`, `Display`, and every error path.
     #[test]
     fn oci_credentials_never_appear_in_debug_display_or_errors() {
@@ -2106,7 +2120,7 @@ mod tests {
         assert!(rendered.contains("leaky"), "{rendered}");
     }
 
-    /// **Trap guard (`T12.4`):** a `Secret` in another namespace can never be observed, because
+    /// A `Secret` in another namespace can never be observed, because
     /// every read is a *namespaced* list. `Debug` never leaks the namespace's payload either.
     ///
     /// (A `kube::Client` needs a Tokio runtime for its buffer worker, hence `#[tokio::test]`.)

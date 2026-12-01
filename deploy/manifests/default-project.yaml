@@ -2,11 +2,10 @@
 #
 # Every Application that does not name a project references this one, so it must exist
 # before any Application can reconcile. It is intentionally permissive: it allows every
-# source repository, every destination namespace, and every GroupKind, which reproduces the
-# Phase 05–11 permissive behaviour now that `AppProjectPolicy` (T12.1) enforces projects.
+# source repository, every destination namespace, and every GroupKind under `AppProjectPolicy`.
 #
 # This is only appropriate for a single-tenant cluster. Before enabling
-# Apps-in-any-namespace (Phase 12) replace it with least-privilege projects that narrow
+# Apps-in-any-namespace, replace it with least-privilege projects that narrow
 # `sourceRepos`, `destinations`, `clusterResourceWhitelist`, `namespaceResourceWhitelist`,
 # and `allowedServiceAccounts`.
 #

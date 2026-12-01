@@ -1,15 +1,29 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The pure `SyncPlan` builder: `DiffSummary` + policy ⇒ an explicit, auditable action list.
 //!
 //! Translating a diff pass into an explicit plan is what makes a sync *reviewable before it
 //! writes anything*: every mutation FerrisCD may issue appears as a typed [`SyncAction`], every
 //! refusal appears as a [`SyncAction::Skip`] carrying its reason, and the whole thing is built by
 //! a pure function with no client, clock, or I/O — so the safety rails are unit-tested without a
-//! cluster (T08.2).
+//! cluster.
 //!
 //! # Safety rails (never overridable by a single resource)
 //!
 //! ```text
-//! foreign or unmanaged orphan          -> Skip (retained, never deleted)   trap T10
+//! foreign or unmanaged orphan -> Skip (retained, never deleted)
 //! CustomResourceDefinition orphan      -> Skip unless syncOptions.pruneCRDs       H3
 //! Namespace orphan                     -> Skip unless syncOptions.pruneNamespaces H3
 //! ferriscd.io/prune: "false"           -> Skip (per-resource opt-out)
@@ -29,7 +43,7 @@
 //! Prune protection for a `CustomResourceDefinition` has exactly one *enabling* switch:
 //! `syncOptions.pruneCRDs`, per `Application`. There is no per-resource annotation that turns CRD
 //! pruning on — `ferriscd.io/prune: "false"` is a **retain-only** opt-out that applies to any
-//! resource (a CRD included) and can never widen what the switch refuses (T08.2 wording).
+//! resource (a CRD included) and can never widen what the switch refuses (wording).
 //!
 //! # Ordering
 //!
@@ -44,7 +58,7 @@
 //!
 //! `ferriscd.io/sync-options: Replace=true` on a desired resource turns its step into
 //! [`SyncAction::Replace`] (delete → wait for `404` → re-apply), which is the opt-in escape hatch
-//! for immutable fields (T08.4). The immutable-field `422` itself is only observable at execution
+//! for immutable fields. The immutable-field `422` itself is only observable at execution
 //! time, so [`super::SyncAction::Apply`] keeps its `Force=false` default and the *executor* asks
 //! the recovery module what to do.
 
@@ -141,12 +155,12 @@ pub enum PlanSkipReason {
     PruneDisabled,
     /// The live object carries `ferriscd.io/prune: "false"`.
     PruneOptedOut,
-    /// Safety rail (finding H3): `CustomResourceDefinition` pruning needs
+    /// Safety rail: `CustomResourceDefinition` pruning needs
     /// `syncOptions.pruneCRDs: true`.
     CrdPruneDisabled,
-    /// Safety rail (finding H3): `Namespace` pruning needs `syncOptions.pruneNamespaces: true`.
+    /// Safety rail: `Namespace` pruning needs `syncOptions.pruneNamespaces: true`.
     NamespacePruneDisabled,
-    /// The live object belongs to another `Application` (trap T10): never pruned.
+    /// The live object belongs to another `Application`: never pruned.
     ForeignOwner(String),
     /// The live object carries no tracking annotation: FerrisCD never deletes what it cannot
     /// prove it created.
@@ -159,7 +173,7 @@ impl PlanSkipReason {
     /// Returns whether this skip *retains an orphan* (as opposed to skipping an apply).
     ///
     /// `status` reports retained orphans so a prune that silently does nothing is visible in
-    /// `kubectl describe` (findings H1/H2) — this predicate is the one place that decides which
+    /// `kubectl describe` — this predicate is the one place that decides which
     /// skips count.
     #[must_use]
     pub fn retains_orphan(&self) -> bool {
@@ -223,7 +237,7 @@ impl fmt::Display for PlanSkipReason {
 pub enum PlanConflict {
     /// The live object carries another `Application`'s `ferriscd.io/tracking-id`.
     ///
-    /// Adopting it would let two `Application`s overwrite each other forever (trap T10), so the
+    /// Adopting it would let two `Application`s overwrite each other forever, so the
     /// plan refuses up front instead of issuing an apply that cannot be safe.
     ForeignOwner {
         /// The foreign `tracking-id`, exactly as recorded on the live object.
@@ -426,7 +440,7 @@ impl SyncPlan {
 
     /// Keys the diff verified are already in place **and** owned by this `Application`.
     ///
-    /// These are recorded in `status.inventory` without an apply (finding C1): a wiped inventory
+    /// These are recorded in `status.inventory` without an apply: a wiped inventory
     /// must be repaired from live state, not by re-applying everything.
     #[must_use]
     pub fn synced_keys(&self) -> BTreeSet<ResourceKey> {
@@ -442,7 +456,7 @@ impl SyncPlan {
             .collect()
     }
 
-    /// Orphans this plan deliberately retains, with the reason (findings H1/H2).
+    /// Orphans this plan deliberately retains, with the reason.
     #[must_use]
     pub fn retained_orphans(&self) -> Vec<(&ResourceKey, &PlanSkipReason)> {
         self.steps
@@ -481,7 +495,7 @@ fn desired_action(
 
     let status = request.statuses.get(&key);
     if let Some(DiffStatus::OwnershipConflict { owner }) = status {
-        // Trap T10: the object is another Application's. Refuse, do not adopt.
+        // The object is another Application's. Refuse, do not adopt.
         return SyncAction::FailConflict {
             key,
             conflict: PlanConflict::ForeignOwner {
@@ -585,7 +599,7 @@ fn prune_action(
     if candidate.prune_opted_out {
         return skip(PlanSkipReason::PruneOptedOut);
     }
-    // Finding H3: catastrophic CRD/Namespace auto-pruning is opt-in only.
+    // Catastrophic CRD/Namespace auto-pruning is opt-in only.
     if is_crd_key(&key) && !request.options.prune_crds {
         return skip(PlanSkipReason::CrdPruneDisabled);
     }
@@ -907,7 +921,7 @@ mod tests {
                 ("apps/Deployment/payments/api".to_owned(), "apply"),
                 ("example.com/Widget/payments/one".to_owned(), "apply"),
             ],
-            "CRD first, workload before custom resource (trap T6)"
+            "CRD first, workload before custom resource"
         );
         assert_eq!(plan.summary().apply, 4);
         assert!(plan.mutates());
@@ -937,7 +951,7 @@ mod tests {
         assert_eq!(
             default_plan.synced_keys(),
             BTreeSet::from([settings.key.clone()]),
-            "a synced resource is still recorded in the inventory (finding C1)"
+            "a synced resource is still recorded in the inventory"
         );
 
         // `applyOutOfSyncOnly: false` re-applies the whole desired set.
@@ -995,7 +1009,7 @@ mod tests {
             SkipReason::AutomatedDisabled,
             SkipReason::SelfHealDisabled,
             SkipReason::AlreadySynced,
-            // `T17.4`: a blocking sync window is a gate skip too — it must never apply *or* prune.
+            // A blocking sync window is a gate skip too — it must never apply *or* prune.
             SkipReason::SyncWindowDenied,
         ] {
             let request = PlanRequest::new(
@@ -1050,7 +1064,7 @@ mod tests {
         assert_eq!(
             plan.synced_keys(),
             BTreeSet::from([settings.key.clone()]),
-            "finding C1: a skipped pass still repairs the inventory from live state"
+            "a skipped pass still repairs the inventory from live state"
         );
         assert!(
             matches!(
@@ -1065,7 +1079,7 @@ mod tests {
         );
     }
 
-    /// **Verification (finding C3):** a key the caller deferred is a `Skip`, never an `Apply`.
+    /// **Verification:** a key the caller deferred is a `Skip`, never an `Apply`.
     ///
     /// The plan is key-agnostic; the wired pipeline only ever supplies
     /// `DeferredPendingNamespace` keys (a CRD-deferred CR is planned `Apply`).
@@ -1240,7 +1254,7 @@ mod tests {
         assert!(enabled.retained_orphans().is_empty());
     }
 
-    /// **Trap guard (T10):** a foreign or unmanaged orphan is never pruned.
+    /// A foreign or unmanaged orphan is never pruned.
     #[test]
     fn foreign_and_unmanaged_orphans_are_never_pruned() {
         let foreign = key("", "ConfigMap", Some(NAMESPACE), "foreign");
@@ -1284,7 +1298,7 @@ mod tests {
         assert_eq!(plan.summary().prune, 0);
     }
 
-    /// **Trap guard (H3):** a `CustomResourceDefinition` orphan survives unless
+    /// A `CustomResourceDefinition` orphan survives unless
     /// `syncOptions.pruneCRDs: true`.
     #[test]
     fn crd_orphans_are_preserved_by_default() {
@@ -1324,7 +1338,7 @@ mod tests {
         assert_eq!(plan.summary().prune, 1);
     }
 
-    /// **Trap guard (H3):** a `Namespace` orphan survives unless
+    /// A `Namespace` orphan survives unless
     /// `syncOptions.pruneNamespaces: true` — and `pruneCRDs` does not imply it.
     #[test]
     fn namespace_orphans_are_preserved_by_default() {

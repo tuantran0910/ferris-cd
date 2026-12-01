@@ -1,4 +1,18 @@
-//! `ferriscd backup export` and `ferriscd backup restore` (`T20.4`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd backup export` and `ferriscd backup restore`.
 //!
 //! A disaster-recovery bundle is an **input to a restore**, so this module is written around one
 //! rule: *the archive must never be able to carry a credential*. Everything else (the versioned
@@ -29,10 +43,10 @@
 //!
 //! | `secret-type` | Reader | Why it cannot live anywhere else |
 //! |---|---|---|
-//! | `repository` | `SecretCredentialStore` (`T12.4`) | a namespaced label-filtered list; a tenant `Secret` is invisible, so a tenant cannot inject a credential |
-//! | `cluster` | `ClusterManager` seed + watch (`T13.1`) | a namespaced watch, so one tenant's registration is never another's |
-//! | `oidc` | `load_oidc_ca` (`T19.1`, `T19.2`) | one `GET` in the control plane's own namespace |
-//! | `notifications` | `SecretChannelSource` (`T19.4`) | a namespaced, label-filtered list of channel `Secret`s |
+//! | `repository` | `SecretCredentialStore` | a namespaced label-filtered list; a tenant `Secret` is invisible, so a tenant cannot inject a credential |
+//! | `cluster` | `ClusterManager` seed + watch | a namespaced watch, so one tenant's registration is never another's |
+//! | `oidc` | `load_oidc_ca` | one `GET` in the control plane's own namespace |
+//! | `notifications` | `SecretChannelSource` | a namespaced, label-filtered list of channel `Secret`s |
 //!
 //! So a `Secret` labelled `ferriscd.io/secret-type=…` in a *tenant* namespace is never a credential
 //! FerrisCD consumes: inventorying it would invent a restore dependency the controller does not have,
@@ -741,7 +755,7 @@ async fn collect_resources(client: &kube::Client, args: &ExportArgs) -> Result<V
 ///
 /// `--namespace` narrows which `AppProject`/`ApplicationSet`/`Application` objects are exported and
 /// deliberately does *not* widen this. FerrisCD reads every credential type it consumes — repository
-/// (`T12.4`), cluster (`T13.1`), oidc (`T19.1`) and notifications (`T19.4`) — through a namespaced
+/// , cluster, oidc and notifications — through a namespaced
 /// `Api<Secret>` in the control-plane namespace (see the module docs), so that is the only namespace
 /// whose labelled `Secret`s a restored control plane can depend on, and the only one a restore can
 /// meaningfully verify.
@@ -766,7 +780,7 @@ async fn collect_secrets(
 ) -> Result<Vec<SecretStub>> {
     let mut stubs = Vec::new();
     for namespace in secret_inventory_namespaces(control_plane_namespace) {
-        // `Api::namespaced` is the whole trap guard: the request path is
+        // `Api::namespaced` enforces the namespace boundary: the request path is
         // `/api/v1/namespaces/<control-plane>/secrets`, so no code path here can grow into the
         // cluster-wide `Secret` read the controller itself is forbidden from making.
         let api = Api::<Secret>::namespaced(client.clone(), &namespace);
@@ -1819,7 +1833,7 @@ mod tests {
         serde_saphyr::to_string(bundle).expect("the bundle renders")
     }
 
-    /// **Trap guard.** A real `Secret` is read for its *shape* only: the stub carries the name, the
+    /// **Security invariant:** A real `Secret` is read for its *shape* only: the stub carries the name, the
     /// `ferriscd.io/*` labels and the `data` key names — never a value, and never a user label
     /// (which can legitimately contain a URL with an inline token).
     #[test]
@@ -2008,7 +2022,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard.** Generated `Application`s are never exported as objects: their owner reference
+    /// **Invariant:** Generated `Application`s are never exported as objects: their owner reference
     /// names a uid a restore cannot reproduce.
     #[test]
     fn generated_applications_are_left_to_their_applicationset() {
@@ -2125,7 +2139,7 @@ mod tests {
         assert_eq!(canonical_json(&json!(1.5)), "1.5");
     }
 
-    /// **Finding M3.** `exportedAt` is the only line that moves between two exports of an unchanged
+    /// `exportedAt` is the only line that moves between two exports of an unchanged
     /// control plane, and it is excluded from the digest, so `--exported-at` makes a DR bundle
     /// diffable line-for-line.
     #[test]
@@ -2184,7 +2198,7 @@ mod tests {
         assert!(now.parse::<jiff::Timestamp>().is_ok(), "{now}");
     }
 
-    /// **Finding M2.** Export must never emit a bundle its own restore refuses: the rendered text is
+    /// Export must never emit a bundle its own restore refuses: the rendered text is
     /// re-parsed under the restore's budgets before it can reach a file or stdout.
     #[test]
     fn export_refuses_to_emit_a_bundle_it_could_not_restore() {
@@ -2226,7 +2240,7 @@ mod tests {
         assert!(format!("{error}").contains("byte limit"), "{error}");
     }
 
-    /// **Finding M4 / trap guard.** A bundle-supplied identity becomes an API request path, so a
+    /// **Security invariant:** A bundle-supplied identity becomes an API request path, so a
     /// traversal-shaped one is refused before any request is built — and the refusal does not echo
     /// the hostile string.
     #[test]
@@ -2320,7 +2334,7 @@ mod tests {
         assert_eq!(plan_restore(&fine).expect("the plan builds").items.len(), 1);
     }
 
-    /// **Finding M5 / trap guard.** `ferriscd.io/tracking-id` is the only ownership evidence the
+    /// **Ownership invariant:** `ferriscd.io/tracking-id` is the only ownership evidence the
     /// controller trusts before it overwrites or prunes a managed resource, so the strip list must
     /// never widen to it: it has to survive export *and* the restore plan unchanged.
     #[test]
@@ -2360,7 +2374,7 @@ mod tests {
         );
     }
 
-    /// **Finding M1.** `--allow-missing-secrets` used to omit the missing-secret report entirely, so a
+    /// `--allow-missing-secrets` used to omit the missing-secret report entirely, so a
     /// staged restore read as a clean one. The warning must name every credential it did not find.
     #[test]
     fn the_allow_missing_secrets_warning_names_every_absent_credential() {
@@ -2392,7 +2406,7 @@ mod tests {
         }
     }
 
-    /// **Finding M6.** The restore summary reports the `Application`s it deliberately does not create:
+    /// The restore summary reports the `Application`s it deliberately does not create:
     /// a restore that silently omitted a generated fleet would read as "everything came back".
     #[test]
     fn the_restore_summary_counts_what_was_left_to_an_applicationset() {
@@ -2478,7 +2492,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard.** A bundle that carries a raw `Secret` is not one we wrote, and must never be
+    /// **Security invariant:** A bundle that carries a raw `Secret` is not one we wrote, and must never be
     /// applied (whatever the digest says).
     #[test]
     fn restore_refuses_raw_secrets_and_unknown_kinds() {
@@ -2643,7 +2657,7 @@ mod tests {
     }
 
     /// **H-NEW-1.** The inventory covers the control-plane namespace and **only** that namespace,
-    /// because that is the only place FerrisCD reads a credential from (`T12.4`/`T13.1`/`T19.1`/`T19.4`
+    /// because that is the only place FerrisCD reads a credential from (
     /// each hold a namespaced `Api<Secret>`).
     ///
     /// This is the deliberate answer to "why does a whole-cluster export not record
@@ -3004,7 +3018,7 @@ mod tests {
         }
     }
 
-    /// **Trap guard (H1).** A bundle names the cluster's credentials, so it must be `0600` from the
+    /// **Security invariant:** A bundle names the cluster's credentials, so it must be `0600` from the
     /// first byte — not `0666 & ~umask` followed by a `chmod` that may fail — and a symlink at the
     /// output path must never be followed (a hardlink is not detectable, but the rename means it is
     /// never written through either).

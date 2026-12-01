@@ -1,15 +1,28 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Production wiring: one thin adapter per [`crate::state`] seam.
 //!
 //! Everything here is built from the [`ControlPlane`] the binary already constructed, so the API
 //! shares the controller's `kube::Client`, connector pool, `ClusterManager`, `DiscoveryCache`,
 //! `RepoCache` and renderer cache. There is no second client, no second cache, and no background
 //! informer: `GET .../resources` performs one scoped read per inventory key, plus **one**
-//! namespace-scoped `ReplicaSet`/`Pod` list per `(cluster, namespace)` for the whole request
-//! (finding `P14-H2`; `ADR-004`).
+//! namespace-scoped `ReplicaSet`/`Pod` list per `(cluster, namespace)` for the whole request.
 //!
 //! The adapters are intentionally dumb: they translate a seam call into one `kube` call and map
 //! failures onto [`ApiError`]. All policy, rendering, diffing and redaction stay in the engine and
-//! the controller — duplicating any of it here is exactly the flaw finding C9 removed.
+//! the controller — duplicating any of it here is exactly the flaw removed.
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -53,7 +66,7 @@ use crate::state::{
 };
 use crate::webhooks::{RefreshSink, RefreshTarget, WebhookConfig};
 
-/// Adapter connecting [`ControlPlaneReadiness`] (`ferriscd-controller`) to [`Readiness`] (`GET /readyz`, `T17.1`).
+/// Adapter connecting [`ControlPlaneReadiness`] (`ferriscd-controller`) to [`Readiness`] (`GET /readyz`).
 ///
 /// Allocates zero heap memory on the steady-state ready path.
 #[derive(Debug, Clone)]
@@ -108,21 +121,21 @@ pub fn app_state(plane: &ControlPlane, webhooks: WebhookConfig) -> AppState {
         Arc::new(KubeControlPlaneReadiness::new(plane.readiness())),
     )
     .with_refresh_sink(refreshes)
-    // `T14.3`: the production bearer-token validator. `AppState` defaults to a validator that
+    // The production bearer-token validator. `AppState` defaults to a validator that
     // refuses everything, so forgetting this line fails closed rather than open.
     .with_token_authenticator(Arc::new(KubeTokenAuthenticator::new(
         plane.client().clone(),
     )))
     .with_identity_cache(Arc::new(IdentityCache::default()))
-    // `T14.4` / `T17.1`: deny everything until `load_rbac_policy` / `watch_rbac_policy` loads
+    // Deny everything until `load_rbac_policy` / `watch_rbac_policy` loads
     // `ferriscd-rbac-cm`.
     .with_rbac_store(RbacPolicyStore::empty())
-    // `T17.2`: share the control plane's compliance audit logger and Prometheus audit counters.
+    // Share the control plane's compliance audit logger and Prometheus audit counters.
     .with_audit(plane.audit())
-    // `T17.3`: the read-only `events.k8s.io/v1` timeline and the RBAC-filtered SSE snapshot feed,
+    // The read-only `events.k8s.io/v1` timeline and the RBAC-filtered SSE snapshot feed,
     // both over the controller's own client (no second connector pool, no informer).
     .with_event_source(Arc::new(KubeEventSource::new(client.clone())))
-    // `T19.3`: the read-only `ApplicationSet` view (generation is the opt-in controller loop's job).
+    // The read-only `ApplicationSet` view (generation is the opt-in controller loop's job).
     .with_applicationset_catalog(Arc::new(KubeApplicationSetCatalog::new(
         client.clone(),
         plane.namespace(),
@@ -142,7 +155,7 @@ pub fn app_state(plane: &ControlPlane, webhooks: WebhookConfig) -> AppState {
 /// The namespace selection is the controller's own [`ferriscd_engine::policy::ApplicationScope`]:
 /// with the default (control-plane namespace only) a tenant `Application` written into another
 /// namespace is **invisible** here, which is what keeps the API from reporting objects the
-/// controller would refuse to reconcile (`T12.2`).
+/// controller would refuse to reconcile.
 pub struct KubeApplicationSource {
     client: Client,
     scope: ferriscd_engine::policy::ApplicationScope,
@@ -169,7 +182,7 @@ impl ApplicationSource for KubeApplicationSource {
         Box::pin(async move {
             let mut items = Vec::new();
             match self.scope.watch_namespaces() {
-                // Apps-in-any-namespace (`T12.2`): a cluster-wide list is the only correct answer.
+                // Apps-in-any-namespace: a cluster-wide list is the only correct answer.
                 None => {
                     let api: Api<Application> = Api::all(self.client.clone());
                     items = api
@@ -247,7 +260,7 @@ impl ProjectCatalog for KubeProjectCatalog {
         })
     }
 
-    /// Finding M-4: one scoped `get`, not a catalogue listing.
+    /// One scoped `get`, not a catalogue listing.
     ///
     /// The application-detail handler resolves a single project by name; listing the control-plane
     /// namespace to find it turned one object read into a list of every project (and every window on
@@ -263,7 +276,7 @@ impl ProjectCatalog for KubeProjectCatalog {
     }
 }
 
-/// Reads `ApplicationSet`s from the control-plane namespace (never cluster-wide, `T19.3`).
+/// Reads `ApplicationSet`s from the control-plane namespace (never cluster-wide).
 pub struct KubeApplicationSetCatalog {
     api: Api<ferriscd_crd::ApplicationSet>,
 }
@@ -300,7 +313,7 @@ impl ApplicationSetCatalog for KubeApplicationSetCatalog {
     }
 }
 
-/// Reads the Kubernetes `Event`s that regard one `Application` (`GET .../events`, `T17.3`).
+/// Reads the Kubernetes `Event`s that regard one `Application` (`GET .../events`).
 ///
 /// # Scope is the whole security story here
 ///
@@ -314,7 +327,7 @@ impl ApplicationSetCatalog for KubeApplicationSetCatalog {
 ///
 /// An `Application` without a `metadata.uid` (an unpersisted object, or a fake) answers an **empty
 /// timeline**: falling back to a namespace-wide list there would turn "we cannot scope this" into
-/// "show every event in the namespace", which is exactly the leak the trap guard forbids.
+/// "show every event in the namespace", which would leak cross-application events.
 pub struct KubeEventSource {
     client: Client,
 }
@@ -338,7 +351,7 @@ impl EventSource for KubeEventSource {
     fn list<'a>(&'a self, app: &'a Application) -> SeamFuture<'a, Vec<ApplicationEvent>> {
         let (Some(selector), Some(namespace)) = (regarding_uid_selector(app), app.namespace())
         else {
-            // Unscopable: answer "no events" instead of widening the query (trap guard).
+            // Unscopable: answer "no events" instead of widening the query.
             return Box::pin(async { Ok(Vec::new()) });
         };
         let api = event_api(self.client.clone(), &namespace);
@@ -526,14 +539,14 @@ fn time_string(time: &k8s_openapi::apimachinery::pkg::apis::meta::v1::Time) -> O
         .and_then(|value| value.as_str().map(ToOwned::to_owned))
 }
 
-/// How often the SSE feed re-reads the `Application` list (`T17.3`).
+/// How often the SSE feed re-reads the `Application` list.
 ///
 /// Two seconds is the point where an incident dashboard feels live without turning one open browser
 /// tab into a `kubectl get` loop: the previous 10 s polling lag is what this feed exists to remove,
 /// and a snapshot is one namespaced `list` per interval — never a watch, never a cluster-wide read.
 pub const SSE_SNAPSHOT_INTERVAL: Duration = Duration::from_secs(2);
 
-/// Turns the `ApplicationSource` seam into the SSE snapshot feed (`T17.3`).
+/// Turns the `ApplicationSource` seam into the SSE snapshot feed.
 ///
 /// # One shared read loop
 ///
@@ -651,7 +664,7 @@ impl ApplicationSnapshotSource for PollingApplicationSnapshot {
     }
 }
 
-/// Lists the cluster registry (`T13.1`): `in-cluster` first, then every registration.
+/// Lists the cluster registry: `in-cluster` first, then every registration.
 pub struct RegistryClusterCatalog {
     clusters: Arc<ClusterManager>,
 }
@@ -911,7 +924,7 @@ impl GraphListKind {
     }
 
     /// The listing parameters: **bounded**, so one huge namespace cannot make one HTTP request
-    /// allocate an unbounded node list (finding `P14-H2`).
+    /// allocate an unbounded node list.
     #[must_use]
     pub fn params(self) -> ListParams {
         ListParams::default().limit(GRAPH_LIST_LIMIT)
@@ -1016,7 +1029,7 @@ impl WorkloadNodeLister for KubeNodeLister {
 /// The traversal lists each `(cluster, namespace, kind)` **once per request** through
 /// [`GraphTraversal`] and matches owner references in memory, so a bundle with twenty
 /// `Deployment`s costs one `ReplicaSet` list (plus one `Pod` list per `ReplicaSet`) instead of one
-/// listing per workload (finding `P14-H2`). Each listing is `limit`ed ([`GRAPH_LIST_LIMIT`]) and the
+/// listing per workload. Each listing is `limit`ed ([`GRAPH_LIST_LIMIT`]) and the
 /// request may issue at most [`MAX_GRAPH_LIST_REQUESTS`](crate::state::MAX_GRAPH_LIST_REQUESTS) of
 /// them, so `/resources` is never an unbounded, sequential cluster walk.
 pub struct KubeWorkloadGraphSource {
@@ -1110,7 +1123,7 @@ fn owner_pairs<K: ResourceExt>(object: &K) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The controller's own pipeline, as the API's [`DiffSource`] (`T14.1`, finding C9).
+/// The controller's own pipeline, as the API's [`DiffSource`].
 pub struct PipelineDiff {
     pipeline: Arc<dyn ferriscd_controller::SyncPipeline>,
 }
@@ -1292,7 +1305,7 @@ impl TokenAuthenticator for KubeTokenAuthenticator {
 
 /// Why the RBAC `ConfigMap` could not be turned into a policy.
 ///
-/// Every variant means **deny everything** (`T14.4`: the policy fails closed). None of them quotes
+/// Every variant means **deny everything** (the policy fails closed). None of them quotes
 /// a value from the document: the loader's job is to log *which* ConfigMap is broken, not to
 /// publish the group names inside it.
 #[derive(Debug, thiserror::Error)]
@@ -1352,8 +1365,8 @@ pub enum RbacLoadError {
 ///
 /// Deliberately **not** a per-request load: an `Application` list or a diff already costs cluster
 /// reads, and an authorization decision that costs an etcd read per request would be a fine denial
-/// of service against the API server. The initial snapshot is loaded at startup (`T14.4`), and
-/// [`watch_rbac_policy`] keeps the active [`RbacPolicyStore`] hot-reloaded without restarts (`T17.1`).
+/// of service against the API server. The initial snapshot is loaded at startup, and
+/// [`watch_rbac_policy`] keeps the active [`RbacPolicyStore`] hot-reloaded without restarts.
 #[derive(Debug, Clone)]
 pub struct KubeRbacLoader {
     api: Api<ConfigMap>,
@@ -1418,7 +1431,7 @@ impl KubeRbacLoader {
 
 /// Loads the RBAC policy for the binary, falling back to deny-all with a loud log.
 ///
-/// The fallback is the whole point (`T14.4` trap guard): a missing, unreadable or malformed policy
+/// The fallback is the whole point: a missing, unreadable or malformed policy
 /// must make the API authorize **nobody**, never everybody. The server keeps serving (probes and
 /// webhooks are unaffected, and an operator can fix the ConfigMap and restart) instead of crashing
 /// into a crash loop that hides the actual problem.
@@ -1472,7 +1485,7 @@ pub fn fallback_to_deny_all(result: Result<RbacPolicy, RbacLoadError>) -> RbacPo
 
 /// Whether `state` would refuse every authenticated caller (used by the startup warnings).
 ///
-/// `T19.1`: every bearer policy is affected, not just `TokenReview` — an OIDC deployment with an empty
+/// Every bearer policy is affected, not just `TokenReview` — an OIDC deployment with an empty
 /// RBAC policy authenticates a human and then refuses everything they ask for, which reads as a
 /// broken login rather than as a missing `policy.yaml`.
 #[must_use]
@@ -1480,7 +1493,7 @@ pub fn denies_every_authenticated_caller(state: &AppState) -> bool {
     state.auth.authenticates_bearer() && state.rbac.is_empty()
 }
 
-/// The `Secret` that carries the optional OIDC material (`T19.1`, `T19.2`).
+/// The `Secret` that carries the optional OIDC material.
 ///
 /// Lives beside `ferriscd-rbac-cm` in the control-plane namespace and is labelled
 /// `ferriscd.io/secret-type: oidc`, the same convention `ClusterManager` uses for cluster
@@ -1497,7 +1510,7 @@ pub const OIDC_SECRET_TYPE_VALUE: &str = "oidc";
 /// private CA needs it; a public one does not).
 pub const OIDC_CA_KEY: &str = "ca.crt";
 
-/// Reads the optional OIDC CA bundle from `ferriscd-oidc` in the control-plane namespace (`T19.1`).
+/// Reads the optional OIDC CA bundle from `ferriscd-oidc` in the control-plane namespace.
 ///
 /// Returns `None` when the `Secret` (or its `ca.crt` entry) is absent, which is the ordinary case for
 /// a public IdP: the system roots are then used. The `Secret` must carry
@@ -1554,7 +1567,7 @@ pub async fn load_oidc_ca_from(client: Client, namespace: &str) -> Option<Vec<u8
 }
 
 /// Watches `ferriscd-rbac-cm` in `namespace` (**strictly namespaced**, never cluster-wide —
-/// `T17.1` trap guard) and updates `store` live without restarting `ferriscd server`.
+/// fail-closed policy reload) and updates `store` live without restarting `ferriscd server`.
 ///
 /// - Valid updates atomically swap the active [`RbacPolicy`] and increment
 ///   `ferriscd_rbac_reload_total{outcome="ok"}`.
@@ -1583,7 +1596,7 @@ pub async fn watch_rbac_policy(
 /// Builds the **strictly namespaced** `ConfigMap` API used by the live RBAC watcher.
 ///
 /// The control-plane namespace comes from `--namespace`; this must never be a cluster-wide `Api`
-/// (`T17.1` Trap Guard).
+/// .
 fn rbac_configmap_api(client: Client, namespace: &str) -> Api<ConfigMap> {
     Api::namespaced(client, namespace)
 }
@@ -1967,7 +1980,7 @@ mod tests {
         }
     }
 
-    /// **`T19.1`:** the "the RBAC policy is empty, everybody will be refused" startup warning covers
+    /// The "the RBAC policy is empty, everybody will be refused" startup warning covers
     /// every policy that authenticates a bearer credential — not just `TokenReview` — because an OIDC
     /// deployment with no rules authenticates a human and then refuses everything they ask for.
     #[test]
@@ -2105,7 +2118,7 @@ rules:
     }
 
     // -----------------------------------------------------------------------
-    // T17.3: the events timeline
+    // The events timeline
     // -----------------------------------------------------------------------
 
     fn app_with_uid(uid: Option<&str>) -> Application {
@@ -2121,7 +2134,7 @@ rules:
         app
     }
 
-    /// **Trap guard:** without a `metadata.uid` there is no scoped query at all — and in particular no
+    /// Without a `metadata.uid` there is no scoped query at all — and in particular no
     /// namespace-wide fallback, which would hand one tenant every event in the namespace.
     #[test]
     fn the_event_selector_requires_a_uid_and_never_widens() {
@@ -2332,7 +2345,7 @@ rules:
     }
 
     // -----------------------------------------------------------------------
-    // T17.3: the SSE snapshot feed
+    // The SSE snapshot feed
     // -----------------------------------------------------------------------
 
     /// An `ApplicationSource` that counts its reads, so the feed's behaviour is observable.
@@ -2473,7 +2486,7 @@ rules:
         }
     }
 
-    /// **`T14.1` verification + finding `P14-H2`:** several workloads in one namespace cost **one**
+    /// **Verification:** several workloads in one namespace cost **one**
     /// `ReplicaSet` list per request, and the pods of several `ReplicaSet`s cost **one** `Pod` list —
     /// the listing is cached per `(cluster, namespace, kind)` and owner references are matched in
     /// memory. A pre-fix implementation issued one list per workload (4 lists where this asserts 2).
@@ -2584,7 +2597,7 @@ rules:
         assert_eq!(lister.asked().len(), before, "a ConfigMap lists nothing");
     }
 
-    /// **Trap guard (finding `P14-H2`):** the request-wide listing budget is a hard ceiling — a
+    /// The request-wide listing budget is a hard ceiling — a
     /// pathological application stops reading the cluster instead of walking it forever, and the
     /// traversal reports that it did.
     #[tokio::test]
@@ -2648,7 +2661,7 @@ rules:
             .expect("rbac reload series must be pre-registered")
     }
 
-    /// **`T17.1`:** `drive_rbac_watch` marks the RBAC readiness gate on `InitDone`, activates the
+    /// `drive_rbac_watch` marks the RBAC readiness gate on `InitDone`, activates the
     /// initial policy, and suppresses the startup `ok` counter increment so routine boot is not
     /// miscounted as a live reload.
     #[tokio::test]
@@ -2714,7 +2727,7 @@ rules:
         assert_eq!(rbac_reload_count(&metrics, "deleted"), 0);
     }
 
-    /// **`T17.1`:** routine watch reconnects (`410 Gone` re-lists) and duplicate `Apply` events
+    /// Routine watch reconnects (`410 Gone` re-lists) and duplicate `Apply` events
     /// carrying the already-active `resourceVersion` must neither re-parse nor inflate
     /// `ferriscd_rbac_reload_total`, while a genuinely new `resourceVersion` hot-reloads immediately.
     #[tokio::test]
@@ -2784,7 +2797,7 @@ rules:
         assert_eq!(rbac_reload_count(&metrics, "deleted"), 0);
     }
 
-    /// **`T17.1`:** malformed YAML updates, missing `policy.yaml` keys, and transient watch stream
+    /// Malformed YAML updates, missing `policy.yaml` keys, and transient watch stream
     /// errors must retain the last known-good policy and record `outcome="error"` without breaking
     /// readiness or existing grants.
     #[tokio::test]
@@ -2850,7 +2863,7 @@ rules:
         assert_eq!(rbac_reload_count(&metrics, "deleted"), 0);
     }
 
-    /// **`T17.1`:** one `Err` and the trailing clean stream end are counted separately, while a
+    /// One `Err` and the trailing clean stream end are counted separately, while a
     /// fatal fault (`Err` then end) is counted once; a successful event resets the suppression.
     #[tokio::test]
     async fn watch_error_accounting_resets_after_a_successful_event() {
@@ -2877,7 +2890,7 @@ rules:
         );
     }
 
-    /// **`T17.1`:** deleting `ferriscd-rbac-cm` directly (`Delete`) or omitting it from a completed
+    /// Deleting `ferriscd-rbac-cm` directly (`Delete`) or omitting it from a completed
     /// reconnect re-list (`Init` -> `InitDone` without `InitApply`) must fail closed to
     /// `RbacPolicy::empty()` and increment `outcome="deleted"` once per transition.
     #[tokio::test]
@@ -2935,7 +2948,7 @@ rules:
         assert_eq!(rbac_reload_count(&metrics, "deleted"), 2);
     }
 
-    /// **`T17.1`:** cancelling the shutdown token exits `drive_rbac_watch` promptly even while the
+    /// Cancelling the shutdown token exits `drive_rbac_watch` promptly even while the
     /// underlying stream is idle.
     #[tokio::test]
     async fn drive_rbac_watch_stops_promptly_on_cancellation() {

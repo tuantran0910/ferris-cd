@@ -1,10 +1,24 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `AppProject` custom resource: the multi-tenancy boundary for `Application` objects.
 //!
-//! Through `v0.4`, `Application` and `AppProject` both live in the control-plane
+//! By default, `Application` and `AppProject` both live in the control-plane
 //! namespace ([`CONTROL_PLANE_NAMESPACE`]). [`AppProjectSpec::source_namespaces`] is the
-//! opt-in extension point for Apps-in-any-namespace (Phase 12), and
+//! opt-in extension point for Apps-in-any-namespace, and
 //! [`AppProjectSpec::allowed_service_accounts`] bounds which `serviceAccountName` values a
-//! tenant may request (review findings C8 and M6).
+//! tenant may request.
 
 use kube::CustomResource;
 use schemars::JsonSchema;
@@ -45,8 +59,8 @@ pub struct AppProjectSpec {
 
     /// Namespaces allowed to host `Application` objects that reference this project.
     ///
-    /// Defaults to `["ferriscd-system"]`; widening it is what enables Phase 12
-    /// Apps-in-any-namespace, which then requires `allowedServiceAccounts`.
+    /// Defaults to `["ferriscd-system"]`; widening it enables Apps-in-any-namespace,
+    /// which then requires `allowedServiceAccounts`.
     #[serde(default = "default_source_namespaces")]
     pub source_namespaces: Vec<String>,
 
@@ -73,16 +87,16 @@ pub struct AppProjectSpec {
     #[serde(default)]
     pub allowed_service_accounts: Vec<String>,
 
-    /// Pre-sync policy rules enforced on every rendered resource of this project (`T20.2`).
+    /// Pre-sync policy rules enforced on every rendered resource of this project.
     ///
-    /// Additive and optional: a project that lists none behaves exactly as before `T20.2`. Each
+    /// Additive and optional: a project that lists none behaves exactly as before. Each
     /// rule's `expression` is an invariant that **must hold** — a resource the expression rejects
     /// is a violation. `enforcement: Enforce` refuses the sync before anything is applied or
     /// pruned; `enforcement: Warn` surfaces an advisory condition and lets it proceed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub policy_rules: Vec<PolicyRuleSpec>,
 
-    /// Deployment-governance windows that decide *when* this project may sync (`T17.4`).
+    /// Deployment-governance windows that decide *when* this project may sync.
     ///
     /// Additive and optional: an `AppProject` that omits `syncWindows` behaves exactly as it did
     /// in `v1.0` (no window, so nothing is blocked), and the field is omitted again on the way out
@@ -144,7 +158,7 @@ pub enum PolicyRuleEngine {
     Rego,
 }
 
-/// One pre-sync policy rule (`T20.2`).
+/// One pre-sync policy rule.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PolicyRuleSpec {
@@ -215,7 +229,7 @@ impl SyncWindowSpecError {
 /// Failure while validating an [`AppProjectSpec`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProjectValidationError {
-    /// A `syncWindows` entry is malformed (`T17.4`).
+    /// A `syncWindows` entry is malformed.
     #[error("{0}")]
     SyncWindow(#[from] SyncWindowSpecError),
 }
@@ -229,7 +243,7 @@ impl ProjectValidationError {
 }
 
 impl AppProjectSpec {
-    /// Validates the parts of the spec the OpenAPI schema cannot express (`T17.4`).
+    /// Validates the parts of the spec the OpenAPI schema cannot express.
     ///
     /// The CRD schema enforces types, but a cron expression, an IANA time zone, and a bounded
     /// duration are all *strings*: without this check a typo would silently become a deny-all
@@ -237,7 +251,7 @@ impl AppProjectSpec {
     /// admission path — fails closed at the earliest possible point, and the runtime keeps its own
     /// fail-closed guard for a project that reached the cluster before the typo was found.
     ///
-    /// **There is no production caller yet (finding M1).** The `AppProject` CRD has no admission
+    /// **There is no production caller yet.** The `AppProject` CRD has no admission
     /// webhook and the controller does not write `AppProject` specs, so *today* the enforcement
     /// point is the runtime guard: the sync pipeline compiles `spec.syncWindows` on every pass and
     /// denies every sync of a project with an unparseable entry (plus the
@@ -322,10 +336,10 @@ pub struct AppProjectStatus {
 }
 
 /// Condition reason recorded on an `AppProject` whose `spec.syncWindows` cannot be evaluated
-/// (`T17.4`).
+/// .
 ///
 /// Lives in the CRD, not in the single writer: the controller *sets* the condition and the engine's
-/// policy snapshot *reads* it back (finding H-A, so a project whose windows were all removed still
+/// policy snapshot *reads* it back (so a project whose windows were all removed still
 /// gets its stale `Ready=False/SyncWindowInvalid` cleared), and two spellings of the same wire string
 /// would silently disagree.
 pub const REASON_SYNC_WINDOW_INVALID: &str = "SyncWindowInvalid";
@@ -336,7 +350,7 @@ impl AppProjectStatus {
     /// The status is read back on the next pass precisely to decide whether the sync pipeline still
     /// owes the project a *clearing* write: once an operator empties `spec.syncWindows`, nothing in
     /// the spec asks for the report any more, so the recorded condition is the only evidence that
-    /// there is one to remove (finding H-A).
+    /// there is one to remove.
     #[must_use]
     pub fn records_sync_window_invalid(&self) -> bool {
         self.conditions.iter().any(|condition| {
@@ -447,7 +461,7 @@ spec:
         );
     }
 
-    /// `T17.4`: the additive `syncWindows` field, and the *absence* of it in a `v1.0` fixture.
+    /// The additive `syncWindows` field, and the *absence* of it in a `v1.0` fixture.
     ///
     /// The `v1.0` manifest below is exactly what operators apply today (the shipped
     /// `default-project.yaml` plus the full example above). It must deserialize, re-serialize, and
@@ -472,7 +486,7 @@ spec:
                 "syncWindows must never be emitted for a project that does not use it"
             );
             // The spec validates (no windows is trivially valid) and the fixture is unchanged by
-            // the `T17.4` addition: `spec.validate()` only ever inspects `syncWindows`.
+            // the addition: `spec.validate` only ever inspects `syncWindows`.
             assert_eq!(project.spec.validate(), Ok(()));
         }
 
@@ -502,7 +516,7 @@ spec:
         );
     }
 
-    /// `T17.4`: a project that *does* use windows round-trips, and its defaults are the safe ones.
+    /// A project that *does* use windows round-trips, and its defaults are the safe ones.
     #[test]
     fn sync_windows_round_trip_and_default_to_no_manual_override() {
         let project = parse(
@@ -597,7 +611,7 @@ spec:
         );
     }
 
-    /// `T17.4` fail-closed validation: a typo in a window is a *spec* error, not a runtime surprise.
+    /// fail-closed validation: a typo in a window is a *spec* error, not a runtime surprise.
     #[test]
     fn project_validation_rejects_malformed_sync_windows() {
         let mut project = parse(
@@ -704,7 +718,7 @@ spec: {}
         assert!(group_kind.get("kind").is_some());
     }
 
-    /// `T20.2`: `policyRules` is additive, defaults to `Enforce`, and survives a round-trip.
+    /// `policyRules` is additive, defaults to `Enforce`, and survives a round-trip.
     #[test]
     fn policy_rules_round_trip_with_enforce_as_the_safe_default() {
         let project = parse(
@@ -846,7 +860,7 @@ spec:
 
     #[test]
     fn permissive_stub_is_gone_and_the_default_project_is_the_single_tenant_boundary() {
-        // The `PermissivePolicy` stub was removed when `T12.1` landed: the `default` project's
+        // `AppProjectPolicy` enforces every project directly: the `default` project's
         // all-wildcard spec is now the *only* permissive thing, and it is a deliberate, reviewable
         // manifest rather than a compile-time allow-everything type.
         let project: AppProject =

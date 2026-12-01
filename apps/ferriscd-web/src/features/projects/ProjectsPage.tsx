@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { FolderGit2, Search, ShieldCheck, Workflow } from "lucide-react";
 import { useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -14,7 +28,7 @@ import { SyncWindowsPanel } from "../sync/SyncWindows";
 import { useProjects } from "./hooks";
 
 /**
- * `/projects` — the tenancy boundaries of the control plane (`T17.3`).
+ * `/projects` — the tenancy boundaries of the control plane.
  *
  * Read-only view of every `AppProject` this identity may see (`GET /api/v1/projects` is already
  * filtered server-side, so an invisible project is simply absent — never rendered as "restricted").
@@ -227,7 +241,7 @@ function ProjectCard({
           values={project.allowedServiceAccounts ?? []}
           testId={`project-service-accounts-${project.name}`}
         />
-        {/* `T17.4`: *when* this project may deploy. The server evaluated each window at request
+        {/* Deployment sync windows: the server evaluates each window at request
             time, so "Open now" here is the same verdict the controller's gate uses. */}
         <SyncWindowsPanel
           windows={project.syncWindows}

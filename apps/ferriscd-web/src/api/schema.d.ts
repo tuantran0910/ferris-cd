@@ -32,7 +32,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The SSE dashboard feed (`T17.3`): `text/event-stream` of RBAC-filtered `Application` snapshots.
+         * The SSE dashboard feed: `text/event-stream` of RBAC-filtered `Application` snapshots.
          * @description A `text/event-stream` feed of `Application` snapshots filtered by project access on every frame. Authenticate with a bearer header or a BFF session cookie, never a query parameter. The stream closes at its credential deadline so the client can reconnect and authenticate again. A snapshot failure ends the stream with one `error` frame.
          */
         get: operations["stream_applications"];
@@ -72,7 +72,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Computes the live, Secret-redacted diff of an `Application` (`T14.1`).
+         * Computes the live, Secret-redacted diff of an `Application`.
          * @description The live, `Secret`-redacted Server-Side-Apply dry-run diff. Computed by the controller's own pipeline in-process, and read-only: nothing is applied, pruned, or patched.
          */
         get: operations["get_diff"];
@@ -92,7 +92,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Reads the Kubernetes `Event`s that regard an `Application` (`T17.3`).
+         * Reads the Kubernetes `Event`s that regard an `Application`.
          * @description The latest Kubernetes `events.k8s.io/v1` events about one `Application` (`Normal`/`Warning`), newest first and bounded to 50. Read strictly from the `Application`'s own namespace with a `regarding.uid` field selector (never cluster-wide), and every note is `Secret`/token redacted.
          */
         get: operations["get_application_events"];
@@ -112,7 +112,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Reads the live resource graph of an `Application` (`T14.1`).
+         * Reads the live resource graph of an `Application`.
          * @description The live resource graph: `status.inventory` read on demand from the destination cluster, plus `Deployment -> ReplicaSet -> Pod` children discovered through `metadata.ownerReferences` (no informers). One listing per (cluster, namespace, kind) per request, bounded by `MAX_GRAPH_NODES` and `MAX_GRAPH_LIST_REQUESTS`.
          */
         get: operations["get_resources"];
@@ -134,7 +134,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Requests a rollback to a history entry (`T14.1`).
+         * Requests a rollback to a history entry.
          * @description Requests a rollback by patching `ferriscd.io/operation` to `{"rollback":{"id":N}}`. The id must exist in `status.history`. A rollback supersedes a pending manual sync or an earlier rollback (one annotation slot) and is consumed by the controller once applied.
          */
         post: operations["rollback_application"];
@@ -154,7 +154,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Requests a manual sync (`T14.1`).
+         * Requests a manual sync.
          * @description Requests a reconcile by patching `ferriscd.io/operation` to `{"sync":{}}`. The controller does the work; this endpoint never syncs anything itself, and the controller consumes the annotation once a pass has settled. A pending manual sync answers 202 (idempotent); only a pending rollback is a conflict.
          */
         post: operations["sync_application"];
@@ -172,7 +172,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Lists `ApplicationSet` objects (`T19.3`).
+         * Lists `ApplicationSet` objects.
          * @description Every `ApplicationSet` of the control-plane namespace whose template targets an `AppProject` the caller may see, with its generator kinds, deletion/prune policy, and generation count.
          */
         get: operations["list_applicationsets"];
@@ -192,7 +192,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/v1/auth/callback` — completes the BFF flow (`T19.2`).
+         * `GET /api/v1/auth/callback` — completes the BFF flow.
          * @description Validates that `state` is **this browser's** (the [`STATE_COOKIE_NAME`] cookie must equal the query
          *     parameter, compared in constant time), consumes the one-shot transaction, exchanges the code with
          *     the stored verifier, seals a session cookie plus the CSRF cookie, and answers `303` to the
@@ -215,8 +215,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Publishes how a caller can authenticate, so the Web UI and the CLI can pick a sign-in flow
-         *     (`T19.1`; `T19.2` consumes it with PKCE).
+         * Publishes how a caller can authenticate so the Web UI and CLI can pick a sign-in flow
+         *     (including OIDC PKCE or BFF).
          * @description How to authenticate against this server: the auth mode (token-review, oidc, token-review-or-oidc, ...), plus the OIDC issuer, public client id and scopes when OIDC is enabled. Public by design — a client needs it before it has a credential.
          */
         get: operations["auth_config"];
@@ -236,7 +236,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * `GET /api/v1/auth/login` — starts the BFF flow (`T19.2`).
+         * `GET /api/v1/auth/login` — starts the BFF flow.
          * @description Answers `302` to the IdP's authorization endpoint with a fresh `state`, `nonce` and `S256`
          *     challenge — plus the short-lived [`STATE_COOKIE_NAME`] cookie that binds that `state` to this
          *     browser — or `404` when the server was started without `--oidc-bff-enabled`.
@@ -262,7 +262,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * `POST /api/v1/auth/logout` — clears the BFF session (`T19.2`).
+         * `POST /api/v1/auth/logout` — clears the BFF session.
          * @description Requires the double-submit CSRF header (see [`csrf`]) for a *usable* session: a cross-site page
          *     must not be able to sign an operator out. A request the browser labels cross-site is refused
          *     outright, even with no session cookie at all — otherwise any page could force the `Max-Age=0`
@@ -288,7 +288,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Lists addressable clusters visible to the caller's authorized `AppProject`s (`T13.1`, `T17.1`).
+         * Lists addressable clusters visible to the caller's authorized `AppProject`s.
          * @description The cluster registry filtered to clusters permitted by the caller's visible `AppProject`s: `in-cluster` first, then matching registered cluster names.
          */
         get: operations["list_clusters"];
@@ -308,7 +308,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Serves the OpenAPI 3.1 document (`T14.1`).
+         * Serves the OpenAPI 3.1 document.
          * @description This OpenAPI 3.1 document. The same bytes are committed to `docs/api/openapi.json` and used to generate the TypeScript client.
          */
         get: operations["openapi_document"];
@@ -407,7 +407,7 @@ export interface paths {
         /**
          * Readiness probe: `503` until the control plane's startup gates (`Application` watches,
          *     `ClusterManager` initial `Secret` seed, and initial `ferriscd-rbac-cm` load) have all completed
-         *     `InitDone` (`T17.1`).
+         *     `InitDone`.
          */
         get: operations["readyz"];
         put?: never;
@@ -426,7 +426,7 @@ export interface components {
          * @description The body of a failed request.
          *
          *     `Deserialize` as well as `Serialize` because it is the contract in **both** directions: the
-         *     `ferriscd` CLI (`T14.5`) maps a refused request back onto this shape instead of re-inventing one.
+         *     `ferriscd` CLI maps a refused request back onto this shape instead of re-inventing one.
          */
         ApiErrorBody: {
             /** @description The failure. */
@@ -451,7 +451,7 @@ export interface components {
             operation?: null | components["schemas"]["OperationView"];
             syncWindow?: null | components["schemas"]["SyncWindowGateView"];
         };
-        /** @description `GET /api/v1/applications/{namespace}/{name}/events` body (`T17.3`). */
+        /** @description `GET /api/v1/applications/{namespace}/{name}/events` body. */
         ApplicationEventListView: {
             /** @description The latest events, newest first, at most 50. */
             items: components["schemas"]["ApplicationEventView"][];
@@ -487,7 +487,7 @@ export interface components {
             /** @description Every watched `Application`. */
             items: components["schemas"]["ApplicationSummary"][];
         };
-        /** @description `GET /api/v1/applicationsets` body (`T19.3`). */
+        /** @description `GET /api/v1/applicationsets` body. */
         ApplicationSetListView: {
             /** @description Every `ApplicationSet` of the control-plane namespace. */
             items: components["schemas"]["ApplicationSetView"][];
@@ -527,7 +527,7 @@ export interface components {
         ApplicationSummary: {
             /**
              * @description `metadata.labels["ferriscd.io/applicationset"]`: the `ApplicationSet` that generated this
-             *     `Application` (`T19.3`). Absent for a hand-authored one, which is what the web UI badges on.
+             *     `Application`. Absent for a hand-authored one, which is what the web UI badges on.
              */
             applicationset?: string | null;
             /** @description `status.conditions`, newest last, exactly as the controller wrote them. */
@@ -553,16 +553,16 @@ export interface components {
             sync?: null | components["schemas"]["SyncView"];
         };
         /**
-         * @description `GET /api/v1/auth/config` body (`T19.1`).
+         * @description `GET /api/v1/auth/config` body.
          *
          *     Served from the **public** group: the SPA and `ferriscd login --oidc` must learn how to
          *     authenticate before they have a token, so this carries only what a stranger may know — the auth
-         *     mode, the issuer, the public client id and the scopes (`T19.2` consumes it).
+         *     mode, the issuer, the public client id, and the OIDC scopes.
          */
         AuthConfigView: {
             /** @description `token-review`, `oidc`, `token-review-or-oidc`, `pass-through` or `deny-all`. */
             authMode: string;
-            /** @description Whether the optional server-side (BFF cookie) session mode is enabled (`T19.2`). */
+            /** @description Whether the optional server-side (BFF cookie) session mode is enabled. */
             bffEnabled: boolean;
             /** @description The configured OAuth client id. **Absent** when OIDC is disabled; never `null`. */
             clientId?: string;
@@ -663,7 +663,7 @@ export interface components {
             /** @description How many resources the rendered bundle contains. */
             desired: number;
             /**
-             * @description Pre-sync policy gate violations (`T20.2`), blockings and advisories alike.
+             * @description Pre-sync policy gate violations, blockings and advisories alike.
              *
              *     Empty when no rule is in force or every rule passed. `wouldSync` is `false` whenever one of
              *     these is `Enforce`: the payload *shows* a refused bundle rather than hiding it behind an
@@ -702,7 +702,7 @@ export interface components {
             id: number;
             /** @description The commit that was deployed. */
             revision?: string | null;
-            /** @description Per-source revisions of that deployment (`T20.1`); empty for a single-source deployment. */
+            /** @description Per-source revisions of that deployment; empty for a single-source deployment. */
             revisions?: string[];
         };
         /** @description What a `sync`/`rollback` request did. */
@@ -738,7 +738,7 @@ export interface components {
             /** @description When it started (RFC 3339). */
             startedAt: string;
         };
-        /** @description One pre-sync policy gate violation (`T20.2`). */
+        /** @description One pre-sync policy gate violation. */
         PolicyViolationView: {
             /**
              * @description `Enforce` (blocks the sync) or `Warn` (advisory only).
@@ -763,7 +763,7 @@ export interface components {
             /** @description Every `AppProject` of the control-plane namespace. */
             items: components["schemas"]["ProjectView"][];
         };
-        /** @description One `spec.syncWindows[]` entry with its state at the moment of the response (`T17.4`). */
+        /** @description One `spec.syncWindows[]` entry with its state at the moment of the response. */
         ProjectSyncWindowView: {
             /** @description Whether the window is open right now. */
             active: boolean;
@@ -809,9 +809,9 @@ export interface components {
             /** @description `spec.sourceRepos`. */
             sourceRepos?: string[];
             /**
-             * @description `spec.syncWindows`, each with its state at the moment of the response (`T17.4`).
+             * @description `spec.syncWindows`, each with its state at the moment of the response.
              *
-             *     Empty (and omitted) for a project that configures no window, so the pre-`T17.4` payload is
+             *     Empty (and omitted) for a project that configures no window, so the baseline payload is
              *     byte-identical for every such project.
              */
             syncWindows?: components["schemas"]["ProjectSyncWindowView"][];
@@ -869,7 +869,7 @@ export interface components {
              */
             id: number;
         };
-        /** @description One `spec.sources` entry (`T20.1`). */
+        /** @description One `spec.sources` entry. */
         SourceEntryView: {
             /** @description Pinned OCI manifest digest, when the entry pins one. */
             digest?: string | null;
@@ -896,11 +896,11 @@ export interface components {
         /**
          * @description `spec.source` summary.
          *
-         *     `T18.4` added the source **kind** and, for an OCI artifact, its `tag` and pinned `digest`. The
+         *     Carries the source **kind** and, for an OCI artifact, its `tag` and pinned `digest`. These
          *     fields are additive: a Git `Application` keeps `sourceType: "git"` with no `tag`/`digest` key at
          *     all, so an existing client sees exactly the payload it saw before.
          *
-         *     **Client/server skew (finding M6).** `sourceType` is *new*, so a `v1.1` server does not send it.
+         *     **Client/server skew.** `sourceType` is *new*, so a `v1.1` server does not send it.
          *     Deserializing therefore defaults to `"git"` (the only source kind that version could serve)
          *     instead of failing the whole response, while the **response** schema keeps the field required
          *     (`#[schema(required = true)]`) — a `v1.2` server always fills it in, and the generated
@@ -913,7 +913,7 @@ export interface components {
              */
             digest?: string | null;
             /**
-             * @description Whether the `Application` declares `spec.sources` (`T20.1`).
+             * @description Whether the `Application` declares `spec.sources`.
              *
              *     A single-source `Application` omits the key entirely and `sources` below is empty, so its
              *     payload stays byte-identical to the `v1.1` one. It defaults to `false` when absent, which
@@ -934,10 +934,10 @@ export interface components {
              */
             sourceType: string;
             /**
-             * @description Every declared source, in declaration order (`T20.1`).
+             * @description Every declared source, in declaration order.
              *
              *     `source` above always describes the **rendered** source (the first entry that contributes
-             *     manifests), so a pre-`T20.1` client keeps working; this list is what carries the values
+             *     manifests), so older single-source clients keep working; this list is what carries the values
              *     repository and its alias. Empty for a single-source `Application`.
              */
             sources?: components["schemas"]["SourceEntryView"][];
@@ -970,7 +970,7 @@ export interface components {
             /** @description Revision the last pass rendered. */
             revision?: string | null;
             /**
-             * @description Resolved revision of every declared source, in declaration order (`T20.1`).
+             * @description Resolved revision of every declared source, in declaration order.
              *
              *     Empty for a single-source `Application`, whose one revision is `revision` above.
              */
@@ -979,7 +979,7 @@ export interface components {
             status: string;
         };
         /**
-         * @description The sync-window verdict for one `Application` right now (`T17.4`).
+         * @description The sync-window verdict for one `Application` right now.
          *
          *     The UI needs this to explain a blocked `POST .../sync` *before* the operator clicks: a window is
          *     a time-based refusal, and "nothing happened" is indistinguishable from a controller stall
@@ -987,7 +987,7 @@ export interface components {
          *     (`manualSync: true` on every blocking window).
          *
          *     A blocked manual sync is **deferred, not rejected**: the controller pauses the requested
-         *     operation and runs it when the window lifts, without asking again (finding N-c), so the modal
+         *     operation and runs it when the window lifts, without asking again, so the modal
          *     tells the operator *when* it will happen rather than to come back and click twice.
          */
         SyncWindowGateView: {

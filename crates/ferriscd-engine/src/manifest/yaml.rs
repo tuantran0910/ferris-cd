@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Multi-document YAML 1.2 parsing, `v1/List` flattening, and Kubernetes object
 //! validation.
 //!
@@ -62,7 +76,7 @@ pub(crate) fn parse_options() -> serde_saphyr::Options {
 /// Why an operator-supplied YAML document was refused by [`parse_document`].
 ///
 /// Deliberately **content-free**: the document may itself be a credential (the kubeconfig of a
-/// `ferriscd.io/secret-type=cluster` `Secret`, `T13.1`), and a YAML parser error routinely quotes
+/// `ferriscd.io/secret-type=cluster` `Secret`), and a YAML parser error routinely quotes
 /// the offending line — which would be the token or the private key.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum YamlGuardError {
@@ -83,11 +97,11 @@ pub enum YamlGuardError {
 ///
 /// This is the guarded entry point for YAML that does not come from a rendered manifest but is
 /// still written by whoever can create an object in the cluster — today the kubeconfig carried by
-/// a `ferriscd.io/secret-type=cluster` `Secret` (`T13.1`). It applies exactly the defenses the
+/// a `ferriscd.io/secret-type=cluster` `Secret`. It applies exactly the defenses the
 /// render pipeline applies: the whole-stream [`serde_saphyr::budget::check_yaml_budget`] pass plus
 /// `parse_options` (duplicate-key rejection, YAML 1.2 scalars, and the alias-replay limits). A
 /// billion-laughs bomb in a `Secret` would otherwise expand on the controller's watch task and
-/// exhaust its memory — the same trap `T03.2` guards a rendered manifest against.
+/// exhaust its memory — the same parser budget enforced on rendered manifests.
 ///
 /// # Errors
 ///
@@ -820,7 +834,7 @@ rules: *e
         );
     }
 
-    /// **`T13.1` finding M4:** operator-supplied YAML (a cluster-registration kubeconfig) goes
+    /// Operator-supplied YAML (a cluster-registration kubeconfig) goes
     /// through the same budgets and alias-replay limits as a rendered manifest, and a refusal
     /// never quotes the document.
     #[test]

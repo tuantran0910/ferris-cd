@@ -1,8 +1,22 @@
 # syntax=docker/dockerfile:1.7
 
+# Copyright 2026 FerrisCD Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 # =============================================================================
 # FerrisCD Web Dashboard (React 19 + TypeScript + Vite + Tailwind + React Flow)
-# Hardened static SPA container image (T16.5):
+# Hardened static SPA container image:
 #   - Multi-stage build: node:24-alpine -> nginx/nginx-unprivileged:1.30-alpine
 #   - Non-root UID/GID 65532 listening on unprivileged port 8080
 #   - Compatible with `readOnlyRootFilesystem: true` + writable `/tmp` emptyDir

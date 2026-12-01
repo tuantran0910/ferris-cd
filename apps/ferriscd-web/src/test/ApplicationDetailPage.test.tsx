@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -38,7 +52,7 @@ function renderDetailPage(overrides: Partial<FerrisApiClient> = {}) {
   );
 }
 
-describe("ApplicationDetailPage (T16.2 & T16.4 integration)", () => {
+describe("ApplicationDetailPage", () => {
   beforeEach(() => {
     resetTokenMemoryCache();
     window.sessionStorage.clear();
@@ -85,7 +99,7 @@ describe("ApplicationDetailPage (T16.2 & T16.4 integration)", () => {
       await screen.findByRole("heading", { name: "payments-api" }),
     ).toBeInTheDocument();
 
-    // Separate Sync & Health badges in header (Trap Guard T16.2)
+    // Separate Sync & Health badges in header
     const syncBadges = screen.getAllByTestId("sync-status-badge");
     const healthBadges = screen.getAllByTestId("health-status-badge");
     expect(syncBadges[0]).toHaveTextContent("Sync:OutOfSync");
@@ -127,7 +141,7 @@ describe("ApplicationDetailPage (T16.2 & T16.4 integration)", () => {
     ).toBeInTheDocument();
   });
 
-  it("surfaces an OCI source kind, tag and pinned digest from the API (T18.4)", async () => {
+  it("surfaces an OCI source kind, tag and pinned digest from the API", async () => {
     renderDetailPage({ getApplication: async () => sampleOciAppDetail });
 
     expect(
@@ -157,7 +171,7 @@ describe("ApplicationDetailPage (T16.2 & T16.4 integration)", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("explains a blocking sync window before the dialog submits (T17.4)", async () => {
+  it("explains a blocking sync window before the dialog submits", async () => {
     const user = userEvent.setup();
     renderDetailPage({
       getApplication: async () => ({ ...sampleAppDetail, syncWindow: blockedSyncWindow }),
@@ -179,7 +193,7 @@ describe("ApplicationDetailPage (T16.2 & T16.4 integration)", () => {
     expect(screen.getByRole("button", { name: /Confirm Sync/i })).toBeDisabled();
   });
 
-  it("lets the operator break the glass when the window sets manualSync (T17.4)", async () => {
+  it("lets the operator break the glass when the window sets manualSync", async () => {
     const user = userEvent.setup();
     renderDetailPage({
       getApplication: async () => ({

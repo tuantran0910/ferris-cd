@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Shared HTTP egress policy and connection-time DNS enforcement.
 
 use std::fmt;
@@ -72,7 +86,7 @@ impl fmt::Display for BlockReason {
 /// Classifies one address, returning `None` when the egress guard permits it.
 ///
 /// The classification is on the **canonical** form, so `::ffff:169.254.169.254` is judged as
-/// `169.254.169.254` (`T19.4` trap guard).
+/// `169.254.169.254`.
 #[must_use]
 pub fn classify(ip: IpAddr) -> Option<BlockReason> {
     match ip {
@@ -115,7 +129,7 @@ fn classify_v4(v4: Ipv4Addr) -> Option<BlockReason> {
     None
 }
 
-/// Non-routable / reserved IPv4 ranges that are never a notification receiver (finding **R1-N4**).
+/// Non-routable / reserved IPv4 ranges that are never a valid outbound receiver.
 ///
 /// They are not "private" (an allowlist must not unlock them: a TEST-NET or benchmarking address is
 /// not a receiver anyone owns) and they are not link-local, so they are refused before the
@@ -194,12 +208,12 @@ fn classify_v6(v6: Ipv6Addr) -> Option<BlockReason> {
         // Unique local addresses (fc00::/7).
         return Some(BlockReason::PrivateNetwork);
     }
-    // `fec0::/10` is the deprecated site-local range (finding R1-N4).
+    // `fec0::/10` is the deprecated site-local range.
     if (segments[0] & 0xffc0) == 0xfec0 {
         return Some(BlockReason::Reserved);
     }
     // 6to4 (`2002::/16`) embeds a public IPv4 address in segments 1-2, so a tunnel to
-    // `2002:a9fe:a9fe::` *is* a tunnel to `169.254.169.254` (finding R1-N4): judge the embedded address,
+    // `2002:a9fe:a9fe::` *is* a tunnel to `169.254.169.254`: judge the embedded address,
     // and refuse the range outright when the embedded one is public (an anonymous relay is never a
     // webhook receiver, and following it past the guard's address check is the whole risk).
     if segments[0] == 0x2002 {
@@ -215,11 +229,11 @@ fn classify_v6(v6: Ipv6Addr) -> Option<BlockReason> {
         };
     }
     // Teredo (`2001::/32`) hides the client's IPv4 behind an obfuscated field we do not decode: the
-    // range is never a receiver (finding R1-N4).
+    // range is never a receiver.
     if segments[0] == 0x2001 && segments[1] == 0 {
         return Some(BlockReason::Reserved);
     }
-    // 2001:db8::/32 is documentation space, 100::/64 is discard-only (finding R1-N4).
+    // 2001:db8::/32 is documentation space, 100::/64 is discard-only.
     if segments[0] == 0x2001 && segments[1] == 0x0db8 {
         return Some(BlockReason::Reserved);
     }

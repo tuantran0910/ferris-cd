@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { ApplicationSummary } from "../../api/types";
 import {
   normalizeHealthStatus,
@@ -5,12 +19,12 @@ import {
 } from "../../ui/StatusBadges";
 
 /**
- * Pure fleet-wide rollups for the Fleet Overview dashboard (`T20.5`).
+ * Pure fleet-wide rollups for the Fleet Overview dashboard.
  *
- * # The Trap Guard this module exists to keep
+ * # The RBAC-scoping invariant this module exists to keep
  *
  * `GET /api/v1/applications` is **already filtered by the server** to the projects the caller may
- * see (`T14.4`): an application in a project the caller has no grant on is absent from the payload,
+ * see: an application in a project the caller has no grant on is absent from the payload,
  * and the response never reports how many were filtered out. A fleet-wide dashboard is exactly the
  * surface that can undo that guarantee — one `SUM` over "everything in the cluster" and a restricted
  * tenant learns another tenant's application count.
@@ -23,7 +37,7 @@ import {
  *
  * # Shard ownership is not in this data
  *
- * `T13.3` shard assignment (`sha256(namespace, name) % totalShards`) is a control-plane capacity
+ *  shard assignment (`sha256(namespace, name) % totalShards`) is a control-plane capacity
  * decision computed inside each controller replica from the object's own identity; it is not part of
  * the application payload, and a single API replica cannot report which shard owns a *different*
  * replica's work. The overview therefore breaks the fleet down by the two dimensions the API does
@@ -33,7 +47,7 @@ import {
  */
 
 /**
- * `status.conditions[].reason` the controller writes when a `T20.2` `Enforce` rule blocks a sync.
+ * `status.conditions[].reason` the controller writes when a `Enforce` rule blocks a sync.
  *
  * `crates/ferriscd-controller/src/reconcile.rs` spells it `PolicyGateViolation` — the policy
  * *gate* sentence — and keeps `PolicyViolation` for the different `AppProject` allow-list verdict.
@@ -123,7 +137,7 @@ export interface FleetRollup {
  *
  * Two distinct reasons block a sync and both are counted here:
  *
- * * `PolicyGateViolation` — the `T20.2` policy gate (CEL/OPA) refused the bundle;
+ * * `PolicyGateViolation` — the policy gate (CEL/OPA) refused the bundle;
  * * `PolicyViolation` — the `AppProject` allow-list refused the repository/destination/kind.
  *
  * They are different failures with the same operator-facing consequence (nothing was applied), so
@@ -255,7 +269,7 @@ function compareBuckets(left: FleetBucket, right: FleetBucket): number {
 /**
  * Builds the dashboard rollup from the applications the server returned.
  *
- * `clusters` and `projects` are the project-scoped catalogues the API also scopes (`T17.1`); they
+ * `clusters` and `projects` are the project-scoped catalogues the API also scopes; they
  * are used **only** to give a registered-but-empty cluster/project a zero row, never to add a total.
  * A name that appears in neither catalogue still gets a row when an application targets it, so a
  * rollup can never silently drop an application whose cluster is no longer registered.

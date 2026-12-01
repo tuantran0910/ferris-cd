@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SSO_CALLBACK_PATH } from "../auth/pkce";
 import {
@@ -26,7 +40,7 @@ function transaction(overrides: Partial<StoredTransaction> = {}): StoredTransact
   };
 }
 
-describe("the persisted SSO transaction (T19.2)", () => {
+describe("the persisted SSO transaction", () => {
   beforeEach(() => {
     window.sessionStorage.clear();
   });
@@ -53,7 +67,7 @@ describe("the persisted SSO transaction (T19.2)", () => {
   });
 
   /**
-   * **`T19.2` finding `H2` trap guard:** `sessionStorage` is writable by any script in the origin, so
+   * **Security invariant:** `sessionStorage` is writable by any script in the origin, so
    * the return path is re-validated on *read*: a tampered value can only ever fall back to the
    * dashboard, never navigate off-origin.
    */

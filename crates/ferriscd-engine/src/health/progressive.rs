@@ -1,4 +1,18 @@
-//! Progressive-delivery health (`T20.3`): Gateway API `HTTPRoute`, Argo Rollouts `Rollout`, and
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Progressive-delivery health: Gateway API `HTTPRoute`, Argo Rollouts `Rollout`, and
 //! Flagger `Canary`.
 //!
 //! A canary that is "synced" is not a canary that is serving. All three controllers publish the
@@ -17,7 +31,7 @@
 //! # Stale `observedGeneration`
 //!
 //! Every evaluator checks `observedGeneration` **first**, and a stale one is `Progressing`, never
-//! `Healthy` (the `T09.2` rule, restated here because it is the trap that matters most for
+//! `Healthy` (restated here because stale-generation checks matter most for
 //! progressive delivery): a `Rollout` whose `spec` just changed still reports the *previous*
 //! `Healthy`, and promoting a wave on that verdict ships the new revision to 100% of traffic without
 //! a single canary sample.
@@ -27,14 +41,14 @@
 //! revisions — `HTTPRoute`) and `status.parents[].conditions[].observedGeneration` (the Gateway API
 //! condition-level form). Both halves accept the generation written as a JSON **number or a decimal
 //! string**, because Argo Rollouts publishes `"observedGeneration": "3"` through an unstructured
-//! object: reading only the numeric form left the guard dead (`T20.3` finding H3). An *absent*
+//! object: reading only the numeric form left the guard dead. An *absent*
 //! `observedGeneration` is never treated as stale here (writing it is optional for a `Canary`), so a
 //! controller that never sets it keeps working.
 //!
 //! # Purity
 //!
 //! These evaluators are pure readers of the live object's `status`: no API call, no clock, no
-//! logging, no Prometheus. Metric-gated promotion (`T20.3`) is a *separate* mechanism that lives in
+//! logging, no Prometheus. Metric-gated promotion is a *separate* mechanism that lives in
 //! the controller and runs through the persisted `status.operationState`; nothing here issues a
 //! query, so evaluating health can never block a reconcile worker on a metrics backend.
 
@@ -55,7 +69,7 @@ pub const ARGO_ROLLOUT_GROUP: &str = "argoproj.io";
 /// API group of Flagger.
 pub const FLAGGER_GROUP: &str = "flagger.app";
 
-/// The parent conditions a `HTTPRoute` must satisfy (`T20.3`).
+/// The parent conditions a `HTTPRoute` must satisfy.
 ///
 /// `Accepted` says the gateway took ownership of the route; `ResolvedRefs` says every
 /// `backendRef`/`secretRef` of the route resolves. A route with `Accepted=True` and
@@ -76,7 +90,7 @@ pub const CANARY_HEALTHY_PHASES: [&str; 3] = ["Initialized", "Succeeded", "Final
 /// `Terminating` are Flagger's own **wire spellings** (`CanaryPhaseFinalizing`,
 /// `CanaryPhaseTerminating`) — note the American `-izing`: a list carrying the British
 /// `Finalising` matches nothing a real canary ever reports, so a *successful* production canary was
-/// reported `Unknown` and burned the whole wave timeout (`T20.3` finding H2). `Terminating` is
+/// reported `Unknown` and burned the whole wave timeout. `Terminating` is
 /// converging rather than `Degraded`: Flagger is deleting the canary's resources, which is not a
 /// regression and must not fail the wave.
 pub const CANARY_PROGRESSING_PHASES: [&str; 6] = [
@@ -91,7 +105,7 @@ pub const CANARY_PROGRESSING_PHASES: [&str; 6] = [
 /// Flagger `Canary.status.phase` values that mean the canary gave up.
 pub const CANARY_DEGRADED_PHASES: [&str; 1] = ["Failed"];
 
-/// Health of a Gateway API `HTTPRoute` (`T20.3`).
+/// Health of a Gateway API `HTTPRoute`.
 #[derive(Debug, Clone, Copy)]
 pub struct HttpRouteHealth;
 
@@ -101,7 +115,7 @@ impl HealthEvaluator for HttpRouteHealth {
     }
 }
 
-/// Health of an Argo Rollouts `Rollout` (`T20.3`).
+/// Health of an Argo Rollouts `Rollout`.
 #[derive(Debug, Clone, Copy)]
 pub struct RolloutHealth;
 
@@ -111,7 +125,7 @@ impl HealthEvaluator for RolloutHealth {
     }
 }
 
-/// Health of a Flagger `Canary` (`T20.3`).
+/// Health of a Flagger `Canary`.
 #[derive(Debug, Clone, Copy)]
 pub struct CanaryHealth;
 
@@ -128,7 +142,7 @@ fn is_stale(generation: Option<i64>, observed: Option<i64>) -> bool {
 
 /// Whether `object.status.observedGeneration` lags `metadata.generation`.
 ///
-/// Accepts the generation as a number or as a decimal string (`T20.3` finding H3): Argo Rollouts
+/// Accepts the generation as a number or as a decimal string: Argo Rollouts
 /// writes `"observedGeneration": "3"` through an unstructured object, so the numeric-only read used
 /// to return `None` — i.e. "unknown", which is never stale — and the guard was dead against exactly
 /// the controller it exists for.
@@ -139,7 +153,7 @@ fn status_is_stale(object: &DynamicObject) -> bool {
     )
 }
 
-/// `HTTPRoute` health from `status.parents[].conditions` (`T20.3`).
+/// `HTTPRoute` health from `status.parents[].conditions`.
 ///
 /// A route can be attached to several gateways, and one gateway accepting it does not mean the
 /// others did: the verdict is the **worst** parent, so a route a second gateway rejected cannot be
@@ -247,7 +261,7 @@ fn parent_health(generation: Option<i64>, index: usize, parent: &Value) -> Resou
     }
 }
 
-/// Argo Rollouts `Rollout` health from `status.phase` (`T20.3`).
+/// Argo Rollouts `Rollout` health from `status.phase`.
 ///
 /// `Paused` is [`super::HealthStatus::Suspended`], not `Degraded`: an operator (or a
 /// `spec.strategy.canary.pause`) paused the rollout on purpose, and failing the wave would abort a
@@ -286,7 +300,7 @@ pub fn argo_rollout(object: &DynamicObject) -> ResourceHealth {
     }
 }
 
-/// Flagger `Canary` health from `status.phase` (`T20.3`).
+/// Flagger `Canary` health from `status.phase`.
 ///
 /// Flagger never writes `Suspended`: a canary that is waiting for its bake is converging, because
 /// the rollout is live and only the traffic weight is being held.
@@ -449,7 +463,7 @@ mod tests {
         assert_eq!(http_route(&no_conditions).status, HealthStatus::Progressing);
     }
 
-    /// The trap guard: a stale `observedGeneration` beats a `True` condition.
+    /// Invariant: a stale `observedGeneration` beats a `True` condition.
     #[test]
     fn http_route_stale_observed_generation_is_progressing_not_healthy() {
         // Condition-level staleness (the Gateway API form): generation 4, conditions on 3.
@@ -671,7 +685,7 @@ mod tests {
         );
     }
 
-    /// `T20.3` finding H2: the phase strings are Flagger's own **wire** spellings, spelled out as
+    /// The phase strings are Flagger's own **wire** spellings, spelled out as
     /// literals here (never through the constants under test) so a typo in the constant list cannot
     /// keep the test green. `Finalizing` is American; the list used to carry the British
     /// `Finalising`, which matches no canary Flagger ever writes — every finished canary therefore
@@ -712,7 +726,7 @@ mod tests {
         assert!(CANARY_PROGRESSING_PHASES.contains(&"Terminating"));
     }
 
-    /// `T20.3` finding H3: the stale-generation guard must read the generation Argo Rollouts
+    /// The stale-generation guard must read the generation Argo Rollouts
     /// actually publishes — a **string** — for both the object-level and the condition-level field.
     #[test]
     fn a_string_observed_generation_still_guards_staleness() {
@@ -850,7 +864,7 @@ mod tests {
         assert!(!registry.handles("example.com", "Rollout"));
     }
 
-    /// `T20.3` nit: version independence is only *proven* if the objects actually differ by
+    /// nit: version independence is only *proven* if the objects actually differ by
     /// `apiVersion`. Every progressive kind is dispatched on `(group, kind)`, so the same status read
     /// through `v1beta1` and through `v1` must produce the identical verdict — an API-server version
     /// promotion mid-canary can never silently fall back to the generic `Ready` heuristic.

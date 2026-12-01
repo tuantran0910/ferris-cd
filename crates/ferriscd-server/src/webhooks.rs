@@ -1,4 +1,18 @@
-//! Hardened GitHub and GitLab webhooks (`T14.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Hardened GitHub and GitLab webhooks.
 //!
 //! A webhook is an **unauthenticated, internet-facing** endpoint that makes the control plane talk
 //! to a Git remote, so every layer below is a defence against a different attack:
@@ -16,7 +30,7 @@
 //! GitHub signs the raw body with a shared secret (`sha256=<hex>`), which authenticates **the
 //! content**; GitLab sends a static token in a header, which authenticates **the caller** but says
 //! nothing about the body. Implementing "GitHub HMAC *or* a token" for both — or reusing the delivery
-//! id as a token — would silently weaken whichever scheme is checked second (finding H8).
+//! id as a token — would silently weaken whichever scheme is checked second.
 //!
 //! ## Ordering
 //!
@@ -74,7 +88,7 @@ pub const GITLAB_EVENT_HEADER: &str = "x-gitlab-event";
 /// Body cap enforced by [`DefaultBodyLimit`](axum::extract::DefaultBodyLimit) before any parsing.
 pub const DEFAULT_MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// Per-repository debounce window (`T14.2`).
+/// Per-repository debounce window.
 pub const DEFAULT_DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// Maximum per-`Application` delay inside one fan-out, so 50 matches never fire at once.
@@ -349,7 +363,7 @@ pub enum FanOutOutcome {
     Empty,
 }
 
-/// Per-repository debounce plus jittered fan-out (`T14.2`).
+/// Per-repository debounce plus jittered fan-out.
 ///
 /// A delivery does not refresh anything immediately. It merges its targets into a per-repository
 /// window and (re)arms that window; when the window closes, every target of that window is refreshed
@@ -652,7 +666,7 @@ pub fn repository_identity(url: &str) -> Option<String> {
 ///    repository's **default branch**, because "HEAD" means "whatever the remote's default is" and
 ///    matching every branch would wake every manifest-only app on every feature branch.
 ///
-/// `T20.1`: **every** declared Git source is considered, not just `spec.source`. A split
+/// **every** declared Git source is considered, not just `spec.source`. A split
 /// chart/values `Application` clones a chart repository *and* a values repository, so a push to
 /// either one is a deployment-relevant change (a values commit re-renders the chart) and must wake
 /// the `Application` — matching only the first source silently ignored every push to the values
@@ -660,7 +674,7 @@ pub fn repository_identity(url: &str) -> Option<String> {
 /// at a branch the chart source does not track still matches nothing.
 #[must_use]
 pub fn application_matches(app: &Application, event: &PushEvent) -> bool {
-    // `T18.3`: only a Git source can be woken by a push. An OCI-backed `Application` has no Git
+    // Only a Git source can be woken by a push. An OCI-backed `Application` has no Git
     // identity to match, so a push event never refreshes it (an `oci` entry contributes nothing to
     // `git_sources`, and an all-OCI `spec.sources` yields an empty iterator).
     app.spec.git_sources().any(|git| {
@@ -1360,7 +1374,7 @@ mod tests {
         assert!(WebhookSecret::new("k").is_some());
     }
 
-    /// **Trap guard:** the secret never appears in a log line (`Debug`), and the configuration's
+    /// The secret never appears in a log line (`Debug`), and the configuration's
     /// own `Debug` inherits that.
     #[test]
     fn the_secret_never_reaches_debug_output() {
@@ -1531,7 +1545,7 @@ mod tests {
         }
     }
 
-    /// **Trap guard:** HTTPS, SSH and SCP spellings of one repository are the same repository, so an
+    /// HTTPS, SSH and SCP spellings of one repository are the same repository, so an
     /// SSH-cloned `Application` reacts to GitHub's HTTPS webhook URL (and vice versa).
     #[test]
     fn every_transport_spelling_is_one_repository_identity() {
@@ -1608,7 +1622,7 @@ mod tests {
         }
     }
 
-    /// The split chart/values `Application` the `T20.1` roadmap describes: an OCI chart (no Git
+    /// The split chart/values `Application` the roadmap describes: an OCI chart (no Git
     /// identity) plus a separate **Git** values repository.
     fn multi_source_application(
         chart: Option<&str>,
@@ -1644,7 +1658,7 @@ mod tests {
         app
     }
 
-    /// **`T20.1` finding H1.** A push to the *values* repository of a split chart/values
+    /// A push to the *values* repository of a split chart/values
     /// `Application` must refresh it: the values commit is what re-renders the chart, and matching
     /// only `spec.source` (absent here) meant no push ever woke the `Application`.
     #[test]
@@ -1684,7 +1698,7 @@ mod tests {
         ));
     }
 
-    /// **`T20.1` finding H1.** With *both* sources Git-backed, a push to either repository matches —
+    /// With *both* sources Git-backed, a push to either repository matches —
     /// and the per-source revision rule still applies to each of them independently.
     #[test]
     fn every_git_source_of_a_multi_source_application_is_matched() {
@@ -1706,8 +1720,8 @@ mod tests {
         }
     }
 
-    /// An all-OCI `spec.sources` has no Git identity at all, so no push can wake it (the `T18.3`
-    /// rule, still true after `T20.1` widened the iteration to every declared source).
+    /// An all-OCI `spec.sources` has no Git identity at all, so no Git push can wake it
+    /// even when webhook matching iterates over every declared source.
     #[test]
     fn an_all_oci_multi_source_application_is_never_woken_by_a_push() {
         let spec: ApplicationSpec = serde_json::from_value(serde_json::json!({
@@ -1787,7 +1801,7 @@ mod tests {
             .collect()
     }
 
-    /// **Trap guard:** a monorepo push matching several `Application`s refreshes each one **once**
+    /// A monorepo push matching several `Application`s refreshes each one **once**
     /// after the window closes, and repeated deliveries inside the window are coalesced.
     #[tokio::test(start_paused = true)]
     async fn a_burst_of_deliveries_fans_out_once() {

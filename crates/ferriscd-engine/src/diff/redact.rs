@@ -1,4 +1,18 @@
-//! Mandatory `Secret` redaction (trap T4 / Security).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Mandatory `Secret` redaction (Security).
 //!
 //! A Server-Side Apply `dryRun=All` response is a **full live object**, so for a `v1/Secret`
 //! it contains every base64 value in `.data` (and any `.stringData` the caller supplied).
@@ -20,7 +34,7 @@
 //! *before* the field diff runs, so a `ResourceDiff` can never be constructed from unredacted
 //! `Secret` payloads (see `redact::tests` for the leakage assertions).
 //!
-//! # Finding H1: `kubectl.kubernetes.io/last-applied-configuration`
+//! #: `kubectl.kubernetes.io/last-applied-configuration`
 //!
 //! `.data` is not the only place a `Secret` payload hides. `kubectl apply` stores the **whole
 //! applied document** — base64 `.data` included — in the
@@ -56,7 +70,7 @@ pub const FINGERPRINT_HEX_CHARS: usize = 8;
 /// Fields whose values are secret: every entry in both maps is redacted.
 pub const SECRET_VALUE_FIELDS: [&str; 2] = ["data", "stringData"];
 
-/// The annotation `kubectl apply` uses to stash the whole applied document (finding H1).
+/// The annotation `kubectl apply` uses to stash the whole applied document.
 ///
 /// Its value is a JSON document — for a `Secret` that means every base64 value in `.data` — so
 /// it must be redacted for **every** kind, not only for `v1/Secret`.
@@ -133,7 +147,7 @@ pub fn object_identity(object: &Value) -> Option<(String, String)> {
 ///
 /// Returns the number of annotations that were replaced (`0` when absent). Redaction is
 /// hash-based, so the annotation still reports *whether* it changed without exposing the applied
-/// document it embeds (finding H1).
+/// document it embeds.
 pub fn redact_last_applied_annotation(object: &mut Value) -> usize {
     let Some(Value::Object(annotations)) = object
         .get_mut("metadata")
@@ -314,7 +328,7 @@ mod tests {
         );
     }
 
-    /// Finding H1 (second half): redaction follows the object's own `apiVersion`/`kind`, so a
+    /// Redaction follows the object's own `apiVersion`/`kind`, so a
     /// mis-grouped `ResourceKey` cannot silently disable it — and the key is still the fallback
     /// when the document carries no identity at all.
     #[test]
@@ -364,7 +378,7 @@ mod tests {
         assert!(!disagreed.to_string().contains(ENCODED));
     }
 
-    /// Finding H1: `kubectl.kubernetes.io/last-applied-configuration` embeds a whole document for
+    /// `kubectl.kubernetes.io/last-applied-configuration` embeds a whole document for
     /// *any* kind, so it is fingerprinted even for a non-`Secret`.
     #[test]
     fn the_last_applied_configuration_annotation_is_redacted_for_every_kind() {
@@ -429,7 +443,7 @@ mod tests {
         assert_eq!(diff.status(), &DiffStatus::Synced);
     }
 
-    /// T07.3 verification (1): a changed `Secret` key still marks the resource `OutOfSync`,
+    /// Verification (1): a changed `Secret` key still marks the resource `OutOfSync`,
     /// even though neither side's value survives redaction.
     #[test]
     fn a_changed_secret_key_is_out_of_sync() {
@@ -453,7 +467,7 @@ mod tests {
         assert_eq!(diff.changes()[0].kind, ChangeKind::Modified);
     }
 
-    /// T07.3 verification (2): an unchanged `Secret` is `Synced`.
+    /// Verification (2): an unchanged `Secret` is `Synced`.
     #[test]
     fn an_unchanged_secret_is_synced() {
         let live = secret(json!({ "username": "YWRtaW4=" }));
@@ -464,7 +478,7 @@ mod tests {
         assert!(diff.changes().is_empty());
     }
 
-    /// T07.3 verification (3): the raw value, its base64 encoding, and the plaintext never
+    /// Verification (3): the raw value, its base64 encoding, and the plaintext never
     /// appear in `Debug`, `Display`, or the JSON serialization of the diff.
     #[test]
     fn secret_values_never_appear_in_debug_display_or_json() {

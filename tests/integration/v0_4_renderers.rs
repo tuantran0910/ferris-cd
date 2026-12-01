@@ -1,4 +1,18 @@
-//! Live `v0.4` renderer test: render the Phase 11 examples with the **real** `kustomize v5` /
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live renderer test: render the `examples/` bundles with the **real** `kustomize v5` /
 //! `helm v4` binaries through FerrisCD's render pipeline, then apply the result to a live `kind`
 //! cluster.
 //!
@@ -20,7 +34,7 @@
 //!   for `namePrefix`/`images` without touching the checkout,
 //! * `helm template ... --kube-version` renders `.Capabilities.KubeVersion` offline, and
 //!   `crds/` stays out of the bundle unless `includeCRDs` is set,
-//! * all rendered output survives the Phase 03/04 pipeline (parse + normalize) and applies cleanly.
+//! * all rendered output survives the parse + normalize pipeline and applies cleanly.
 
 // Test-only shell-out helpers are allowed to panic: this file is compiled as a test target only.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
@@ -171,7 +185,7 @@ fn helm_example_renders_with_values_and_omits_crds_on_kind() {
 
     let rendered = block_on(pipeline.render(&ctx)).expect("helm render");
 
-    // Finding H3: `crds/` must stay out of the bundle unless includeCRDs is requested.
+    // `crds/` must stay out of the bundle unless includeCRDs is requested.
     assert!(
         rendered
             .iter()

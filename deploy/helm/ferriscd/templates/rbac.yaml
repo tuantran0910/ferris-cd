@@ -14,21 +14,21 @@ metadata:
   labels:
     {{- include "ferriscd.labels" . | nindent 4 }}
 rules:
-  # Leader-election Lease (`T13.2`) and per-shard Leases (`T13.3`).
+  # Leader-election Lease and per-shard Leases.
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "create", "update"]
-  # Repository credentials (`ferriscd.io/secret-type=repository`, `T12.4`) and
-  # remote-cluster registrations (`ferriscd.io/secret-type=cluster`, `T13.1`).
+  # Repository credentials (`ferriscd.io/secret-type=repository`) and
+  # remote-cluster registrations (`ferriscd.io/secret-type=cluster`).
   # NEVER granted in the ClusterRole.
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "list", "watch"]
-  # Project-scoped REST API RBAC ConfigMap (`ferriscd-rbac-cm`, `T14.4`).
+  # Project-scoped REST API RBAC ConfigMap (`ferriscd-rbac-cm`).
   - apiGroups: [""]
     resources: ["configmaps"]
     verbs: ["get", "list", "watch"]
-  # Rate-limited Kubernetes Events attached to Applications (`T15.2`).
+  # Rate-limited Kubernetes Events attached to Applications.
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch", "get", "list"]
@@ -36,7 +36,7 @@ rules:
   - apiGroups: ["ferriscd.io"]
     resources: ["applications"]
     {{- if .Values.rbac.applicationsets }}
-    # Opt-in `ApplicationSet` controller (`T19.3`, `--enable-applicationsets`): the generated
+    # Opt-in `ApplicationSet` controller (`--enable-applicationsets`): the generated
     # Applications are written with Server-Side Apply, which needs `patch` *and* `create`.
     {{- if .Values.rbac.applicationsetPrune }}
     # `delete` is a *separate* opt-in: it is only used by `spec.syncPolicy.prune: true` or
@@ -58,14 +58,14 @@ rules:
   - apiGroups: ["ferriscd.io"]
     resources: ["appprojects"]
     verbs: ["get", "list", "watch"]
-  # `T17.4`: report an unusable `spec.syncWindows` entry as a `Ready=False`
+  # Report an unusable `spec.syncWindows` entry as a `Ready=False`
   # (`reason=SyncWindowInvalid`) condition on the AppProject. `status` is a subresource, so this
   # cannot edit the project's spec.
   - apiGroups: ["ferriscd.io"]
     resources: ["appprojects/status"]
     verbs: ["get", "patch"]
   {{- if .Values.rbac.applicationsets }}
-  # Opt-in `ApplicationSet` controller (`T19.3`). `patch` (not `update`) is what sets and clears
+  # Opt-in `ApplicationSet` controller. `patch` (not `update`) is what sets and clears
   # `metadata.finalizers` with a merge patch — the `finalizers` subresource is never used — and
   # `/status` is patched on every pass. Pair this with
   # `server.extraArgs: ["--enable-applicationsets"]`.
@@ -96,7 +96,7 @@ subjects:
 {{- range $ns := .Values.multiTenant.applicationNamespaces }}
 {{- if ne $ns $.Release.Namespace }}
 ---
-# Least-privilege tenant-namespace Role (`T12.2`): grants Application lifecycle and
+# Least-privilege tenant-namespace Role: grants Application lifecycle and
 # event emission in an explicitly allowlisted tenant namespace without cluster-wide scope.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -147,7 +147,7 @@ metadata:
   labels:
     {{- include "ferriscd.labels" . | nindent 4 }}
 rules:
-  # Kubernetes TokenReview AuthN for `/api/v1/*` (`T14.3`).
+  # Kubernetes TokenReview AuthN for `/api/v1/*`.
   - apiGroups: ["authentication.k8s.io"]
     resources: ["tokenreviews"]
     verbs: ["create"]
@@ -190,7 +190,7 @@ rules:
   {{- toYaml . | nindent 2 }}
   {{- end }}
   {{- if .Values.driftWatcher.enabled }}
-  # Opt-in drift watcher (`T18.2`): the metadata watches are cluster-wide (`Api::all_with`), so the
+  # Opt-in drift watcher: the metadata watches are cluster-wide (`Api::all_with`), so the
   # read verbs must be granted here rather than per namespace. They are listed explicitly — and
   # separately from `rbac.workloadRules` — so that narrowing `workloadRules` cannot silently turn
   # every drift watch into a `403`. The requests are metadata-only

@@ -1,4 +1,18 @@
-//! Ownership-verified, TOCTOU-safe pruning (T08.5).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Ownership-verified, TOCTOU-safe pruning.
 //!
 //! Deleting is the highest-blast-radius thing a GitOps controller does, so this module is
 //! deliberately paranoid. Before every single `Delete`:
@@ -8,17 +22,17 @@
 //!    that window. A `404`/`410` here is a *confirmed absence* and counts as a successful prune
 //!    (nothing is issued), never as an error.
 //! 2. **Re-verify `ferriscd.io/tracking-id`.** Only an exact match with this `Application`'s
-//!    identifier may be deleted (trap T10). A foreign or missing annotation retains the object,
+//!    identifier may be deleted. A foreign or missing annotation retains the object,
 //!    reports why, and leaves it in `status.inventory` so the conflict stays visible.
 //! 3. **Re-check the safety rails.** `ferriscd.io/prune: "false"`, `CustomResourceDefinition` and
 //!    `Namespace` are re-evaluated on the *fresh* object (the operator may have added the opt-out
 //!    a second ago). CRDs and namespaces need `syncOptions.pruneCRDs`/`pruneNamespaces` — the
-//!    catastrophic auto-prune of finding H3 is opt-in only.
+//!    catastrophic auto-prune of is opt-in only.
 //! 4. **Delete with `DeleteParams::background()`**, so the API server owns garbage collection and
 //!    the controller never blocks a worker waiting for finalizers.
 //!
 //! A failed delete is returned as an error: the caller persists the inventory **without** the
-//! key, so the orphan is retried on the next reconcile instead of leaking (finding C1).
+//! key, so the orphan is retried on the next reconcile instead of leaking.
 //!
 //! The same pruner is used by the cascade finalizer path (`ferriscd.io/cascade-delete: "true"`),
 //! so deleting an `Application` can never delete more than a prune would.
@@ -41,7 +55,7 @@ use crate::sync_executor::resolve_key_target;
 /// Why an orphan was deliberately kept.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RetainReason {
-    /// The live object carries another `Application`'s `ferriscd.io/tracking-id` (trap T10).
+    /// The live object carries another `Application`'s `ferriscd.io/tracking-id`.
     ForeignOwner {
         /// The foreign identifier, exactly as recorded.
         owner: String,
@@ -51,9 +65,9 @@ pub enum RetainReason {
     Unmanaged,
     /// `ferriscd.io/prune: "false"` on the live object.
     PruneOptedOut,
-    /// Safety rail (finding H3): `CustomResourceDefinition` pruning needs `pruneCRDs`.
+    /// Safety rail: `CustomResourceDefinition` pruning needs `pruneCRDs`.
     CrdPruneDisabled,
-    /// Safety rail (finding H3): `Namespace` pruning needs `pruneNamespaces`.
+    /// Safety rail: `Namespace` pruning needs `pruneNamespaces`.
     NamespacePruneDisabled,
     /// The live state could not be classified this pass (deferred on a CRD/namespace).
     Deferred,
@@ -128,7 +142,7 @@ pub fn prune_opted_out(object: &DynamicObject) -> bool {
 /// Returns why `object` may not be deleted, or `None` when the rails allow it.
 ///
 /// Pure: the CRD/namespace rails live in one place so the planner, the pruner and the finalizer
-/// cannot disagree (finding H3).
+/// cannot disagree.
 #[must_use]
 pub fn prune_rail(
     key: &ResourceKey,
@@ -209,7 +223,7 @@ impl<'a> OwnershipVerifiedPruner<'a> {
         key: &ResourceKey,
         version_hint: Option<&str>,
     ) -> Result<PruneResult, ReconcileError> {
-        // A kind that no longer exists means nothing is left to delete (finding C2: identity is
+        // A kind that no longer exists means nothing is left to delete (identity is
         // version-agnostic, so this is the normal outcome of a CRD removal).
         let Some(target) = resolve_key_target(self.discovery, key, version_hint).await? else {
             return Ok(PruneResult::Pruned);
@@ -233,7 +247,7 @@ impl<'a> OwnershipVerifiedPruner<'a> {
             .await?;
 
         match rechecked {
-            // Confirmed absence — `404`/`410` counts as a confirmed prune (MASTER_PLAN §4.3).
+            // Confirmed absence — `404`/`410` counts as a confirmed prune.
             LiveState::Missing | LiveState::OrphanGvkGone => Ok(PruneResult::Pruned),
             LiveState::Present(fresh, Ownership::OwnedBySelf) => {
                 if let Some(reason) = prune_rail(key, self.options, &fresh) {
@@ -255,7 +269,7 @@ impl<'a> OwnershipVerifiedPruner<'a> {
                 {
                     // `AlreadyGone` is a `404`/`410` from the delete itself: still confirmed, and
                     // still a delete FerrisCD issued — so the caller records a prune marker for it
-                    // exactly like a `Deleted` (finding N-5: `ReplaceRecovery` follows the same
+                    // exactly like a `Deleted` (`ReplaceRecovery` follows the same
                     // rule, so "a marker exists for every delete we issued" holds on both paths).
                     DeleteOutcome::Deleted | DeleteOutcome::AlreadyGone => Ok(PruneResult::Pruned),
                 }
@@ -637,7 +651,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unserved_kind_counts_as_pruned() {
-        // The CRD is gone, so the custom resource went with it (finding C2).
+        // The CRD is gone, so the custom resource went with it.
         let fixture = fixture(FakeCluster::default());
         fixture.discovery.drop_kind("example.com", "Widget");
         let options = SyncOptions::default();
@@ -660,10 +674,10 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Finding N-5: the confirmed-absence result the `Replace` path must match
+    // The confirmed-absence result the `Replace` path must match
     // ------------------------------------------------------------------
 
-    /// **Finding N-5 (the rule `ReplaceRecovery` mirrors):** a delete the API server answers with
+    /// A delete the API server answers with
     /// `404`/`410` is still a delete FerrisCD issued, so it is a confirmed prune.
     ///
     /// Both delete paths must agree: the executor records a prune marker for exactly
@@ -703,10 +717,10 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Trap guards: ownership and rails
+    // Safety invariants: ownership and prune rails
     // ------------------------------------------------------------------
 
-    /// **Trap guard (T10):** a foreign owner is never deleted, even though the pass-level fetch
+    /// A foreign owner is never deleted, even though the pass-level fetch
     /// may have said otherwise.
     #[tokio::test]
     async fn a_foreign_owner_is_retained() {
@@ -771,7 +785,7 @@ mod tests {
         assert!(fixture.cluster.deletes().is_empty());
     }
 
-    /// **Trap guard (H3):** the CRD orphan survives unless `pruneCRDs` is set.
+    /// The CRD orphan survives unless `pruneCRDs` is set.
     #[tokio::test]
     async fn crd_orphans_are_protected_by_default() {
         let key = ResourceKey::new(
@@ -815,7 +829,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard (H3):** a `Namespace` orphan needs its own opt-in.
+    /// A `Namespace` orphan needs its own opt-in.
     #[tokio::test]
     async fn namespace_orphans_are_protected_by_default() {
         let key = ResourceKey::new("", "Namespace", None, "team-a");

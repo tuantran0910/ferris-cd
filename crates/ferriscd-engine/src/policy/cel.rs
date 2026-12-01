@@ -1,8 +1,22 @@
-//! A bounded, dependency-free subset of the **Common Expression Language** (`T20.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A bounded, dependency-free subset of the **Common Expression Language**.
 //!
 //! The pre-sync policy gate must evaluate operator-supplied policy expressions with **zero**
 //! external process, network, or filesystem access, and it must do so with a *deterministic* cost
-//! ceiling: `T20.2` requires "strict per-expression step/fuel limits to prevent CPU exhaustion from
+//! ceiling: requires "strict per-expression step/fuel limits to prevent CPU exhaustion from
 //! malformed policies", and the evaluation itself must be a pure function (no wall clock, no
 //! cluster reads) so the same bundle always yields the same verdict.
 //!
@@ -21,7 +35,7 @@
 //! * one unit per AST node evaluated and per comprehension iteration (the size of the policy),
 //! * one unit **per JSON node copied**, charged *before* the copy happens, and
 //! * one unit **per [`FUEL_BYTES_PER_STEP`] bytes of string payload** a copy or a scan touches
-//!   (`T20.2`, finding M-A).
+//!   .
 //!
 //! Without the second charge a policy could buy an unbounded amount of copying with a handful of
 //! steps: `size(object) > 0` is a four-node expression that copies the entire rendered document,
@@ -104,7 +118,7 @@ pub const DEFAULT_MAX_DEPTH: usize = 32;
 ///
 /// A step is not one AST node: fuel is charged per AST node evaluated and per comprehension
 /// iteration, **plus** per JSON node a copy touches and per [`FUEL_BYTES_PER_STEP`] bytes of string
-/// payload a copy, a comparison, a scan, or a byte-proportional builtin walks (`T20.2`, findings
+/// payload a copy, a comparison, a scan, or a byte-proportional builtin walks (findings
 /// H1/M-A/M3). The default is sized for a rule over a realistic rendered resource, not for the
 /// policy text.
 pub const DEFAULT_MAX_STEPS: u64 = 20_000;
@@ -119,7 +133,7 @@ pub const DEFAULT_MAX_JSON_NODES: usize = 20_000;
 ///
 /// Fuel is a *work* counter, and a JSON node count is not a size: a single rendered `ConfigMap`
 /// value is one node and may be a megabyte long, so a copy, a comparison, or a substring search over
-/// it was priced at one unit while the machine walked every byte (`T20.2`, finding M-A). (A
+/// it was priced at one unit while the machine walked every byte. (A
 /// `Secret.data` value would be the obvious example, but the gate redacts those to `<redacted>`
 /// before the evaluator ever sees them — see [`super::gate`] — so the realistic worst case is a
 /// rendered `ConfigMap` blob.) One unit per 256 bytes keeps the counter proportional to that walk
@@ -1227,7 +1241,7 @@ struct Env<'a> {
 /// A *view*: it borrows the roots, the borrowed `object` and the comprehension frames, so resolving
 /// a path costs one pointer chase per segment and **no** copy until the leaf. That is what keeps an
 /// evaluation's cost proportional to the value it reads instead of to the rendered document
-/// (`T20.2`, finding H1).
+/// .
 #[derive(Clone, Copy)]
 struct Bindings<'s, 'a: 's> {
     roots: &'s BTreeMap<String, Value>,
@@ -1311,7 +1325,7 @@ impl<'a> Env<'a> {
     /// Charges what a deep copy of `value` costs, **before** the copy is made.
     ///
     /// One unit per JSON node **plus** one unit per [`FUEL_BYTES_PER_STEP`] bytes of string payload:
-    /// the node count alone prices a megabyte-sized single leaf at one unit (`T20.2`, finding M-A).
+    /// the node count alone prices a megabyte-sized single leaf at one unit.
     fn bill_clone(&self, value: &Value) -> Result<(), CelError> {
         self.charge(value_nodes(value).saturating_add(value_bytes(value) / FUEL_BYTES_PER_STEP))
     }
@@ -1323,7 +1337,7 @@ impl<'a> Env<'a> {
     /// already paid for when they were read, so this charges the *scan*: the smaller tree, which is
     /// the floor of what any sensible comparison touches. String payload is priced the same way —
     /// ordering two large strings walks their bytes, and equality only compares up to the first
-    /// difference (`T20.2`, finding M-A).
+    /// difference.
     fn bill_compare(&self, left: &Value, right: &Value) -> Result<(), CelError> {
         self.charge(
             value_nodes(left)
@@ -1340,8 +1354,7 @@ impl<'a> Env<'a> {
     /// Charges one unit per element a membership test may have to look at, **plus** its bytes.
     ///
     /// Each element is compared with [`equal`], which walks its bytes, so a scan over a list of
-    /// large strings costs what those strings contain, not one unit per element (`T20.2`, finding
-    /// M-A).
+    /// large strings costs what those strings contain, not one unit per element.
     fn bill_scan(&self, items: &[Value]) -> Result<(), CelError> {
         let bytes = items
             .iter()
@@ -1548,7 +1561,7 @@ impl<'a> Env<'a> {
             },
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
                 // Ordering walks both operands (their nodes, and their bytes for strings), so it is
-                // charged like a comparison — `T20.2`, finding M-A: it used to charge nothing at
+                // charged like a comparison — it previously charged nothing at
                 // all, so `object.data.blob > "m"` over a megabyte leaf was priced at one step.
                 self.bill_compare(&left, &right)?;
                 let ordering = compare(&left, &right)?;
@@ -1565,7 +1578,7 @@ impl<'a> Env<'a> {
                 (Value::String(a), Value::String(b)) => {
                     // A concatenation allocates the bytes of both operands, so it is charged like
                     // any other byte-proportional operation — before the allocation, not after
-                    // (`T20.2`, finding M3: `object.data.blob + "x"` was priced at one step).
+                    // (`object.data.blob + "x"` was priced at one step).
                     self.charge_bytes(
                         u64::try_from(a.len())
                             .unwrap_or(u64::MAX)
@@ -1577,7 +1590,7 @@ impl<'a> Env<'a> {
                     // A concatenation copies both operands: every node **and** every byte of string
                     // payload they hold, exactly like [`Self::bill_clone`] prices one copy. Charging
                     // only `a.len() + b.len()` priced a list of megabyte-sized elements at two units
-                    // (`T20.2`, finding M3), which is the node-vs-size fail-open again.
+                    // , which is the node-vs-size fail-open again.
                     self.charge(
                         value_nodes(&left)
                             .saturating_add(value_nodes(&right))
@@ -1612,7 +1625,7 @@ impl<'a> Env<'a> {
                 let size = match value {
                     Value::String(text) => {
                         // Counting the characters of a string walks its bytes, so it is charged like
-                        // any other byte-proportional operation (`T20.2`, finding M-A).
+                        // any other byte-proportional operation.
                         self.charge_bytes(u64::try_from(text.len()).unwrap_or(u64::MAX))?;
                         text.chars().count()
                     }
@@ -1631,7 +1644,7 @@ impl<'a> Env<'a> {
                 match (haystack, needle) {
                     (Value::String(text), Value::String(pattern)) => {
                         // A substring search walks the haystack: charge its bytes (and the needle's),
-                        // not one unit for a single string node (`T20.2`, finding M-A).
+                        // not one unit for a single string node.
                         self.charge_bytes(
                             u64::try_from(text.len())
                                 .unwrap_or(u64::MAX)
@@ -1665,7 +1678,7 @@ impl<'a> Env<'a> {
                     });
                 };
                 // A case mapping allocates a second copy of the string, so it pays for the bytes it
-                // is about to write, before writing them (`T20.2`, finding M3).
+                // is about to write, before writing them.
                 self.charge_bytes(u64::try_from(text.len()).unwrap_or(u64::MAX))?;
                 let mapped = if name == "lowerAscii" {
                     text.to_ascii_lowercase()
@@ -1855,7 +1868,7 @@ fn value_nodes(value: &Value) -> u64 {
 /// How many bytes of string payload a deep copy or a scan of `value` would walk, saturating.
 ///
 /// Map keys count too: a copy allocates them as well. Used with [`FUEL_BYTES_PER_STEP`] to price
-/// work a node count cannot see (`T20.2`, finding M-A) — one huge string leaf is one node and any
+/// work a node count cannot see — one huge string leaf is one node and any
 /// number of bytes.
 fn value_bytes(value: &Value) -> u64 {
     let mut bytes: u64 = 0;
@@ -1939,7 +1952,7 @@ fn equal(left: &Value, right: &Value) -> bool {
 
 /// Orders two values, exactly for integers.
 ///
-/// `T20.2` (finding M5): integers are compared **as integers**. Casting both sides to `f64` first —
+/// Integers are compared **as integers**. Casting both sides to `f64` first —
 /// the obvious implementation — silently loses precision above 2^53, so `9007199254740993 >
 /// 9007199254740992` (and every comparison between two large `int`s that differ in their low bits)
 /// would answer `false`, and a policy guarding on a large generation, size, or timestamp would
@@ -2343,7 +2356,7 @@ mod tests {
         );
     }
 
-    /// `T20.2` (finding M1): a failed evaluation reports the fuel it really burned, so a rule whose
+    /// A failed evaluation reports the fuel it really burned, so a rule whose
     /// evaluations always error cannot escape the pass-level budget. "Charge one step per error"
     /// would let a policy exhaust the pass ceiling only after thousands of evaluations.
     #[test]
@@ -2387,7 +2400,7 @@ mod tests {
         );
     }
 
-    /// `T20.2` (finding M3): the `object` root can be **borrowed** instead of copied into `roots`.
+    /// The `object` root can be **borrowed** instead of copied into `roots`.
     ///
     /// Both forms must evaluate identically — that is what lets the gate drop the per-`(rule,
     /// resource)` deep clone without changing any verdict.
@@ -2494,7 +2507,7 @@ mod tests {
         })
     }
 
-    /// **`T20.2` finding H1:** fuel is a *work* counter, so it has to grow with the document.
+    /// Fuel is a *work* counter, so it has to grow with the document.
     ///
     /// Before the fix `Var`/`Select`/`Index` deep-cloned the document once per evaluation while the
     /// counter only moved once per AST node: a four-node expression copied a multi-thousand-node
@@ -2556,7 +2569,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding H1, second half:** a `Var`/`Select`/`Index` path is walked **by
+    /// **Path traversal:** a `Var`/`Select`/`Index` path is walked **by
     /// reference**, so a leaf selection costs the leaf, not the document.
     ///
     /// Without the borrow walk the chain `object.metadata.name` would copy the whole document once
@@ -2598,7 +2611,7 @@ mod tests {
 
     /// A rendered `ConfigMap` whose `data` is the given object.
     ///
-    /// **`T20.2` finding M2:** the byte-charge fixture is a rendered `ConfigMap` blob, not a
+    /// The byte-charge fixture is a rendered `ConfigMap` blob, not a
     /// `Secret.data` value. The gate replaces every `Secret` payload with `<redacted>` *before* the
     /// evaluator sees it (see [`super::gate`]), so a 256 KiB Secret leaf is a shape no policy can
     /// ever meet; the large string payload a policy *can* be made to walk is a rendered `ConfigMap`
@@ -2618,7 +2631,7 @@ mod tests {
     /// operation under test, and must succeed under the identical `budget`. That is the only shape
     /// of assertion that can distinguish a charge from the copies around it: a `steps >=
     /// byte_units` assertion is satisfied by the leaf copies alone and therefore passes with or
-    /// without the charge (`T20.2`, finding H2).
+    /// without the charge.
     ///
     /// Both expressions produce a small value, because [`check_output`] rejects a produced string
     /// over the output budget — a control that exfiltrated the blob would fail for the wrong reason.
@@ -2651,7 +2664,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` findings M-A/H2:** fuel charges *bytes*, not just nodes — and every
+    /// Fuel charges *bytes*, not just nodes — and every
     /// byte-proportional operation is proved by a budget only its own charge can exhaust.
     ///
     /// One huge string leaf is **one** JSON node, so a node-priced counter let a policy pay a single
@@ -2690,7 +2703,7 @@ mod tests {
         );
 
         // (2) Ordering two strings walks their bytes too, and used to charge nothing at all: the two
-        // leaf copies fit in the budget below, the ordering charge does not (`T20.2`, finding H2).
+        // leaf copies fit in the budget below, the ordering charge does not.
         let (value, steps) = compile("object.data.blob > object.data.other")
             .expect("must compile")
             .evaluate_counting_with(&roots, Some(&two_blobs))
@@ -2728,7 +2741,7 @@ mod tests {
         );
 
         // (4) `size()` of a *string* counts its characters, so it walks the bytes as well — the case
-        // the node charge alone could not see (finding H2).
+        // the node charge alone could not see.
         assert_charged(
             "size(object.data.blob) > 0",
             "size(object.data) > 0",
@@ -2764,7 +2777,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding M3:** concatenation and case mapping allocate, so they are charged for what
+    /// Concatenation and case mapping allocate, so they are charged for what
     /// they allocate — before the allocation, like every other byte-proportional operation.
     ///
     /// `+` on strings built a fresh `String`, and `lowerAscii`/`upperAscii` built a second copy of
@@ -2822,7 +2835,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding H4:** `list.filter(x, p)` selects the **items** that satisfy `p`.
+    /// `list.filter(x, p)` selects the **items** that satisfy `p`.
     ///
     /// Pushing the predicate's boolean instead is the kind of wrong answer that still "works":
     /// `filter(...).size() == 2` was satisfied by `[true, true]`, so the roadmap's own advice
@@ -2888,7 +2901,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding M5:** integer comparison is exact, including above 2^53.
+    /// Integer comparison is exact, including above 2^53.
     ///
     /// Casting both operands to `f64` first — the previous implementation — made
     /// `9007199254740993 > 9007199254740992` false and `i64::MAX > i64::MAX - 1` false, so a policy

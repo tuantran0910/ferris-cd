@@ -48,6 +48,5 @@ FerrisCD standardizes resource identity, inventory set arithmetic, and prune gua
 
 ## References
 
-- [MASTER_PLAN.md](../MASTER_PLAN.md) — Sections 2.1, 2.2, 3 (ADR-003), 4.3, and 5
-- [REVIEW_LOG.md](../REVIEW_LOG.md) — Findings P1-01, C1, C2, and H3
+- [ARCHITECTURE.md](../ARCHITECTURE.md) — Reconciliation Pipeline & Safety Guarantees
 - [ADR-0001: Hybrid SSA Architecture](./0001-hybrid-ssa-architecture.md)

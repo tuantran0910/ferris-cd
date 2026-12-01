@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { LayoutGrid, List, RefreshCw, Search } from "lucide-react";
 import { useCallback, useMemo } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
@@ -197,7 +211,7 @@ export function ApplicationsPage() {
     syncFilter !== ALL ||
     healthFilter !== ALL;
 
-  // Announced on every poll (`T17.3`): the list updates itself, so a screen reader user gets no
+  // Announced on every poll: the list updates itself, so a screen reader user gets no
   // other signal that an application moved between sync/health states.
   const outOfSyncCount = filteredApps.filter(
     (app) => normalizeSyncStatus(app.sync?.status) === "OutOfSync",

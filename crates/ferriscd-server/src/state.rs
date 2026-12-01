@@ -1,6 +1,20 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The seams the control-plane API talks to, and the shared state every handler receives.
 //!
-//! The server owns **no** cache and **no** cluster connection of its own (finding C9): every seam
+//! The server owns **no** cache and **no** cluster connection of its own: every seam
 //! below is implemented in-process over the collaborators [`ferriscd_controller::ControlPlane`]
 //! already built, so `GET .../diff` and `GET .../resources` compute live answers through the very
 //! same `RepoCache`, renderer cache, `ClusterManager`, `DiscoveryCache` and `DiffEngine` the next
@@ -34,7 +48,7 @@ pub type SeamFuture<'a, T> = BoxFuture<'a, Result<T, ApiError>>;
 ///
 /// The endpoint's cost is otherwise a function of the caller's cluster: one listing per traversed
 /// workload is `O(deployments)` sequential API calls, which a large application (or a caller who
-/// opens the graph in a loop) turns into a request storm against the API server (finding `P14-H2`).
+/// opens the graph in a loop) turns into a request storm against the API server.
 /// The traversal caches per `(cluster, namespace, kind)`, so a normal application needs two
 /// listings; this is the hard ceiling for a pathological one, and the response reports
 /// `truncated: true` when it is reached.
@@ -100,9 +114,9 @@ impl ListKey {
 ///
 /// The handler builds exactly one per request, which is what makes `Deployment -> ReplicaSet -> Pod`
 /// cost **one** `ReplicaSet` list plus **one** `Pod` list per `(cluster, namespace)` however many
-/// workloads the application owns — instead of re-listing the same namespace once per workload
-/// (finding `P14-H2`). Nothing is shared between requests: the next request re-reads the cluster,
-/// because a cached listing is exactly the stale live state ADR-004 forbids.
+/// workloads the application owns — instead of re-listing the same namespace once per workload.
+/// Nothing is shared between requests: the next request re-reads the cluster, because a cached
+/// listing would serve stale live state.
 #[derive(Debug)]
 pub struct GraphTraversal {
     id: u64,
@@ -233,7 +247,7 @@ pub trait ProjectCatalog: Send + Sync + 'static {
     /// Lists every `AppProject` of the control-plane namespace.
     fn list(&self) -> SeamFuture<'_, Vec<AppProject>>;
 
-    /// Reads one `AppProject`, or `Ok(None)` when it does not exist (finding M-4).
+    /// Reads one `AppProject`, or `Ok(None)` when it does not exist.
     ///
     /// The application-detail path needs exactly one project — the one its `spec.project` names — so
     /// it must not list (and deserialize) the whole catalogue to find it. The default implementation
@@ -251,7 +265,7 @@ pub trait ProjectCatalog: Send + Sync + 'static {
     }
 }
 
-/// Reads `ApplicationSet` objects (`GET /api/v1/applicationsets`, `T19.3`).
+/// Reads `ApplicationSet` objects (`GET /api/v1/applicationsets`).
 pub trait ApplicationSetCatalog: Send + Sync + 'static {
     /// Lists every `ApplicationSet` of the control-plane namespace.
     fn list(&self) -> SeamFuture<'_, Vec<ApplicationSet>>;
@@ -270,7 +284,7 @@ impl ApplicationSetCatalog for NoApplicationSets {
     }
 }
 
-/// The most Kubernetes `Event`s one `GET .../events` response carries (`T17.3`).
+/// The most Kubernetes `Event`s one `GET .../events` response carries.
 ///
 /// A namespace keeps Events for roughly an hour and a long-failing `Application` can accumulate
 /// hundreds of them, so the response is a bounded *timeline* (the latest 50, newest first) instead
@@ -304,7 +318,7 @@ pub struct ApplicationEvent {
     pub first_observed_at: Option<String>,
 }
 
-/// Reads the Kubernetes `Event`s that regard one `Application` (`GET .../events`, `T17.3`).
+/// Reads the Kubernetes `Event`s that regard one `Application` (`GET .../events`).
 ///
 /// The one thing every implementation must get right is the **scope**: an implementation has to
 /// query `events.k8s.io/v1` `Event`s in the `Application`'s own namespace, filtered server-side by
@@ -369,7 +383,7 @@ pub struct ClusterEntry {
     pub in_cluster: bool,
 }
 
-/// Lists the cluster registry (`GET /api/v1/clusters`, `T13.1`).
+/// Lists the cluster registry (`GET /api/v1/clusters`).
 pub trait ClusterCatalog: Send + Sync + 'static {
     /// Every addressable cluster name, `in-cluster` first.
     fn list(&self) -> Vec<ClusterEntry>;
@@ -415,7 +429,7 @@ impl OperationRequest {
     }
 }
 
-/// Patches `ferriscd.io/operation` onto an `Application` (`T14.1`).
+/// Patches `ferriscd.io/operation` onto an `Application`.
 pub trait OperationWriter: Send + Sync + 'static {
     /// Requests `operation` on `namespace/name`.
     ///
@@ -444,7 +458,7 @@ pub struct LiveResourceState {
 
 /// Reads the live state of an `Application`'s inventory (`GET .../resources`).
 ///
-/// **On demand, never an informer** (ADR-004): a request costs one scoped read per inventory key on
+/// **On demand, never an informer:** a request costs one scoped read per inventory key on
 /// the destination cluster and nothing is cached between requests.
 pub trait InventoryReader: Send + Sync + 'static {
     /// Authorizes and reads the app's inventory, preparing the same identity for graph listings.
@@ -477,13 +491,13 @@ pub struct GraphRequest<'a> {
     pub name: &'a str,
 }
 
-/// Lists the live children of one workload node (`Deployment -> ReplicaSet -> Pod`, `T14.1`).
+/// Lists the live children of one workload node (`Deployment -> ReplicaSet -> Pod`).
 pub trait WorkloadGraphSource: Send + Sync + 'static {
     /// Lists the children of `parent` through `metadata.ownerReferences`.
     ///
     /// `traversal` is **one request's** scope: an implementation must cache its cluster reads on it,
     /// so a request that walks twenty `Deployment`s lists the namespace's `ReplicaSet`s once, not
-    /// twenty times, and must respect its listing budget (finding `P14-H2`).
+    /// twenty times, and must respect its listing budget.
     ///
     /// A kind with no children (a `ConfigMap`, a `Service`) returns an empty list, never an error.
     fn children<'a>(
@@ -538,11 +552,11 @@ impl Readiness for NotReady {
     }
 }
 
-/// The secret-free facts `GET /api/v1/auth/config` publishes to the Web UI and the CLI (`T19.1`).
+/// The secret-free facts `GET /api/v1/auth/config` publishes to the Web UI and the CLI.
 ///
 /// Deliberately not the [`crate::oidc::OidcConfig`]: this type is what an **unauthenticated** caller
 /// may learn, so it carries no CA bundle, no secret and no prefix that would let an IdP claim be
-/// forged offline. `bff_enabled` is published now and wired by `T19.2` (the cookie session flow).
+/// forged offline. `bff_enabled` is published now and wired by (the cookie session flow).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PublicAuthConfig {
     /// The configured issuer, when OIDC is enabled.
@@ -551,7 +565,7 @@ pub struct PublicAuthConfig {
     pub client_id: Option<String>,
     /// The scopes the SPA/CLI should request.
     pub scopes: Vec<String>,
-    /// Whether the optional server-side (BFF cookie) session mode is available (`T19.2`).
+    /// Whether the optional server-side (BFF cookie) session mode is available.
     pub bff_enabled: bool,
 }
 
@@ -583,11 +597,11 @@ pub struct AppState {
     pub applications: Arc<dyn ApplicationSource>,
     /// `AppProject` reads.
     pub projects: Arc<dyn ProjectCatalog>,
-    /// `ApplicationSet` reads (`T19.3`).
+    /// `ApplicationSet` reads.
     pub applicationsets: Arc<dyn ApplicationSetCatalog>,
-    /// Kubernetes `Event` reads for the `Application` events timeline (`T17.3`).
+    /// Kubernetes `Event` reads for the `Application` events timeline.
     pub events: Arc<dyn EventSource>,
-    /// The SSE snapshot feed (`GET /api/v1/applications/stream`, `T17.3`).
+    /// The SSE snapshot feed (`GET /api/v1/applications/stream`).
     pub snapshots: Arc<dyn ApplicationSnapshotSource>,
     /// The cluster registry.
     pub clusters: Arc<dyn ClusterCatalog>,
@@ -601,31 +615,31 @@ pub struct AppState {
     pub diffs: Arc<dyn DiffSource>,
     /// `/readyz`.
     pub readiness: Arc<dyn Readiness>,
-    /// `T14.3` authentication policy (`TokenReview` by default).
+    /// authentication policy (`TokenReview` by default).
     pub auth: AuthPolicy,
-    /// `T14.3` bearer-token validator (`TokenReview` in production).
+    /// bearer-token validator (`TokenReview` in production).
     pub tokens: Arc<dyn TokenAuthenticator>,
-    /// `T14.3` positive-only `TokenReview` cache, keyed by token SHA-256.
+    /// positive-only `TokenReview` cache, keyed by token SHA-256.
     pub identities: Arc<IdentityCache>,
-    /// `T19.1` secret-free OIDC facts `GET /api/v1/auth/config` publishes.
+    /// secret-free OIDC facts `GET /api/v1/auth/config` publishes.
     pub auth_config: PublicAuthConfig,
-    /// `T19.2` optional server-side (BFF) session flow. `None` = the SPA does its own PKCE flow.
+    /// optional server-side (BFF) session flow. `None` = the SPA does its own PKCE flow.
     pub bff: Option<Arc<crate::auth_bff::BffState>>,
     pub(crate) sse_limits: Arc<SseLimits>,
-    /// `T14.4` / `T17.1` live-reloading project-scoped authorization policy store (empty = deny
+    /// / live-reloading project-scoped authorization policy store (empty = deny
     /// every authenticated caller).
     pub rbac: RbacPolicyStore,
     /// Control-plane namespace the RBAC `ConfigMap` is read from (`--namespace`).
     pub rbac_namespace: String,
-    /// `T14.2` webhook configuration (secrets, caps, debounce).
+    /// webhook configuration (secrets, caps, debounce).
     pub webhooks: WebhookConfig,
-    /// `T14.2` bounded replay cache for `X-GitHub-Delivery` ids.
+    /// bounded replay cache for `X-GitHub-Delivery` ids.
     pub dedupe: Arc<DeliveryDedupe>,
     /// The `ferriscd.io/refresh` writer the webhook fan-out uses.
     pub refreshes: Arc<dyn RefreshSink>,
-    /// Per-repository debounce + jittered fan-out (`T14.2`).
+    /// Per-repository debounce + jittered fan-out.
     pub fan_out: Arc<FanOut>,
-    /// Compliance audit logger (`T17.2`): lossless stdout JSON (`ferriscd::audit`) plus optional
+    /// Compliance audit logger: lossless stdout JSON (`ferriscd::audit`) plus optional
     /// non-blocking file/webhook sinks.
     pub audit: AuditLogger,
 }
@@ -789,7 +803,7 @@ impl AppState {
 
     /// Replaces the authentication seam.
     ///
-    /// **Finding `N4a`:** an [`AuthPolicy::Oidc`] or [`AuthPolicy::TokenReviewOrOidc`] policy must be
+    /// An [`AuthPolicy::Oidc`] or [`AuthPolicy::TokenReviewOrOidc`] policy must be
     /// paired with [`Self::with_auth_config`] (built by [`PublicAuthConfig::oidc`]). The policy is
     /// what `GET /api/v1/auth/config` publishes as `authMode`, so an `oidc` policy with no issuer
     /// and no client id tells every Web UI and CLI to start an SSO sign-in it cannot complete.
@@ -805,7 +819,7 @@ impl AppState {
         self
     }
 
-    /// Replaces the bearer-token validator (`T14.3`).
+    /// Replaces the bearer-token validator.
     #[must_use]
     pub fn with_token_authenticator(mut self, tokens: Arc<dyn TokenAuthenticator>) -> Self {
         self.tokens = tokens;
@@ -819,9 +833,9 @@ impl AppState {
         self
     }
 
-    /// Publishes the secret-free OIDC facts on `GET /api/v1/auth/config` (`T19.1`).
+    /// Publishes the secret-free OIDC facts on `GET /api/v1/auth/config`.
     ///
-    /// Required whenever [`Self::with_auth`] selected an OIDC policy (finding `N4a`): see
+    /// Required whenever [`Self::with_auth`] selected an OIDC policy: see
     /// [`Self::auth_config_matches_policy`].
     #[must_use]
     pub fn with_auth_config(mut self, auth_config: PublicAuthConfig) -> Self {
@@ -829,7 +843,7 @@ impl AppState {
         self
     }
 
-    /// Enables the optional server-side (BFF) session flow (`T19.2`).
+    /// Enables the optional server-side (BFF) session flow.
     ///
     /// Turns on `GET /api/v1/auth/login`, `GET /api/v1/auth/callback`, `POST /api/v1/auth/logout`, the
     /// CSRF middleware on mutating routes, cookie authentication in [`crate::auth::authenticate`], and
@@ -858,28 +872,28 @@ impl AppState {
             || (self.auth_config.issuer.is_some() && self.auth_config.client_id.is_some())
     }
 
-    /// Replaces the project-scoped authorization policy (`T14.4`).
+    /// Replaces the project-scoped authorization policy.
     #[must_use]
     pub fn with_rbac(mut self, rbac: Arc<RbacPolicy>) -> Self {
         self.rbac = RbacPolicyStore::from_arc(rbac);
         self
     }
 
-    /// Replaces the live-reloading project-scoped authorization policy store (`T17.1`).
+    /// Replaces the live-reloading project-scoped authorization policy store.
     #[must_use]
     pub fn with_rbac_store(mut self, rbac: RbacPolicyStore) -> Self {
         self.rbac = rbac;
         self
     }
 
-    /// Sets the control-plane namespace used by the empty-RBAC startup warning (`T17.1`).
+    /// Sets the control-plane namespace used by the empty-RBAC startup warning.
     #[must_use]
     pub fn with_rbac_namespace(mut self, namespace: impl Into<String>) -> Self {
         self.rbac_namespace = namespace.into();
         self
     }
 
-    /// Replaces the `ApplicationSet` catalog (`T19.3`).
+    /// Replaces the `ApplicationSet` catalog.
     #[must_use]
     pub fn with_applicationset_catalog(
         mut self,
@@ -896,21 +910,21 @@ impl AppState {
         self
     }
 
-    /// Replaces the compliance audit logger (`T17.2`).
+    /// Replaces the compliance audit logger.
     #[must_use]
     pub fn with_audit(mut self, audit: AuditLogger) -> Self {
         self.audit = audit;
         self
     }
 
-    /// Replaces the Kubernetes `Event` reader (`T17.3`).
+    /// Replaces the Kubernetes `Event` reader.
     #[must_use]
     pub fn with_event_source(mut self, events: Arc<dyn EventSource>) -> Self {
         self.events = events;
         self
     }
 
-    /// Replaces the SSE snapshot feed (`T17.3`).
+    /// Replaces the SSE snapshot feed.
     #[must_use]
     pub fn with_snapshot_source(mut self, snapshots: Arc<dyn ApplicationSnapshotSource>) -> Self {
         self.snapshots = snapshots;
@@ -963,7 +977,7 @@ mod tests {
         }
     }
 
-    /// **Finding `P14-H2`:** the cache is per `(cluster, namespace, kind)` and it really prevents the
+    /// The cache is per `(cluster, namespace, kind)` and it really prevents the
     /// read — a hit must not call the lister at all (a hit that re-listed would prove nothing).
     #[tokio::test]
     async fn a_listing_is_issued_once_per_cluster_namespace_and_kind() {

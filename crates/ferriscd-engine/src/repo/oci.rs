@@ -1,4 +1,18 @@
-//! OCI artifact sources (`spec.source.oci`, `T18.3`): the registry-client seam, digest
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! OCI artifact sources (`spec.source.oci`): the registry-client seam, digest
 //! verification, and safe streaming extraction of a Helm chart or manifest bundle.
 //!
 //! ## Why the seam mirrors [`GitClient`](super::GitClient)
@@ -45,7 +59,7 @@
 //! ## Written once
 //!
 //! A network client already has the blob on disk when it is finished downloading, so it must call
-//! [`extract_spooled_layer`] with its own spool path (finding M3): the bytes are written once, in
+//! [`extract_spooled_layer`] with its own spool path: the bytes are written once, in
 //! the caller's work root, and this module reads that file twice — hash, then decompress.
 //! [`extract_layer`] remains the in-memory/streaming entry point and spools internally.
 
@@ -109,7 +123,7 @@ pub fn is_supported_layer_media_type(media_type: &str) -> bool {
 /// is available **only** through an explicit local-development opt-in (a `kind`-hosted registry at
 /// `http://localhost:5000`), never by simply writing `http://` in an `Application`.
 ///
-/// **Selected by `--allow-local-repos`.** Since `T18.4` the controller's existing local-development
+/// **Selected by `--allow-local-repos`.** Since the controller's existing local-development
 /// flag is the one knob that relaxes *both* source kinds: it selects
 /// [`RepoUrlPolicy::AllowLocal`](super::RepoUrlPolicy) for Git and [`OciUrlPolicy::AllowLocal`] for
 /// OCI, logs a startup `warn!` naming each relaxation, and stays off by default. Production callers
@@ -195,7 +209,7 @@ impl OciSource {
 /// The registry-specific redactor (not [`redact_url_credentials`](super::types)) is what makes the
 /// "must be absolute" branch safe: it fires on a URL with no scheme at all, so `token@ghcr.io/repo`
 /// — the shape a forgotten `oci://` leaves behind — is exactly the case the generic Git rule (which
-/// keeps SCP-style `git@host:path`) would pass through (finding M-A).
+/// keeps SCP-style `git@host:path`) would pass through.
 fn validate_oci_url(url: &str, policy: OciUrlPolicy) -> Result<(), RepoError> {
     let invalid = |url: &str, reason: &str| RepoError::InvalidUrl {
         url: redact_oci_url_credentials(url),
@@ -590,7 +604,7 @@ pub fn extract_layer(
 
 /// Verifies an **already-spooled** layer file against `layer` and extracts it into `dest`.
 ///
-/// This is what a registry client calls after streaming the blob to a file of its own (finding M3):
+/// This is what a registry client calls after streaming the blob to a file of its own:
 /// the client writes the bytes **once**, in the work root, and this function reads that file twice
 /// (hash, then decompress) instead of copying it into a second temporary file. The verification
 /// order is unchanged — the file is hashed and compared against the manifest descriptor *before* a
@@ -1264,13 +1278,13 @@ fn entry_fs_error(source: std::io::Error, path: &Path, context: String) -> RepoE
 /// and `read_dir` follows the link, so an empty directory *behind* the link would be extracted into
 /// — writing outside the root this module believes it owns — and a non-empty one would report a
 /// misleading "must be empty". `symlink_metadata` is the only lookup that does not follow it, and it
-/// runs **twice** (finding M-C): before `create_dir` and again in the `AlreadyExists` arm, because a
+/// runs **twice**: before `create_dir` and again in the `AlreadyExists` arm, because a
 /// link swapped in between those two calls would otherwise be the one `read_dir` follows. That
 /// second inspection *narrows* the window rather than closing it — the full fix (`openat` +
 /// `O_NOFOLLOW` on one descriptor) is deferred, see the arm's own comment.
 ///
 /// A `dest` that exists as anything other than a directory is a **terminal** refusal, not an I/O
-/// error (finding N-A): `read_dir` would report `NotADirectory`, which `RepoError::Io` classifies as
+/// error: `read_dir` would report `NotADirectory`, which `RepoError::Io` classifies as
 /// retryable, and no number of retries turns a file into a directory.
 fn create_empty_directory(dest: &Path) -> Result<bool, RepoError> {
     match std::fs::symlink_metadata(dest) {
@@ -1284,7 +1298,7 @@ fn create_empty_directory(dest: &Path) -> Result<bool, RepoError> {
         }
     }
 
-    // Test seam (finding M-3): the gap between the two lookups is a few microseconds wide, so the
+    // Test seam: the gap between the two lookups is a few microseconds wide, so the
     // `AlreadyExists` arm below cannot be reached deterministically from outside — arranging the
     // filesystem beforehand is exactly what the pre-check catches. This hook is compiled in for
     // `cfg(test)` only and runs the installed closure exactly inside that gap.
@@ -1340,7 +1354,7 @@ fn create_empty_directory(dest: &Path) -> Result<bool, RepoError> {
     }
 }
 
-/// Installs the [`run_pre_create_seam`] hook of the current thread (finding M-3).
+/// Installs the [`run_pre_create_seam`] hook of the current thread.
 ///
 /// Compiled in for `cfg(test)` only; production builds have no seam to install. A test calls this
 /// immediately before [`create_empty_directory`], so the closure runs inside the gap between the
@@ -1387,7 +1401,7 @@ fn run_pre_create_seam(_dest: &Path) {}
 
 /// Refuses an existing `dest` that cannot be an extraction root: a symlink, or a non-directory.
 ///
-/// Used on **both** inspections in [`create_empty_directory`] (finding M-C), so the two cannot
+/// Used on **both** inspections in [`create_empty_directory`], so the two cannot
 /// drift: whatever is refused before `create_dir` is refused again after an `AlreadyExists`.
 fn inspect_existing_root(dest: &Path, metadata: &std::fs::Metadata) -> Result<(), RepoError> {
     let file_type = metadata.file_type();
@@ -1412,7 +1426,7 @@ fn inspect_existing_root(dest: &Path, metadata: &std::fs::Metadata) -> Result<()
 ///
 /// `OciInvalidArtifact` and not `Io`: an `Io` error is retryable, and a root that is a regular file
 /// (or a device node, or a FIFO) will still not be a directory on the next attempt — the reconcile
-/// loop would retry forever instead of surfacing the misconfiguration (finding N-A).
+/// loop would retry forever instead of surfacing the misconfiguration.
 fn not_a_directory_root(dest: &Path) -> RepoError {
     RepoError::OciInvalidArtifact {
         reason: format!(
@@ -1538,7 +1552,7 @@ mod fake {
 
     /// The `<url>:<reference>` string a fake records, with any embedded userinfo redacted.
     ///
-    /// The redaction lives in this one helper (finding M-B), not at the two call sites — `fetches()`
+    /// The redaction lives in this one helper, not at the two call sites — `fetches`
     /// and the `RevisionNotFound` message — so a caller this fake grows later cannot format
     /// `src.url` unredacted. That is a **structural** guarantee; it is not observable through today's
     /// call sites, because `resolve_digest`/`fetch_artifact` both `validate` first and
@@ -1663,7 +1677,7 @@ mod fake {
         /// The `(url, reference)` pairs `resolve_digest` was called with, in order.
         ///
         /// Separate from [`Self::fetches`] on purpose: "did this pass probe the registry at all?" is
-        /// the assertion the `T18.4` trap guard and the cached-digest criterion are made of, and a
+        /// the assertion behind the digest-pinning and cache-hit invariants, and a
         /// resolve is exactly the probe.
         #[must_use]
         pub fn resolves(&self) -> Vec<String> {
@@ -2185,7 +2199,7 @@ mod tests {
         }
     }
 
-    /// **Finding H-2.** A registry URL with embedded userinfo is refused, and the refusal is echoed
+    /// A registry URL with embedded userinfo is refused, and the refusal is echoed
     /// into `RepoError::InvalidUrl` — which reaches `Application.status`, Events, and logs. The echo
     /// must therefore be credential-free: the redaction, not the rejection, is what keeps the token
     /// out of cluster state.
@@ -2225,7 +2239,7 @@ mod tests {
                 "http://[REDACTED]@ghcr.io/example/payments",
                 &[OciUrlPolicy::Production],
             ),
-            // **Finding M-A.** A reference that forgot its scheme is rejected by the "must be
+            // A reference that forgot its scheme is rejected by the "must be
             // absolute" branch — which is the one branch whose input has no authority to redact
             // under the old rule. Both userinfo shapes must still come back redacted, and
             // `token@host` is the one the generic Git rule (SCP-style `git@host:path`) keeps.
@@ -2512,7 +2526,7 @@ mod tests {
         }
     }
 
-    /// **Finding M3.** A caller that already has the blob on disk extracts it **in place**: the
+    /// A caller that already has the blob on disk extracts it **in place**: the
     /// spool is read (hashed, then decompressed) and never copied, moved, or rewritten.
     ///
     /// The assertion is on the spool's own bytes and inode-visible state: same length, same content,
@@ -2659,7 +2673,7 @@ mod tests {
         }
     }
 
-    /// **Finding H1.** A failed extraction must not leave a partial tree behind.
+    /// A failed extraction must not leave a partial tree behind.
     ///
     /// `create_empty_directory` refuses a non-empty `dest`, so a half-written extraction would turn
     /// the *next* attempt — including the retry after a genuinely transient I/O error — into a
@@ -2708,7 +2722,7 @@ mod tests {
         );
     }
 
-    /// **Finding M-6.** `dest` may be a caller-owned directory that merely *happened* to be empty —
+    /// `dest` may be a caller-owned directory that merely *happened* to be empty —
     /// the fake client extracts into the root of a `tempfile::TempDir`, and a lease directory is
     /// the same shape. A failed extraction may not delete it, and may not leave the half-written
     /// tree that would turn the next attempt into a terminal "must be empty" refusal.
@@ -2765,7 +2779,7 @@ mod tests {
         );
     }
 
-    /// **Finding N-1.** `dest` may be a **symlink**: `create_dir` reports `AlreadyExists` for it and
+    /// `dest` may be a **symlink**: `create_dir` reports `AlreadyExists` for it and
     /// `read_dir` follows the link, so an *empty* directory behind it would be extracted into —
     /// writing outside the root this module believes it owns. It is refused by name, and neither
     /// the link nor its target is touched.
@@ -2817,7 +2831,7 @@ mod tests {
     /// **Acceptance criterion (3a).** `../../etc/passwd` (and an absolute path) never reaches the
     /// filesystem: the archive is rejected by name and nothing is written outside the root.
     ///
-    /// Finding M3: the *name* itself is part of the attack surface, so this also covers a NUL in the
+    /// The *name* itself is part of the attack surface, so this also covers a NUL in the
     /// name, a Windows-style separator (`a\b`, which an extractor running on Windows would treat as
     /// a separator), and a name that is not valid UTF-8 at all.
     #[test]
@@ -3232,7 +3246,7 @@ mod tests {
         );
     }
 
-    /// **Finding N-A.** A `dest` that exists as a *file* used to reach `read_dir`, report
+    /// A `dest` that exists as a *file* used to reach `read_dir`, report
     /// `NotADirectory`, and be wrapped in the retryable `RepoError::Io` — a reconcile loop that can
     /// never succeed. It is a terminal refusal now, and the file itself is left untouched.
     #[test]
@@ -3267,7 +3281,7 @@ mod tests {
         );
     }
 
-    /// **Finding M-C.** The symlink check must not be a one-shot *before* `create_dir`: a link
+    /// The symlink check must not be a one-shot *before* `create_dir`: a link
     /// swapped in afterwards is the one `read_dir` would follow, and the extraction would write
     /// outside the root this module believes it owns.
     ///
@@ -3310,7 +3324,7 @@ mod tests {
         );
     }
 
-    /// **Findings M-C / M-3.** The `AlreadyExists` arm of `create_empty_directory` — the one that
+    /// The `AlreadyExists` arm of `create_empty_directory` — the one that
     /// re-inspects a root that appeared *after* the pre-check — has to refuse exactly what the
     /// pre-check refuses, and it is unreachable from outside: arranging the root beforehand is what
     /// the pre-check catches, and no portable test can win a race against two adjacent syscalls.
@@ -3461,7 +3475,7 @@ mod tests {
         assert!(std::sync::Arc::strong_count(&client) == 1);
     }
 
-    /// **Finding M-B.** Two things are pinned here, and they are different claims.
+    /// Two things are pinned here, and they are different claims.
     ///
     /// 1. `fake_reference` — the only formatter of `src.url` in the fake — redacts unconditionally:
     ///    `fetches()` and the `RevisionNotFound` message both go through it, so neither can carry a
@@ -3506,7 +3520,7 @@ mod tests {
         );
     }
 
-    /// The other half of finding M-B: a credentialed `src.url` is refused by `validate` **before**
+    /// Defense in depth: a credentialed `src.url` is refused by `validate` **before**
     /// the fake names it, so `fetches()` stays empty and the only echo the caller gets is the
     /// redacted `InvalidUrl`. This is what makes the helper's unconditional redaction defence in
     /// depth rather than the sole protection on today's paths — and it fails loudly if that ordering
@@ -3719,7 +3733,7 @@ mod tests {
         );
     }
 
-    /// **Finding M2.** The fake applies the *production* URL policy unless a test opts in.
+    /// The fake applies the *production* URL policy unless a test opts in.
     ///
     /// A fake that silently allowed plaintext would let a test (and, through `test-utils`, any
     /// downstream crate) prove an `http://` registry works while production refuses it — the two

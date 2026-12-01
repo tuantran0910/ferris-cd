@@ -1,6 +1,6 @@
 # The Application that syncs `examples/waves-hooks/` from a local checkout.
 #
-# The bundle exercises Phase 10's two ordering mechanisms in one commit:
+# The bundle exercises sync waves and lifecycle hooks in one commit:
 #
 #   wave -1   migrate-job.yaml    Job/migrate     (ferriscd.io/hook: PreSync)
 #   wave  0   configmap.yaml      ConfigMap/settings
@@ -29,8 +29,8 @@ spec:
   syncPolicy:
     automated:
       prune: false
-      # selfHeal stays on: the rollback experiment at the end of the Phase 10 lesson turns it off by
-      # hand to show that a rollback is *not* immediately overwritten.
+      # selfHeal stays on: rollback disables automated sync so a rolled-back revision is *not*
+      # immediately overwritten.
       selfHeal: true
     syncOptions:
       createNamespace: true

@@ -1,4 +1,18 @@
-//! Control-plane readiness barrier (`T17.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Control-plane readiness barrier.
 //!
 //! Tracks the startup `InitDone` gates that must complete before `GET /readyz` returns
 //! `200 OK`:
@@ -22,7 +36,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Lock-free readiness barrier shared by the controller loops, cluster registry, RBAC watcher, and
-/// HTTP `/readyz` handler (`T17.1`).
+/// HTTP `/readyz` handler.
 ///
 /// Cheap to clone (`Arc` around three atomics). Starts unready across all three gates so a cold pod
 /// answers `503 Service Unavailable` until every gate explicitly signals `InitDone`.

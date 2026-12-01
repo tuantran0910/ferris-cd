@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   AlertOctagon,
   AlertTriangle,
@@ -362,7 +376,7 @@ function ResourceDiffCard({
 }
 
 /**
- * `T20.2` pre-sync policy gate banner.
+ *  pre-sync policy gate banner.
  *
  * A blocking violation means the next sync will be refused, so it is rendered above every other
  * affordance on the page; an advisory only says the bundle would deploy with a warning. Both come

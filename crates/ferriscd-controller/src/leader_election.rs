@@ -1,4 +1,18 @@
-//! Native `coordination.k8s.io/v1` `Lease` leader election (`T13.2`, finding H4).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Native `coordination.k8s.io/v1` `Lease` leader election.
 //!
 //! A FerrisCD control plane may run more than one replica, but only **one** may reconcile at a
 //! time: two reconcilers would fight over `ferriscd.io/tracking-id` ownership and could both prune
@@ -29,7 +43,7 @@
 //! ## Defaults and safety
 //!
 //! Leader election is **opt-in** ([`LeaderElectionConfig`] is only built when the operator asks for
-//! it): a single-replica controller behaves exactly as it did before Phase 13, and no cluster needs
+//! it): a single-replica controller needs no Lease RBAC and no cluster needs
 //! `leases` RBAC it did not have. Turning it on for more than one replica is what the flag is for —
 //! two replicas without it would both reconcile.
 //!
@@ -119,7 +133,7 @@ impl LeaderElectionConfig {
 
     /// Overrides the `Lease` name.
     ///
-    /// The name is trimmed on the way in (finding M2): validation and use must agree, and a
+    /// The name is trimmed on the way in: validation and use must agree, and a
     /// `--leader-election-lease-name " ferriscd-leader "` would otherwise validate as a DNS
     /// subdomain while every API call asked for a name with spaces in it — a `404` that looks like
     /// a missing `Lease` and silently costs leadership.
@@ -482,7 +496,7 @@ struct Held {
     acquire_time: MicroTime,
 }
 
-/// The local monotonic clock an elector measures elapsed lease time with (finding M3).
+/// The local monotonic clock an elector measures elapsed lease time with.
 ///
 /// The timestamps in a `Lease` are written by **another** process, so they must never be compared
 /// against this replica's wall clock to decide expiry: two nodes' clocks drift, and a leader whose
@@ -537,7 +551,7 @@ pub struct LeaseElector {
     api: Arc<dyn LeaseApi>,
     config: LeaderElectionConfig,
     held: Mutex<Option<Held>>,
-    /// The last foreign lease this replica read (finding M3).
+    /// The last foreign lease this replica read.
     observation: Mutex<Option<Observation>>,
     clock: MonotonicClock,
 }
@@ -625,7 +639,7 @@ impl LeaseElector {
                 .await
                 .map_err(|err| self.api_error(&err))?;
             // The instant the observation belongs to: everything after this is decided on elapsed
-            // local time, never on the leader's clock (finding M3).
+            // local time, never on the leader's clock.
             let observed_at = self.clock.now();
             let Some(current) = current else {
                 let body = self.lease_body(0, now(), now(), None);
@@ -828,7 +842,7 @@ impl LeaseElector {
     /// sight of the same renewal is judged on elapsed **local** time against the remaining lifetime
     /// recorded then. A `renewTime` in the future (the leader's clock runs ahead of ours) therefore
     /// costs at most one lease duration of local waiting instead of blocking takeover for the whole
-    /// skew — the failure finding M3 identified (a dead leader whose clock was ahead could never be
+    /// skew — the failure identified (a dead leader whose clock was ahead could never be
     /// replaced).
     fn lease_expired(&self, holder: &str, spec: &LeaseSpec, observed_at: Instant) -> bool {
         let renew_time = spec
@@ -1129,7 +1143,7 @@ fn is_conflict(err: &kube::Error) -> bool {
 /// A `renewTime` **in the future** — the leader's clock runs ahead of this replica's — is treated
 /// as "renewed just now", never as a negative age: a negative age is exactly what used to make a
 /// lease look alive for the whole skew, so a dead leader whose clock was ahead could not be replaced
-/// (finding M3). A lease with no duration, or with no timestamp at all, has nothing left: it cannot
+/// . A lease with no duration, or with no timestamp at all, has nothing left: it cannot
 /// be shown to be alive.
 fn remaining_at(spec: &LeaseSpec, observed_wall: MicroTime) -> Duration {
     let Some(duration) = spec.lease_duration_seconds.filter(|seconds| *seconds > 0) else {
@@ -1376,7 +1390,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard:** a renewal interval that is not well inside the lease duration would make a
+    /// A renewal interval that is not well inside the lease duration would make a
     /// healthy leader oscillate between leadership and standby.
     #[test]
     fn a_renewal_interval_that_is_not_inside_the_lease_is_rejected() {
@@ -1678,7 +1692,7 @@ mod tests {
         stop.cancel();
     }
 
-    /// **`T17.1`:** the HA readiness shortcut is signalled only after a *healthy foreign leader* is
+    /// The HA readiness shortcut is signalled only after a *healthy foreign leader* is
     /// observed, and never while this replica itself holds the lease.
     #[tokio::test]
     async fn a_standby_observer_fires_only_while_a_healthy_foreign_leader_holds_the_lease() {
@@ -1914,7 +1928,7 @@ mod tests {
         );
     }
 
-    /// **Finding M2:** validation and use must agree — the `Lease` name is trimmed where it is set,
+    /// Validation and use must agree — the `Lease` name is trimmed where it is set,
     /// so a padded flag value validates *and* addresses the same `Lease`.
     #[tokio::test]
     async fn the_lease_name_is_trimmed_where_it_is_set() {
@@ -1938,7 +1952,7 @@ mod tests {
         ));
     }
 
-    /// **Finding M3:** expiry is measured on the local monotonic clock, so a leader whose
+    /// Expiry is measured on the local monotonic clock, so a leader whose
     /// `renewTime` is in the *future* (its clock runs ahead) cannot keep its lease alive forever.
     #[tokio::test]
     async fn a_future_renew_time_does_not_block_takeover() {

@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Sync planning and orchestration: the explicit plan for one pass, plus the re-entrant
 //! wave/hook state machine and bounded revision history.
 //!
@@ -11,11 +25,11 @@
 //!   SSA apply / replace / ownership-verified prune
 //! ```
 //!
-//! Phase 08 populates the planner. Phase 10 adds the wave/hook state machine on top of the same
+//! The wave/hook state machine layers cleanly on top of the same
 //! [`SyncPlan`] shape (group by `ferriscd.io/sync-wave`, partition `ferriscd.io/hook`), so the
 //! plan stays the single place where "what will this sync do" is decided.
 //!
-//! The Phase 10 half is deliberately **pure**: no client, no clock, no disk, no sleeps. The
+//! The state machine is deliberately **pure**: no client, no clock, no disk, no sleeps. The
 //! controller owns the impure half (rendering a commit, creating hooks with `generateName`,
 //! patching `/status`) and asks the engine what the next step is:
 //!
@@ -24,7 +38,7 @@
 //! ----------                                   ------
 //! read Application.status.operationState  -->  state_machine::SyncMachine::step
 //! resolve spec.source to a commit SHA     -->  (restarts at PreSync when it moved)
-//! read live health (Phase 09)             -->  (determines Execute/Wait/Finished)
+//! read live health                        -->  (determines Execute/Wait/Finished)
 //! write SyncPlan actions / hook Jobs      <--  StepOutcome { state, action }
 //! patch /status (operationState, history) <--  history::record_operation_success / plan_rollback
 //! ```

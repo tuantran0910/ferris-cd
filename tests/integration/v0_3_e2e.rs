@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v0.3` end-to-end test: the whole intelligent GitOps engine on a real `kind` cluster.
 //!
 //! # Safety gate
@@ -7,7 +21,7 @@
 //! guard. It is marked `#[ignore]` so `cargo test` never runs it accidentally; invoke it explicitly
 //! with `make test-integration`.
 //!
-//! # What this pins (the seven `T10.6` invariants)
+//! # What this pins (the seven invariants)
 //!
 //! 1. **Drift self-heal on/off** — with `selfHeal: true` a manual edit is reverted; with
 //!    `selfHeal: false` it is reported `OutOfSync` and left alone.
@@ -15,8 +29,8 @@
 //!    `prune: true`, kept when `prune: false`, and an object whose `ferriscd.io/tracking-id`
 //!    belongs to another `Application` is never touched.
 //! 3. **CRD + CR single sync** — the first sync of a brand-new `CustomResourceDefinition` and one of
-//!    its custom resources succeeds without a second attempt (T08.3's `Established` wait +
-//!    discovery refresh, plus the `T10.2` wave-level refresh when they are in different waves).
+//!    its custom resources succeeds without a second attempt (`Established` wait +
+//!    discovery refresh, plus the wave-level refresh when they are in different waves).
 //! 4. **`Secret.stringData` zero drift + redaction** — a `Secret` declared with `stringData` is
 //!    reported `Synced` on every subsequent pass, and its plaintext never appears in
 //!    `status.resources`, `status.sync` or the `Ready` message.
@@ -29,10 +43,10 @@
 //!    object reverts to v1 and **stays** there across requeues instead of being overwritten by
 //!    `HEAD`, because the rollback disabled `spec.syncPolicy.automated`.
 //!
-//! # `T10.6` trap guard: run the suite **twice back-to-back**
+//! # Idempotency invariant: run the suite **twice back-to-back**
 //!
 //! A live suite that passes once and flakes on the second run has timing assumptions baked in, which
-//! is exactly what the roadmap's trap guard forbids. `make test-integration-twice` runs this file
+//! breaks idempotency across reruns. `make test-integration-twice` runs this file
 //! twice against the same cluster without any cleanup in between (the second run must converge from
 //! whatever the first one left behind — including a `Succeeded` `operationState`, a populated
 //! `status.history` and a reaped hook `Job`). Every wait below is a bounded poll, never a fixed
@@ -74,7 +88,7 @@ const GOOD_IMAGE: &str = "nginx:1.27-alpine";
 const PROGRESS_DEADLINE_SECONDS: u32 = 45;
 /// Plaintext that must never reach `/status` (invariant 4).
 const SECRET_PLAINTEXT: &str = "s3cr3t-do-not-log-me";
-/// The wave-0 annotation every workload of the waves fixture carries (`T10.2`).
+/// The wave-0 annotation every workload of the waves fixture carries.
 const WAVE_ZERO: &str = "  annotations:\n    ferriscd.io/sync-wave: \"0\"\n";
 
 #[test]
@@ -209,7 +223,7 @@ fn the_v0_3_invariants_hold_end_to_end() {
     write_waves_fixture(waves_repo, GOOD_IMAGE);
     apply_application("e2e-waves", waves_repo, WAVES_NAMESPACE);
 
-    // Wave gating (T10.2): wave 0 does not exist while wave -1's PreSync hook is still running. The
+    // Wave gating: wave 0 does not exist while wave -1's PreSync hook is still running. The
     // migration sleeps long enough for this window to be observable from outside the controller.
     wait_for(
         Duration::from_secs(300),
@@ -231,7 +245,7 @@ fn the_v0_3_invariants_hold_end_to_end() {
     );
 
     // A `generateName` hook runs exactly once, and the name the API server generated is what
-    // `/status` tracks — a second run would leave a second Job behind (`T10.3`, finding H2).
+    // `/status` tracks — a second run would leave a second Job behind.
     let hooks = active_hooks("e2e-waves");
     let migrations: Vec<&(String, String)> = hooks
         .iter()
@@ -259,7 +273,7 @@ fn the_v0_3_invariants_hold_end_to_end() {
         "wave 0 is applied once wave -1 is Healthy"
     );
 
-    // PostSync ordering (`T10.3`): the wave 1 smoke Job is created only after every `Sync` wave is
+    // PostSync ordering: the wave 1 smoke Job is created only after every `Sync` wave is
     // `Healthy`, so it cannot predate the wave 0 Deployment it smokes.
     let smoke: Vec<&(String, String)> = hooks
         .iter()
@@ -300,7 +314,7 @@ fn the_v0_3_invariants_hold_end_to_end() {
     assert_eq!(
         sync_status("e2e-waves").as_deref(),
         Some("Synced"),
-        "a broken image is not a sync problem (T09.5): Git and the cluster agree"
+        "a broken image is not a sync problem: Git and the cluster agree"
     );
     let fixed = fix_image_and_commit(waves_repo, GOOD_IMAGE);
     wait_for(
@@ -448,7 +462,7 @@ impl ClusterCleanup {
                 "namespace",
                 namespace,
                 "--ignore-not-found=true",
-                // Blocking delete (finding M2): a namespace left `Terminating` by an earlier run
+                // Blocking delete: a namespace left `Terminating` by an earlier run
                 // races the next create with `AlreadyExists`/`Forbidden`.
                 "--timeout=120s",
             ]);
@@ -577,7 +591,7 @@ fn remove_deployment_and_prune(repo: &Path) -> String {
 /// and a wave 1 `PostSync` smoke test).
 ///
 /// The two hooks are `generateName` `Job`s — the shape the spec and
-/// `examples/waves-hooks/` promise (`T10.3`, finding H2) — so "runs exactly once" is only true if the
+/// `examples/waves-hooks/` promise — so "runs exactly once" is only true if the
 /// generated name is tracked in `status.operationState.activeHooks`; a requeue that lost the record
 /// would create a second, differently named `Job`.
 fn write_waves_fixture(repo: &Path, image: &str) {
@@ -621,7 +635,7 @@ fn write_waves_fixture(repo: &Path, image: &str) {
          \x20         image: busybox:1.36\n\
          \x20         command: [\"sh\", \"-c\", \"echo migrating; sleep 10\"]\n",
     );
-    // Wave 1: a `PostSync` smoke test. It runs only after every `Sync` wave is `Healthy` (`T10.3`),
+    // Wave 1: a `PostSync` smoke test. It runs only after every `Sync` wave is `Healthy`,
     // and it is deliberately *not* reaped: its `creationTimestamp` is what proves the ordering
     // against the wave 0 `Deployment`.
     write(
@@ -732,7 +746,7 @@ fn install_crds() {
     );
 }
 
-/// Applies the shipped `default` `AppProject` (`T12.1`).
+/// Applies the shipped `default` `AppProject`.
 ///
 /// Every `Application` is validated against the project it references and a missing project is a
 /// terminal denial, so the live suite has to install the same manifest an operator applies.
@@ -906,7 +920,7 @@ fn operation_phase(name: &str) -> Option<String> {
 /// The hooks `/status` tracks, as `(syncPhase, generatedName)` pairs.
 ///
 /// A `generateName` hook is identified by the name the API server picked, and
-/// `status.operationState.activeHooks` is the only place that name is recorded (`T10.3`): "the hook
+/// `status.operationState.activeHooks` is the only place that name is recorded: "the hook
 /// was created exactly once" therefore means exactly one entry here, whatever the `Job`s in the
 /// namespace happen to say afterwards.
 fn active_hooks(name: &str) -> Vec<(String, String)> {

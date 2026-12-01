@@ -42,13 +42,13 @@ rules:
   - apiGroups: ["ferriscd.io"]
     resources: ["appprojects"]
     verbs: ["get", "list", "watch"]
-  # `T17.4`: report an unusable `spec.syncWindows` entry as a `Ready=False`
+  # Report an unusable `spec.syncWindows` entry as a `Ready=False`
   # (`reason=SyncWindowInvalid`) condition on the AppProject. `status` is a subresource, so this
   # cannot edit the project's spec.
   - apiGroups: ["ferriscd.io"]
     resources: ["appprojects/status"]
     verbs: ["get", "patch"]
-  # --- OPT-IN: ApplicationSet controller (`T19.3`, `--enable-applicationsets`) ----------------
+  # --- OPT-IN: ApplicationSet controller (`--enable-applicationsets`) -------------------------
   # Disabled by default, like the controller flag: nothing below is granted until an operator asks
   # for it. Apply the patch in `deploy/README.md` (§ "ApplicationSet controller") or copy these
   # rules into the Role above before turning the flag on.

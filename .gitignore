@@ -16,6 +16,9 @@
 .ferriscd-cache/
 .cache/
 .tmp/
+.playwright-mcp/
+.worktrees/
+benchmark-results/
 
 # Local agent tooling state (taste/scratchpad); shared agent/skill definitions stay tracked
 .commandcode/taste/

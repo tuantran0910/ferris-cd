@@ -1,9 +1,23 @@
-//! Sync-wave composition (`T10.2`) — the seam between the pure engine and the controller pass.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Sync-wave composition — the seam between the pure engine and the controller pass.
 //!
 //! The engine owns both halves of the model: [`ferriscd_engine::graph::hooks`] partitions a
 //! rendered bundle into lifecycle hooks and permanent resources, and
 //! [`ferriscd_engine::graph::waves`] groups the permanent half into ascending
-//! `ferriscd.io/sync-wave` groups with the Phase 08 tier order inside each group. This module is
+//! `ferriscd.io/sync-wave` groups with the 12-tier dependency order inside each group. This module is
 //! the small piece of glue those two need before a reconcile can act on them:
 //!
 //! ```text
@@ -15,7 +29,7 @@
 //!            schedule(): SyncSchedule                     step_health(step, ..): StepHealth
 //!                     └────────────────┬─────────────────────────────────┘
 //!                                      ▼
-//!                    SyncMachine::step  (pure, `T10.1`)
+//!                    SyncMachine::step (pure)
 //!                                      ▼
 //!                    StepAction::Execute -> apply the wave / run the hooks
 //! ```
@@ -23,16 +37,16 @@
 //! # Which bundles engage the operation state machine
 //!
 //! [`BundleWaves::needs_operation`] is the switch. A bundle that is **one wave and has no hooks**
-//! is applied in a single pass exactly like Phase 08: there is nothing to order and nothing to
+//! is applied in a single pass: there is nothing to order and nothing to
 //! wait for, so introducing a persisted phase would only add a requeue. Everything else — several
 //! waves, any lifecycle hook, or an operation that is already running — is driven by
 //! [`ferriscd_engine::sync::SyncMachine`] across requeues.
 //!
 //! # The wave gate
 //!
-//! [`step_health`] is where the state machine's contract is satisfied (finding M-1): the *expected*
+//! [`step_health`] is where the state machine's contract is satisfied: the *expected*
 //! set of a `Sync` step is the wave's permanent resources **plus** the hooks that share its wave
-//! (finding M-2), and only resources the pass actually saw are *observed*. A resource that is
+//! , and only resources the pass actually saw are *observed*. A resource that is
 //! missing is therefore unobserved rather than "converging", which makes the machine re-dispatch
 //! the step (an idempotent Server-Side Apply) instead of deadlocking on a wave whose write was lost
 //! with a killed worker.
@@ -54,9 +68,9 @@ use crate::live_state::{LiveState, LiveStateMap};
 /// The wave and hook structure of one rendered commit.
 #[derive(Clone, Debug, Default)]
 pub struct BundleWaves {
-    /// Lifecycle hooks, partitioned out of the permanent set (`T10.3`).
+    /// Lifecycle hooks, partitioned out of the permanent set.
     pub hooks: HookPartition,
-    /// The permanent set grouped into ascending waves (`T10.2`).
+    /// The permanent set grouped into ascending waves.
     pub plan: WavePlan,
 }
 
@@ -111,7 +125,7 @@ impl BundleWaves {
         running || self.hooks.has_hooks() || self.plan.wave_count() > 1
     }
 
-    /// Returns whether the persisted operation is still running (`T10.1`).
+    /// Returns whether the persisted operation is still running.
     #[must_use]
     pub fn operation_running(status: Option<&ApplicationStatus>) -> bool {
         status
@@ -123,13 +137,13 @@ impl BundleWaves {
 /// Builds the health set one state-machine step is judged on.
 ///
 /// * `step.phase == Sync` — the wave's permanent resources **plus** every hook the pass observed
-///   for that wave (a `ferriscd.io/hook: Sync` `Job` keeps its wave open, finding M-2).
+///   for that wave (a `ferriscd.io/hook: Sync` `Job` keeps its wave open).
 /// * a hook phase — exactly the hooks the pass observed; no hook at all is
 ///   [`StepHealth::empty`], which the machine treats as trivially satisfied.
 ///
 /// Only a `Present` live object is an observation: a `Missing`/deferred resource stays unobserved so
 /// the machine re-dispatches the (idempotent) apply instead of waiting for a health read that will
-/// never come (finding M-1).
+/// never come.
 #[must_use]
 pub fn step_health(
     step: SyncStep,
@@ -164,9 +178,9 @@ pub fn step_health(
     // A `Sync` step of a wave the plan still contains always expects at least one resource (a
     // `WavePlan` never holds an empty wave), and `StepHealth::wave` debug-asserts it: a wave wired
     // with nothing to wait for would be "applied" and reported healthy without a single write
-    // (finding M-1).
+    // .
     //
-    // The expected set can still be **empty** (finding H1): the commit changed between requeues and
+    // The expected set can still be **empty**: the commit changed between requeues and
     // the wave the persisted operation is on no longer exists (`keys_in` answers `[]` for a wave
     // that is not part of the plan). That is a normal, non-error situation — the state machine
     // restarts the operation for the new revision — so the step is judged as unobserved instead of
@@ -192,7 +206,7 @@ pub fn step_label(phase: SyncPhase, wave: i32) -> String {
 }
 
 /// Rejects a `ferriscd.io/hook: Sync` hook that lives in a wave holding no permanent resource
-/// (finding M2).
+/// .
 ///
 /// A `Sync` hook runs *inside* a `Sync(wave)` step, and the schedule is built from the **wave plan**
 /// ([`BundleWaves::schedule`] -> `SyncSchedule::from_plan`): a wave that only carries hooks never
@@ -224,7 +238,7 @@ fn reject_wave_less_sync_hooks(
     Ok(())
 }
 
-/// The resources this pass has deliberately **not created yet** (finding M3).
+/// The resources this pass has deliberately **not created yet**.
 ///
 /// Mid-rollout, everything in a wave the operation has not dispatched does not exist *by design*:
 /// `PreSync` has applied nothing, `Sync(wave W)` has applied `w <= W`, and `PostSync` has applied
@@ -264,7 +278,7 @@ pub fn scheduled_keys(
 ///
 /// Upsert by [`ActiveHook::hook_id`] — never append — so a requeue cannot duplicate a hook in
 /// `/status` and the name recorded by the creating pass survives. The list is capped at
-/// [`MAX_ACTIVE_HOOKS`] (finding M1): `/status` is an `etcd` object, so an unbounded tracking list
+/// [`MAX_ACTIVE_HOOKS`]: `/status` is an `etcd` object, so an unbounded tracking list
 /// is a way to blow the 1.5 MiB limit. The oldest records are dropped (a hook is tracked from
 /// creation in execution order, so the oldest entry is the least likely to still be running) and the
 /// drop is logged, never silent.
@@ -379,7 +393,7 @@ mod tests {
         assert!(!bundle.hooks.has_hooks());
         assert!(
             !bundle.needs_operation(false),
-            "Phase 08 applies a single hook-less wave in one pass"
+            "a single hook-less wave applies in one pass"
         );
         assert!(
             bundle.needs_operation(true),
@@ -460,7 +474,7 @@ mod tests {
         assert!(!BundleWaves::operation_running(Some(&status)));
     }
 
-    /// Finding M-1: a wave with nothing observed is *unobserved*, so the machine re-dispatches the
+    /// A wave with nothing observed is *unobserved*, so the machine re-dispatches the
     /// apply instead of deadlocking on a health read that will never come.
     #[test]
     fn an_unobserved_wave_is_unobserved_not_converging() {
@@ -477,7 +491,7 @@ mod tests {
         assert_eq!(health.expected(), std::slice::from_ref(&migration.key));
     }
 
-    /// Finding M-2: a `Sync` hook keeps its wave open, and a wave is only satisfied when *every*
+    /// A `Sync` hook keeps its wave open, and a wave is only satisfied when *every*
     /// resource and hook is `Healthy`.
     #[test]
     fn a_wave_is_satisfied_only_when_every_resource_and_hook_is_healthy() {
@@ -574,7 +588,7 @@ mod tests {
         );
     }
 
-    /// The trap guard wiring: the wave that carries a CRD is exactly the one that forces a discovery
+    /// Invariant: the wave that carries a CRD is the one that forces a discovery
     /// refresh before the next wave.
     #[test]
     fn the_wave_plan_reports_which_wave_needs_a_discovery_refresh() {
@@ -682,7 +696,7 @@ mod tests {
         }
     }
 
-    /// **Finding H1:** a `Sync` step whose wave vanished from the plan (the commit changed between
+    /// A `Sync` step whose wave vanished from the plan (the commit changed between
     /// requeues) must not reach `StepHealth::wave`, which debug-asserts a non-empty expectation.
     /// The step is judged on an empty expected set, and the machine restarts the operation for the
     /// new revision.
@@ -732,7 +746,7 @@ mod tests {
         );
     }
 
-    /// **Finding M2:** a `Sync` hook only runs inside its wave's `Sync(wave)` step, and the schedule
+    /// A `Sync` hook only runs inside its wave's `Sync(wave)` step, and the schedule
     /// is planned from the *permanent* waves. A `Sync` hook in a wave with no permanent resource
     /// would therefore never run — silently. It is rejected as a terminal manifest error instead.
     #[test]
@@ -785,7 +799,7 @@ mod tests {
         );
     }
 
-    /// **Finding M3:** the resources of a wave the running operation has not dispatched yet are
+    /// The resources of a wave the running operation has not dispatched yet are
     /// *scheduled*, so the pass reports them `Progressing` instead of `Missing`.
     #[test]
     fn resources_of_a_wave_the_operation_has_not_reached_are_scheduled() {
@@ -829,7 +843,7 @@ mod tests {
         assert!(scheduled_keys(&bundle.plan, Some(&succeeded)).is_empty());
     }
 
-    /// **Finding M1:** `/status` is an `etcd` object, so the tracked-hook list is bounded by
+    /// `/status` is an `etcd` object, so the tracked-hook list is bounded by
     /// [`MAX_ACTIVE_HOOKS`] — a pathological bundle must never be able to grow it without limit.
     #[test]
     fn hook_records_are_bounded_by_max_active_hooks() {

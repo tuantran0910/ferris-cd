@@ -1,4 +1,18 @@
-//! Opt-in `ApplicationSet` controller (`T19.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Opt-in `ApplicationSet` controller.
 //!
 //! This is an **independent** loop next to the `Application` controller: it watches
 //! `ApplicationSet` objects in the control-plane namespace, evaluates their generator through
@@ -171,7 +185,7 @@ pub trait ApplicationSetStore: Send + Sync + 'static {
     ///
     /// The patch carries the listed object's identity (`uid`, `resourceVersion`) so it can only ever
     /// hit the object the plan read. The two rejections that guard produces mean **opposite**
-    /// things, so neither may be read as "gone" on its own (findings C-1, H-1):
+    /// things, so neither may be read as "gone" on its own:
     ///
     /// | answer | cause | outcome |
     /// |---|---|---|
@@ -222,7 +236,7 @@ pub trait ApplicationAuthorizer: Send + Sync + 'static {
     ///
     /// The default is the per-`Application` loop above. [`ProjectPolicyAuthorizer`] overrides it
     /// with a per-pass memo so a 200-`Application` fleet reads each distinct `AppProject` once
-    /// (finding M-a) instead of once per generated `Application`.
+    /// once per pass instead of once per generated `Application`.
     fn authorize_all<'a>(
         &'a self,
         applications: &'a [&'a Application],
@@ -339,7 +353,7 @@ impl ApplicationSetReconciler {
         // the `Ready=True` condition are unchanged when nothing was created, updated, pruned, or
         // kept), so skip the write instead of paying an etcd round-trip and a watch fan-out on
         // every requeue. Failure passes (`report.failure.is_some()`) are never elided even when the
-        // same error repeats on the same generation (`T05.3` always-update-status on `Err`).
+        // same error repeats on the same generation (always-update-status on `Err`).
         let unchanged = report.failure.is_none() && appset.status.as_ref() == Some(&status);
         if unchanged {
             tracing::debug!(
@@ -394,9 +408,9 @@ impl ApplicationSetReconciler {
 
         let plan: ReconcilePlan = plan_reconcile(appset, &generation, &existing)?;
 
-        // Every generated Application is authorized before the first write (`T12.1`/`T12.2`). The
+        // Every generated Application is authorized before the first write. The
         // whole plan goes through one call so the authorizer can read each distinct `AppProject`
-        // once per pass rather than once per `Application` (finding M-a).
+        // once per pass rather than once per `Application`.
         let planned: Vec<&Application> = plan
             .applications
             .iter()
@@ -557,7 +571,7 @@ impl KubeApplicationSetStore {
     }
 
     /// Adds or drops this controller's finalizer through one resourceVersion-preconditioned merge
-    /// patch (finding N-2).
+    /// patch.
     ///
     /// `cached` is the watch snapshot the pass was planned from. When it already agrees with the
     /// requested transition nothing is written (and nothing is read). Otherwise the transition is
@@ -686,7 +700,7 @@ fn api_retryable(error: &kube::Error) -> bool {
     )
 }
 
-/// Classifies a failed `AppProject` read (finding N-b).
+/// Classifies a failed `AppProject` read.
 ///
 /// Before this, **every** failure of the authorizer's project read was retryable, so a permanently
 /// rejected read — a `403` from an RBAC rule that does not grant `get appprojects`, a `422` the
@@ -727,15 +741,15 @@ fn delete_outcome(error: &kube::Error) -> Result<(), ApplicationSetControllerErr
 /// `Application` even though `preserveResourcesOnDeletion` said to keep it. Only `ApplicationSet`
 /// references are dropped — and "an `ApplicationSet` reference" means exactly what
 /// [`ferriscd_engine::applicationset::ownership`] means by it: `kind == "ApplicationSet"` **in this
-/// API group** (finding N1). Dropping on `kind` alone would un-own, and hand to garbage collection,
+/// API group**. Dropping on `kind` alone would un-own, and hand to garbage collection,
 /// an object whose owner merely shares the Kind name in another group (`other.example/v1`), which
 /// this controller has no business touching.
 ///
-/// **Finding N-1:** the owner list is computed from a list snapshot, so the patch carries that
+/// The owner list is computed from a list snapshot, so the patch carries that
 /// snapshot's identity. `PatchParams` has no precondition field (kube 5.1), but a patch *body*
 /// whose identity disagrees with the stored object is rejected by the API server before the patch
 /// is applied, which is what stops a name that was deleted and re-created in between from losing
-/// its *own* owner references. The two rejections are different (findings C-1, H-1):
+/// its *own* owner references. The two rejections are different:
 ///
 /// * a stale `resourceVersion` — a routine `/status` write on the child is enough — answers
 ///   `409 Conflict`, and the *same* object is still there;
@@ -754,7 +768,7 @@ fn orphan_patch_body(
         .unwrap_or_default()
         .into_iter()
         .filter(|reference| {
-            // Finding N1: the same predicate `ownership()` uses, so the controller can never drop a
+            // The same predicate `ownership` uses, so the controller can never drop a
             // reference it would not have recognised as its own.
             !(reference.api_version.starts_with(API_GROUP) && reference.kind == "ApplicationSet")
         })
@@ -790,7 +804,7 @@ fn orphan_patch_body(
 /// What one orphan patch attempt established, **before** the live read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OrphanPatch {
-    /// The patch was applied, or the generated `Application` was already gone (`404`, finding M7):
+    /// The patch was applied, or the generated `Application` was already gone (`404`):
     /// the listed object no longer references this `ApplicationSet`, which is the end state wanted.
     Done,
     /// The API server rejected the patch because the body's identity is not the stored object's — a
@@ -804,7 +818,7 @@ enum OrphanPatch {
 ///
 /// Only `404` is decidable here: the generated `Application` is gone, so nothing is left to un-own.
 ///
-/// A `409`/`422` is **not** "gone" (findings C-1, H-1): `409` is the ordinary stale-`resourceVersion`
+/// A `409`/`422` is **not** "gone": `409` is the ordinary stale-`resourceVersion`
 /// answer to a *routine* `/status` write on the child, and treating it as gone released the
 /// `ApplicationSet` finalizer while the children still carried their `ownerReference` — after which
 /// Kubernetes garbage collection deleted the whole fleet. The live object decides, so a conflict is
@@ -832,7 +846,7 @@ fn is_orphan_conflict(code: u16) -> bool {
 
 /// Classifies a failed `/status` patch.
 ///
-/// **Finding N-d:** the deletion pass releases the finalizer and then patches `/status` one last
+/// **D:** the deletion pass releases the finalizer and then patches `/status` one last
 /// time, so the `ApplicationSet` is usually gone by then and the write answers `404`. That is the
 /// expected end state — the status it would have recorded is about an object that no longer exists —
 /// so it is success, not the failure the warn-level "failed to patch ApplicationSet /status" log
@@ -857,7 +871,7 @@ enum FinalizerOp {
 /// The `metadata`-only merge patch for one finalizer transition, or `None` when there is nothing to
 /// do.
 ///
-/// **Finding N-2:** the patch is computed from a *live* read and carries that read's
+/// The patch is computed from a *live* read and carries that read's
 /// `resourceVersion`, so the API server applies it only if the object is still the one the list was
 /// computed against (`409` otherwise — see `Store.Update`'s optimistic-lock check). A merge patch
 /// has to state the whole `finalizers` array, so without the precondition a snapshot taken before
@@ -1025,7 +1039,7 @@ impl ApplicationSetStore for KubeApplicationSetStore {
     }
 }
 
-/// [`ClusterParamSource`] over the `T18.1` cluster registry.
+/// [`ClusterParamSource`] over the cluster registry.
 ///
 /// `ClusterManager::registrations()` is the lifecycle-tracked, sorted snapshot the registry already
 /// maintains (labels are recorded from the registration `Secret` when it is seeded); this adapter
@@ -1160,7 +1174,7 @@ impl ProjectPolicyAuthorizer {
     /// Authorizes one `Application`, reading its `AppProject` from `cache` and only from the API
     /// server on a miss.
     ///
-    /// **Finding M-a:** the cache is keyed by `project` and lives exactly one pass, so a fleet of
+    /// **A:** the cache is keyed by `project` and lives exactly one pass, so a fleet of
     /// 200 `Application`s that share a project performs **one** `AppProject` GET — the read count no
     /// longer scales with the fan-out.
     async fn check(
@@ -1353,7 +1367,7 @@ struct Tracked {
 }
 
 // ---------------------------------------------------------------------------
-// External triggers (finding M3)
+// External triggers
 // ---------------------------------------------------------------------------
 
 /// An external change that makes the affected tracked pass due immediately.
@@ -1364,13 +1378,13 @@ struct Tracked {
 /// `Application` waits as long to converge — the fleet is then only as fresh as the slowest timer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TriggerEvent {
-    /// A cluster registration was added, rebuilt, or removed (`T18.1` lifecycle broadcast).
+    /// A cluster registration was added, rebuilt, or removed (lifecycle broadcast).
     Cluster(ClusterLifecycleEvent),
     /// A `ferriscd.io/applicationset`-labelled `Application` was created, changed, or deleted, so the
     /// generated fleet may no longer match what this controller wrote.
     GeneratedApplication {
         /// The `ferriscd.io/applicationset` value: only that `ApplicationSet` is forced due, so one
-        /// drifting child does not re-evaluate a 200-`ApplicationSet` fleet (finding M-b).
+        /// drifting child does not re-evaluate a 200-`ApplicationSet` fleet.
         ///
         /// `None` means the event names no single owner (a completed re-list, or an object whose
         /// label was removed by hand): every tracked `ApplicationSet` is due.
@@ -1474,7 +1488,7 @@ impl ApplicationSetTrigger for ClusterApplicationSetTrigger {
     }
 }
 
-/// Turns the `T18.1` lifecycle broadcast into triggers.
+/// Turns the lifecycle broadcast into triggers.
 ///
 /// A lagged subscriber is a supported outcome of the bounded channel, not an error: the registry is
 /// authoritative, so dropped events collapse into one [`TriggerEvent::Lagged`] ("re-read
@@ -1551,7 +1565,7 @@ fn classify_application_event(
 }
 
 /// The trigger one labelled `Application` produces: it names its `ApplicationSet` through
-/// [`APPLICATIONSET_LABEL`] (finding M-b), or names none when the label is absent.
+/// [`APPLICATIONSET_LABEL`], or names none when the label is absent.
 fn triggered_by(application: &Application) -> TriggerEvent {
     TriggerEvent::GeneratedApplication {
         applicationset: application.labels().get(APPLICATIONSET_LABEL).cloned(),
@@ -1577,7 +1591,7 @@ fn force_due(tracked: &mut BTreeMap<String, Tracked>, now: tokio::time::Instant)
     names
 }
 
-/// Marks **one** tracked pass due right now — the selective form of [`force_due`] (finding M-b).
+/// Marks **one** tracked pass due right now — the selective form of [`force_due`] (b).
 fn force_due_named(
     tracked: &mut BTreeMap<String, Tracked>,
     now: tokio::time::Instant,
@@ -1594,7 +1608,7 @@ fn force_due_named(
     }
 }
 
-/// Folds `first` and every trigger that is **already ready** into one due-set (finding M-2).
+/// Folds `first` and every trigger that is **already ready** into one due-set.
 ///
 /// `select!` hands the loop one trigger at a time, but a fan-out change arrives as a burst: a
 /// cluster registration makes up to 200 `ApplicationSet`s due, a re-list delivers one event per
@@ -1614,7 +1628,7 @@ fn drain_due(
     let mut next = Some(first);
     while let Some(trigger) = next {
         let now = tokio::time::Instant::now();
-        // Finding M-b: a generated `Application` names its own `ApplicationSet`, so only that pass
+        // b: a generated `Application` names its own `ApplicationSet`, so only that pass
         // is forced. A cluster registration, a dropped-event resync, or a re-list names nobody and
         // therefore forces everything.
         let names = match trigger.owner() {
@@ -1632,7 +1646,7 @@ fn drain_due(
 ///
 /// The CRD's own default comes from `DEFAULT_APPLICATIONSET_REQUEUE_AFTER_SECONDS`; the loop's
 /// constant is the same value and is asserted equal to it in the tests, so the fallback and the
-/// schema default cannot drift apart (finding N-3).
+/// schema default cannot drift apart.
 fn requeue_interval(appset: &ApplicationSet) -> Duration {
     match appset.spec.requeue_after_seconds {
         0 => DEFAULT_APPLICATIONSET_INTERVAL,
@@ -1672,7 +1686,7 @@ impl ApplicationSetController {
         }
     }
 
-    /// Reacts to external changes (`T18.1` cluster lifecycle, generated `Application` drift) instead
+    /// Reacts to external changes (cluster lifecycle, generated `Application` drift) instead
     /// of only to the periodic requeue.
     #[must_use]
     pub fn with_triggers(mut self, triggers: Arc<dyn ApplicationSetTrigger>) -> Self {
@@ -1735,7 +1749,7 @@ impl ApplicationSetController {
                 trigger = triggers.next() => {
                     match trigger {
                         Some(trigger) => {
-                            // Finding M-2: one fan-out change arrives as a burst of ready triggers,
+                            // One fan-out change arrives as a burst of ready triggers,
                             // so everything that is already buffered is folded into one due-set
                             // before the first pass. N back-to-back passes over the same unchanged
                             // inputs cost N generator evaluations per ApplicationSet for nothing.
@@ -1846,7 +1860,7 @@ impl ApplicationSetController {
                 unchanged = report.skipped,
                 pruned = report.pruned,
                 kept = report.kept,
-                // Finding N-a: the deletion pass reports `orphaned`/`deleted` and nothing else, so
+                // The deletion pass reports `orphaned`/`deleted` and nothing else, so
                 // omitting them made a successful `ApplicationSet` deletion look like a pass that
                 // generated nothing at all — the one outcome an operator most needs to see.
                 orphaned = report.orphaned,
@@ -2129,7 +2143,7 @@ mod tests {
         appset.metadata.namespace = Some("ferriscd-system".to_owned());
         appset.metadata.uid = Some("uid-payments-fleet".to_owned());
         // A stored object always has a resourceVersion, and the finalizer patch uses it as the
-        // optimistic-concurrency precondition (finding N-2), so the fixture has one too.
+        // optimistic-concurrency precondition, so the fixture has one too.
         appset.metadata.resource_version = Some("1000".to_owned());
         appset.metadata.generation = Some(3);
         appset
@@ -2168,8 +2182,8 @@ template:
         // precondition, so the fixture must have one too (a missing uid would silently disable it).
         application.metadata.uid = Some(format!("uid-{name}"));
         // A real generated `Application` carries the server-assigned `resourceVersion` the orphan
-        // patch uses as its concurrency guard (finding N-1) and the label the trigger reads to pick
-        // the owning `ApplicationSet` (finding M-b).
+        // patch uses as its concurrency guard and the label the trigger reads to pick
+        // the owning `ApplicationSet`.
         application.metadata.resource_version = Some(format!("rv-{name}"));
         application.metadata.labels = Some(BTreeMap::from([(
             APPLICATIONSET_LABEL.to_owned(),
@@ -2830,7 +2844,7 @@ spec:
         }
     }
 
-    /// **Finding N-b:** the authorizer used to map **every** `AppProject` read failure to retryable,
+    /// **B:** the authorizer used to map **every** `AppProject` read failure to retryable,
     /// so an `ApplicationSet` whose controller `ServiceAccount` lacks `get appprojects` retried a
     /// permanently forbidden read forever (`ApiError`, retryable, no end) instead of reporting the
     /// RBAC misconfiguration once. Permanent rejections are terminal; a rolling API server is not.
@@ -3034,7 +3048,7 @@ template:
     }
 
     // -----------------------------------------------------------------
-    // External triggers (finding M3)
+    // External triggers
     // -----------------------------------------------------------------
 
     fn tracked(appsets: &[ApplicationSet], next_due_in: Duration) -> BTreeMap<String, Tracked> {
@@ -3053,7 +3067,7 @@ template:
             .collect()
     }
 
-    /// **Finding M3:** a cluster registration change must not wait for the 180 s requeue (or the
+    /// A cluster registration change must not wait for the 180 s requeue (or the
     /// 600 s re-list). The pass is due *immediately* after an injected event, with no sleep in the
     /// test: `force_due`/`due_names` are the loop's scheduling decision, computed against a
     /// `tokio::time::Instant` the test owns.
@@ -3085,7 +3099,7 @@ template:
         );
     }
 
-    /// The injected event reaches the loop through the *real* stream adapter: a `T18.1` lifecycle
+    /// The injected event reaches the loop through the *real* stream adapter: a lifecycle
     /// event sent on the broadcast channel comes out as one trigger, and a lagged subscriber
     /// collapses the dropped events into a single "re-read everything" trigger. No sleeps: the
     /// values are already buffered when the stream is polled.
@@ -3150,7 +3164,7 @@ template:
         let mut application = owned_application("api-dev", &appset);
         application.metadata.generation = Some(1);
         let mut tracker = crate::predicate::PredicateTracker::new();
-        // Finding M-b: the trigger names the owning `ApplicationSet`, so only that pass is forced.
+        // b: the trigger names the owning `ApplicationSet`, so only that pass is forced.
         let owned = || TriggerEvent::GeneratedApplication {
             applicationset: Some("payments-fleet".to_owned()),
         };
@@ -3227,7 +3241,7 @@ template:
         );
     }
 
-    /// **Finding M-b:** one generated `Application` drifting forces **only** its own `ApplicationSet`
+    /// **B:** one generated `Application` drifting forces **only** its own `ApplicationSet`
     /// due; a cluster event or a dropped-event resync still forces everything.
     #[tokio::test]
     async fn a_generated_application_trigger_forces_only_its_own_applicationset() {
@@ -3278,7 +3292,7 @@ template:
         }
     }
 
-    /// **Finding M-2:** one fan-out change arrives as a *burst* of ready triggers (a cluster
+    /// One fan-out change arrives as a *burst* of ready triggers (a cluster
     /// registration re-triggering every `ApplicationSet`, a re-list delivering one event per child, a
     /// `Lagged` collapse). The burst is folded into one due-set, so it costs one pass per affected
     /// `ApplicationSet` instead of one pass per event — each of which would re-run the same unchanged
@@ -3341,7 +3355,7 @@ template:
         );
     }
 
-    /// **Finding M2:** the burst above starts with a cluster event, which forces *everything*, so its
+    /// The burst above starts with a cluster event, which forces *everything*, so its
     /// due-set is the same one a "force everything regardless of the event" mutant would produce and
     /// the per-event ownership decision is never actually discriminated. This burst contains no
     /// name-less event at all: every trigger names one owner, one of them is not tracked, and a third
@@ -3535,7 +3549,7 @@ template:
     }
 
     // -----------------------------------------------------------------
-    // Delete / orphan API classification (findings M5, M7)
+    // Delete / orphan API classification
     // -----------------------------------------------------------------
 
     /// A scripted API-server status error. Only `code` is classified, so the rest is minimal.
@@ -3553,10 +3567,10 @@ template:
         )
     }
 
-    /// **Finding M5:** a `409` from a delete is the `Preconditions.uid` check firing (the name now
+    /// A `409` from a delete is the `Preconditions.uid` check firing (the name now
     /// belongs to a different object), and a `404` means it is already gone: both satisfy "the object
-    /// the plan read is gone". **Finding M7:** the same `404` on the orphan patch is not a failure.
-    /// **Findings C-1/H-1:** the orphan patch's identity guard answers `409` (stale
+    /// the plan read is gone". **Idempotency:** the same `404` on the orphan patch is not a failure.
+    /// The orphan patch's identity guard answers `409` (stale
     /// `resourceVersion`) or `422` (immutable `uid`), and *neither* is decidable here — both are
     /// handed to the live read, because reading either as "gone" released the finalizer on a child
     /// that still referenced the `ApplicationSet` (the fleet-wipe outcome).
@@ -3615,7 +3629,7 @@ template:
             "an upsert conflict stays terminal"
         );
         assert!(api_error(&api_status(500)).is_retryable());
-        // Finding N-d: the status write the deletion pass issues after releasing the finalizer
+        // d: the status write the deletion pass issues after releasing the finalizer
         // answers `404` on the object it just removed; that is the end state, not a failure.
         assert!(
             status_outcome(&api_status(404)).is_ok(),
@@ -3634,7 +3648,7 @@ template:
         );
     }
 
-    /// **Finding N-1:** the orphan patch is computed from a list snapshot, so it must carry that
+    /// The orphan patch is computed from a list snapshot, so it must carry that
     /// snapshot's identity — otherwise a name that was deleted and re-created in between would lose
     /// the *new* object's owner references.
     #[test]
@@ -3674,7 +3688,7 @@ template:
                 controller: None,
                 block_owner_deletion: None,
             },
-            // Finding N1: the *same Kind name* in another API group is a different owner entirely.
+            // The *same Kind name* in another API group is a different owner entirely.
             // Dropping on `kind` alone would strip it and hand that operator's Application to
             // garbage collection, so this reference must survive the patch untouched.
             k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference {
@@ -3710,7 +3724,7 @@ template:
         assert!(body["metadata"].get("resourceVersion").is_none());
     }
 
-    /// **Finding N-2:** a finalizer patch must never drop a finalizer another manager owns. The patch
+    /// A finalizer patch must never drop a finalizer another manager owns. The patch
     /// is computed from a live read and carries that read's `resourceVersion`, so the array it states
     /// is the array the API server has (or the write is rejected with `409` and retried).
     #[test]
@@ -3780,7 +3794,7 @@ template:
     }
 
     // -----------------------------------------------------------------
-    // The orphan patch against a scripted API server (findings C-1, H-1, N-d)
+    // The orphan patch against a scripted API server
     // -----------------------------------------------------------------
     //
     // `orphan_outcome` used to be the whole story, so the *consequences* of reading a `409` as
@@ -4020,7 +4034,7 @@ template:
         )
     }
 
-    /// **Findings C-1/H-1:** a `409` from the orphan patch is what a *routine* `/status` write on the
+    /// A `409` from the orphan patch is what a *routine* `/status` write on the
     /// child produces — the listed `resourceVersion` is one write stale — so it does **not** mean the
     /// `Application` is gone. The object is still there: the patch is recomputed from a live read
     /// (identity from that read) and retried, and only then is the finalizer released.
@@ -4071,7 +4085,7 @@ template:
         );
     }
 
-    /// **Finding M1:** the identity guard's two sides can both be present-but-unequal, and the listed
+    /// The identity guard's two sides can both be present-but-unequal, and the listed
     /// side can also be *absent* — a list snapshot whose `metadata.uid` is `None` while the live
     /// object has one. `None != Some(..)` is **not** evidence of a re-creation: nothing was compared
     /// that could prove one, so the safe branch is the retry. Reading it as "gone" would release the
@@ -4125,7 +4139,7 @@ template:
         );
     }
 
-    /// **Findings C-1/H-1:** a conflict that survives the retry is a **retryable failure**, never
+    /// A conflict that survives the retry is a **retryable failure**, never
     /// "gone". The pass must not count the child as orphaned and must not release the
     /// `ApplicationSet` finalizer while the child still references it — releasing it hands the whole
     /// fleet to Kubernetes garbage collection.
@@ -4169,7 +4183,7 @@ template:
         );
     }
 
-    /// **Findings C-1/H-1:** `422` is the other half of the identity guard — `metadata.uid` is
+    /// `422` is the other half of the identity guard — `metadata.uid` is
     /// immutable, so it means the name was deleted and re-created. The listed object **is** gone, the
     /// new one keeps its own owner references, and the `ApplicationSet` may finish deleting.
     #[tokio::test]
@@ -4283,7 +4297,7 @@ template:
     }
 
     /// Two consecutive identical failures on the same `ApplicationSet` generation must still patch
-    /// `/status` on both passes (`T05.3` always-update-status on `Err`): elision applies only to
+    /// `/status` on both passes (always-update-status on `Err`): elision applies only to
     /// successful steady-state passes.
     #[tokio::test]
     async fn repeated_failures_always_patch_applicationset_status() {
@@ -4315,7 +4329,7 @@ template:
         );
     }
 
-    /// **Finding N-d:** the deletion pass releases the finalizer and then patches `/status` one last
+    /// **D:** the deletion pass releases the finalizer and then patches `/status` one last
     /// time, so the object is usually gone and the write answers `404`. That is the end state, not a
     /// failure — the store reports success, so the pass never logs the "failed to patch
     /// ApplicationSet /status" warning it used to log on every successful deletion.
@@ -4361,7 +4375,7 @@ template:
     }
 
     // -----------------------------------------------------------------
-    // Read count and interval (findings M-a, N-3)
+    // Read count and interval
     // -----------------------------------------------------------------
 
     /// A `ProjectSource` that counts its reads, so the pass's API traffic is observable.
@@ -4384,7 +4398,7 @@ template:
         }
     }
 
-    /// **Finding M-a:** a 200-`Application` plan authorizes every one of them from a single
+    /// **A:** a 200-`Application` plan authorizes every one of them from a single
     /// `AppProject` read. Before the memo, the pass performed 200 identical GETs.
     #[tokio::test]
     async fn a_two_hundred_application_plan_performs_one_project_get() {
@@ -4473,7 +4487,7 @@ spec:
         );
     }
 
-    /// **Finding N-3:** the loop's fallback interval and the CRD's schema default are the same value,
+    /// The loop's fallback interval and the CRD's schema default are the same value,
     /// and the fallback is actually used in production.
     #[test]
     fn the_default_interval_matches_the_crd_default_and_is_the_fallback() {

@@ -1,6 +1,20 @@
-//! `ferriscd project list` and `ferriscd cluster list` (`T14.5`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd project list` and `ferriscd cluster list`.
 //!
-//! Both are read-only views of what the server already filters per caller (`T14.4`): a project the
+//! Both are read-only views of what the server already filters per caller: a project the
 //! token has no grant on is absent, and a cluster is just a name — so neither command needs any
 //! authorization logic of its own.
 
@@ -65,7 +79,7 @@ pub enum ClusterCommand {
 ///
 /// Any client or serialization failure.
 pub async fn run_project(args: ProjectArgs) -> Result<u8> {
-    // `T19.2`: the stored credential is read on the blocking pool, not on an executor thread.
+    // The stored credential is read on the blocking pool, not on an executor thread.
     let client = Client::connect_async(
         args.connection.server_url.as_deref(),
         args.connection.token.as_deref(),
@@ -82,7 +96,7 @@ pub async fn run_project(args: ProjectArgs) -> Result<u8> {
 ///
 /// Any client or serialization failure.
 pub async fn run_cluster(args: ClusterArgs) -> Result<u8> {
-    // `T19.2`: the stored credential is read on the blocking pool, not on an executor thread.
+    // The stored credential is read on the blocking pool, not on an executor thread.
     let client = Client::connect_async(
         args.connection.server_url.as_deref(),
         args.connection.token.as_deref(),
@@ -123,7 +137,7 @@ async fn list_projects(client: &Client, args: ListArgs) -> Result<u8> {
                     } else {
                         project.source_repos.join(", ")
                     },
-                    // `T17.4`: deployment-governance windows, with the state each one is in *now*
+                    // Deployment-governance windows, with the state each one is in *now*
                     // (`GET /api/v1/projects` evaluates them server-side, so the table and the
                     // controller's gate cannot disagree).
                     sync_windows_cell(&project.sync_windows),
@@ -138,7 +152,7 @@ async fn list_projects(client: &Client, args: ListArgs) -> Result<u8> {
     Ok(EXIT_OK)
 }
 
-/// One table cell summarising a project's `spec.syncWindows` (`T17.4`).
+/// One table cell summarising a project's `spec.syncWindows`.
 ///
 /// A window is a *time* policy, so the cell says what it does **and** what it is doing right now:
 /// `<kind> <schedule> <timeZone> active until <ts>` / `next <ts>`. An unparseable entry is reported

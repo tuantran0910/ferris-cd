@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The engine-side diff model: statuses, field changes, conflicts, and the summary the sync
 //! decision gate consumes.
 //!
@@ -107,7 +121,7 @@ impl FieldChange {
     }
 }
 
-/// One Server-Side Apply field-ownership conflict (finding H6).
+/// One Server-Side Apply field-ownership conflict.
 ///
 /// Kubernetes answers a conflicting `Patch::Apply` with `409 Conflict` and a `Status` whose
 /// `details.causes` name the field manager that owns the disputed field. Reporting that
@@ -187,12 +201,12 @@ pub enum DiffStatus {
     /// At least one field differs, or the dry-run reported field-ownership conflicts.
     OutOfSync,
     /// The object does not exist yet, or its dry-run was deliberately skipped because its
-    /// `CustomResourceDefinition`/`Namespace` does not exist yet (finding C3).
+    /// `CustomResourceDefinition`/`Namespace` does not exist yet.
     Missing,
     /// Tracked in `status.inventory` but no longer present in Git.
     Orphaned,
     /// The live object belongs to a different `Application` (`ferriscd.io/tracking-id`);
-    /// it must never be modified or pruned (trap T10).
+    /// it must never be modified or pruned.
     OwnershipConflict {
         /// The foreign `tracking-id` exactly as recorded on the live object.
         owner: String,
@@ -281,7 +295,7 @@ impl fmt::Display for DiffStatus {
 /// Fields are private and the only constructor that accepts raw payloads is
 /// [`ResourceDiff::compare`](crate::diff::ResourceDiff::compare), which redacts `Secret`
 /// values and strips volatile metadata before any change is recorded. That is the enforcement
-/// point for trap T4: no `ResourceDiff` — and therefore no diff preview, log line, or API
+/// point for Secret redaction: no `ResourceDiff` — and therefore no diff preview, log line, or API
 /// response — can carry a raw secret value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResourceDiff {
@@ -322,7 +336,7 @@ impl ResourceDiff {
         Self::assemble(key, DiffStatus::Orphaned, Vec::new(), Vec::new(), false)
     }
 
-    /// A resource whose live object belongs to another `Application` (trap T10).
+    /// A resource whose live object belongs to another `Application`.
     #[must_use]
     pub fn ownership_conflict(key: ResourceKey, owner: impl Into<String>) -> Self {
         Self::assemble(
@@ -336,7 +350,7 @@ impl ResourceDiff {
         )
     }
 
-    /// A resource whose SSA dry-run failed with `409 Conflict` (finding H6).
+    /// A resource whose SSA dry-run failed with `409 Conflict`.
     ///
     /// Such a resource is [`DiffStatus::OutOfSync`]: the payload differs, and the difference is
     /// exactly what the API server refused to apply. The conflicts carry the manager names so
@@ -427,7 +441,7 @@ impl Serialize for ResourceDiff {
 
 /// Aggregate counts over a whole diff pass, consumed by the sync decision gate.
 ///
-/// Counts only: `Application.status` must stay small (trap T9), so the summary that gets
+/// Counts only: `Application.status` must stay small, so the summary that gets
 /// persisted/reported is a handful of integers, never per-resource payloads.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -606,7 +620,7 @@ mod tests {
         );
     }
 
-    /// Finding M4: an ownership conflict is a *terminal* classification, not drift.
+    /// An ownership conflict is a *terminal* classification, not drift.
     ///
     /// Counting it as drift made `selfHeal: true` execute on every reconcile — an apply that can
     /// never succeed because another `Application` owns the object. It still has to be reported.

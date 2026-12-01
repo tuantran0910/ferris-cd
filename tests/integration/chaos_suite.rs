@@ -1,4 +1,18 @@
-//! Phase 15 (`T15.4`) Chaos Test Suite — Hermetic Deterministic & Live `kind` Scenarios.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Chaos Test Suite — Hermetic Deterministic & Live `kind` Scenarios.
 //!
 //! Proves FerrisCD holds its safety invariants when infrastructure fails mid-operation:
 //!
@@ -14,7 +28,7 @@
 //!    * Live `kind` (`#[ignore]`): spawns a real `ferriscd controller` child process, sends
 //!      `SIGKILL` mid-multi-wave sync, restarts a fresh process, and verifies clean convergence.
 //!
-//! 2. **Sustained Git outage & renderer failure while healthy (`prune: true`) — Trap Guard `T15.4`:**
+//! 2. **Sustained Git outage & renderer failure while healthy (`prune: true`) — Safety Invariant:**
 //!    * Hermetic: converges a 5-resource `Application` (`prune: true`) to `Synced` + `Healthy`,
 //!      injects 6 consecutive retryable Git fetch failures (`Network`, `Timeout`, `503`, `502`,
 //!      `429`, `Network`), verifies `Ready=False` on `/status`, verifies exponential backoff and
@@ -283,7 +297,7 @@ impl ChaosCluster {
             .push_back(err);
     }
 
-    /// Marks a `Deployment` as completely rolled out and ready (`Healthy` per Phase 09 rules).
+    /// Marks a `Deployment` as completely rolled out and ready (`Healthy`).
     fn make_deployment_ready(&self, namespace: &str, name: &str, replicas: i32) {
         let key = format!("apps/Deployment/{namespace}/{name}");
         let mut objects = self.objects.lock().expect("objects mutex");
@@ -1222,7 +1236,7 @@ async fn chaos_hermetic_sigkill_mid_partial_apply_preserves_inventory_and_prunes
 }
 
 // ===========================================================================
-// Scenario 2 (Hermetic): Sustained Git Outage & Renderer Failure (Trap Guard T15.4)
+// Scenario 2 (Hermetic): Sustained Git Outage & Renderer Failure
 // ===========================================================================
 
 #[tokio::test]
@@ -1341,10 +1355,10 @@ async fn chaos_hermetic_git_outage_never_prunes_and_recovers_automatically() {
 
         let st = cluster.status().expect("status patched on Git outage");
         assert_ready_status(&st, ConditionStatus::False, "during Git outage");
-        // TRAP GUARD T15.4: ZERO resources may EVER be pruned during Git outage!
+        // safety guard: ZERO resources may EVER be pruned during Git outage!
         assert!(
             cluster.delete_calls().is_empty(),
-            "TRAP GUARD T15.4 VIOLATION: delete called during Git outage on attempt {attempt}: {:?}",
+            "INVARIANT VIOLATION: delete called during Git outage on attempt {attempt}: {:?}",
             cluster.delete_calls()
         );
         assert_eq!(
@@ -1366,7 +1380,7 @@ async fn chaos_hermetic_git_outage_never_prunes_and_recovers_automatically() {
         );
     }
 
-    // Event deduplication check (T15.2 + T15.4): 6 consecutive SyncFailed passes within 90s must
+    // Event deduplication check: 6 consecutive SyncFailed passes within 90s must
     // produce exactly ONE `Warning SyncFailed` event, not 6 etcd writes!
     let warning_events: Vec<_> = controller
         .published_events
@@ -1531,10 +1545,10 @@ async fn chaos_hermetic_renderer_failure_never_prunes_live_workloads() {
 
     let failed_status = cluster.status().expect("status patched on render failure");
     assert_ready_status(&failed_status, ConditionStatus::False, "render failure");
-    // TRAP GUARD T15.4: ZERO resources may be pruned when rendering fails!
+    // safety guard: ZERO resources may be pruned when rendering fails!
     assert!(
         cluster.delete_calls().is_empty(),
-        "TRAP GUARD T15.4 VIOLATION: delete called on renderer failure: {:?}",
+        "INVARIANT VIOLATION: delete called on renderer failure: {:?}",
         cluster.delete_calls()
     );
     assert_eq!(
@@ -1587,7 +1601,7 @@ async fn chaos_hermetic_renderer_failure_never_prunes_live_workloads() {
 
 #[tokio::test]
 async fn chaos_hermetic_empty_render_over_nonempty_inventory_refuses_mass_prune() {
-    // Defense-in-depth for Trap Guard T15.4: even if a broken template or wrong path yields 0
+    // Defense-in-depth for safety guard: even if a broken template or wrong path yields 0
     // manifests without a YAML parse error, FerrisCD must refuse to wipe a non-empty inventory
     // unless `FERRISCD_ALLOW_EMPTY_DESIRED` is explicitly enabled.
     let git = Arc::new(FakeGitClient::with_config(
@@ -2228,22 +2242,22 @@ async fn live_kind_chaos_git_outage_never_prunes_and_recovers() {
             assert_eq!(
                 live_object_uid("configmap", "outage-a", target_ns).as_deref(),
                 Some(expected_uid_a.as_str()),
-                "TRAP GUARD T15.4: outage-a was pruned or recreated during Git outage"
+                "outage-a was pruned or recreated during Git outage"
             );
             assert_eq!(
                 live_object_uid("configmap", "outage-b", target_ns).as_deref(),
                 Some(expected_uid_b.as_str()),
-                "TRAP GUARD T15.4: outage-b was pruned or recreated during Git outage"
+                "outage-b was pruned or recreated during Git outage"
             );
             assert_eq!(
                 live_object_uid("deployment", "outage-web", target_ns).as_deref(),
                 Some(expected_uid_web.as_str()),
-                "TRAP GUARD T15.4: outage-web was pruned or recreated during Git outage"
+                "outage-web was pruned or recreated during Git outage"
             );
             assert_eq!(
                 app_inventory_key_set(app_name),
                 expected_inv,
-                "TRAP GUARD T15.4: status.inventory changed during Git outage"
+                "status.inventory changed during Git outage"
             );
         })
         .await

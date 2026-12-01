@@ -1,11 +1,25 @@
-//! `ApplicationSet` custom resource: declarative fleet generation of `Application`s (`T19.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ApplicationSet` custom resource: declarative fleet generation of `Application`s.
 //!
 //! The type is **additive**: `Application` stays a single-source, single-destination primitive,
 //! and an `ApplicationSet` is only a template plus one generator that produces the parameter sets
 //! rendering it. Every generated `Application` is an ordinary `Application` in the
 //! `ApplicationSet`'s own namespace, so it passes through the exact same `ApplicationScope`,
 //! `AppProjectPolicy`, and impersonation checks as a hand-authored one (design
-//! `docs/design/post-v1-backlog.md` §5.1).
+//! Declarative `ApplicationSet` CRD (`ferriscd.io/v1alpha1`).
 //!
 //! Two decisions are encoded in the types rather than left to the controller:
 //!
@@ -16,7 +30,7 @@
 //! * **Safe fan-out.** [`MAX_GENERATED_APPLICATIONS`] is the absolute ceiling, and
 //!   `spec.maxGeneratedApplications` may only *lower* the effective cap.
 //! * **Non-destructive deletion default.** [`ApplicationSetSyncPolicy::preserve_resources_on_deletion`]
-//!   defaults to `true` (mirroring the `Application` finding C5 posture), and pruning of
+//!   defaults to `true` (mirroring the `Application` posture), and pruning of
 //!   no-longer-generated `Application`s is opt-in (`prune: false` by default).
 
 use std::collections::BTreeMap;
@@ -294,7 +308,7 @@ fn default_true() -> bool {
 /// `ApplicationSet` `/status` subresource.
 ///
 /// Kept as small as `Application.status`: the generation count plus standard conditions, never the
-/// generated objects themselves (trap T9).
+/// generated objects themselves.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplicationSetStatus {

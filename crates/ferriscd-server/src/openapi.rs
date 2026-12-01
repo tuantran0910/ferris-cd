@@ -1,13 +1,27 @@
-//! The OpenAPI 3.1 contract (`T14.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The OpenAPI 3.1 contract.
 //!
 //! One document serves three consumers, and they must never drift:
 //!
 //! * `GET /api/v1/openapi.json` — the running server's contract,
 //! * `docs/api/openapi.json` — the committed artifact `ferriscd server openapi` writes (a test in
 //!   this crate fails when the two differ, exactly like the CRD drift check), and
-//! * `apps/ferriscd-web/src/api/schema.d.ts` — the TypeScript types generated from it (`T16.1`).
+//! * `apps/ferriscd-web/src/api/schema.d.ts` — the TypeScript types generated from it.
 //!
-//! The security scheme is declared even though authentication lands in `T14.3`: the operation
+//! The security scheme is declared upfront so every protected operation
 //! contract (which routes require a bearer token) is part of the API shape, and the router already
 //! reads it from [`crate::auth::AuthPolicy`] with the protected/webhook/probe split in place.
 
@@ -101,7 +115,7 @@ use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
 )]
 pub struct ApiDoc;
 
-/// Declares the bearer scheme every protected route documents (`T14.3`).
+/// Declares the bearer scheme every protected route documents.
 struct BearerAuth;
 
 impl utoipa::Modify for BearerAuth {
@@ -127,7 +141,7 @@ pub fn document() -> utoipa::openapi::OpenApi {
 /// Only a serialization failure. It is returned rather than swallowed: a handler that answered
 /// `200 null` because the document could not be serialized would hand the UI (and the TypeScript
 /// codegen) an empty contract that looks valid, which is worse than a loud `502`
-/// (finding `P14-M3`).
+/// .
 pub fn document_value() -> Result<serde_json::Value, serde_json::Error> {
     serde_json::to_value(document())
 }
@@ -246,7 +260,7 @@ mod tests {
                 "{protected} must document the bearer requirement"
             );
         }
-        // `T19.1`: the sign-in discovery endpoint is part of the *public* contract — a client needs it
+        // The sign-in discovery endpoint is part of the *public* contract — a client needs it
         // before it has a credential — so it must never grow a security requirement.
         for public in ["/healthz", "/readyz", "/api/v1/auth/config"] {
             let operation = paths[public]

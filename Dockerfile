@@ -1,8 +1,22 @@
 # syntax=docker/dockerfile:1.7
 
+# Copyright 2026 FerrisCD Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 # =============================================================================
 # FerrisCD Control Plane (Controller + REST API Server + CLI)
-# Hardened minimal multi-stage container image (ADR-005, Finding C6, T16.5):
+# Hardened minimal multi-stage container image:
 #   - Minimal Debian-slim runtime with ONLY ca-certificates + openssh-client
 #     so `gix` supports both HTTPS and SSH Git transports cleanly.
 #   - Pinned, SHA-256 verified Helm (v4.x) and Kustomize (v5.x) binaries.
@@ -14,7 +28,7 @@
 ARG RUST_IMAGE=rust:1.100-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126
 ARG DEBIAN_IMAGE=debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 
-# Optional Cargo features for the shipped binary (`T20.2`).
+# Optional Cargo features for the shipped binary.
 #
 # Empty by default: the released image carries the built-in CEL policy engine and nothing else. A
 # site that wants the embedded OPA/Rego engine builds its own image with
@@ -190,7 +204,7 @@ ENV PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
 USER 65532:65532
 WORKDIR /tmp
 
-# Verify UID 65532 passwd resolution (Finding C6) and every required runtime binary on PATH
+# Verify UID 65532 passwd resolution and every required runtime binary on PATH
 RUN id -un | grep -qx ferriscd \
     && getent passwd 65532 \
     && ssh -V \

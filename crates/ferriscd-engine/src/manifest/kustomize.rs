@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Kustomize v5 renderer with a remote-base SSRF guard and a path jail.
 //!
 //! # Why the guard exists
@@ -7,7 +21,7 @@
 //! `bases: [git::...]`, or `components: [github.com/org/repo//x]`: those are fetched over the
 //! network by kustomize itself. A malicious repository could therefore use the renderer as an
 //! SSRF proxy (cloud metadata, in-cluster services, or a private Git host that `AppProject`
-//! credentials never authorized). See Finding C7.
+//! credentials never authorized). See.
 //!
 //! `guard_kustomization_tree` therefore reads the kustomization graph **before** any subprocess
 //! runs and rejects:
@@ -534,7 +548,7 @@ fn kustomization_file(root: &Path, dir: &Path) -> Result<Option<PathBuf>, Manife
     Ok(None)
 }
 
-/// Reads and parses one kustomization file under the Phase 03 YAML options and a size cap.
+/// Reads and parses one kustomization file under the bounded YAML parser options and a size cap.
 fn read_kustomization(root: &Path, file: &Path) -> Result<Value, ManifestError> {
     let relative = relative_display(root, file);
     let metadata = std::fs::metadata(file).map_err(|source| ManifestError::Io {

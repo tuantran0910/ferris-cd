@@ -1,4 +1,18 @@
-//! `ApplicationSet` generation engine (`T19.3`): generators, flat `{{key}}` templating, the fan-out
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ApplicationSet` generation engine: generators, flat `{{key}}` templating, the fan-out
 //! cap guard, and the ownership/prune/deletion planner.
 //!
 //! The module is pure and offline. It never talks to Kubernetes, never reads a `Secret`, and never
@@ -977,7 +991,7 @@ template:
         ));
     }
 
-    /// **Finding M6:** the same name is not the same object. An `ApplicationSet` deleted and
+    /// The same name is not the same object. An `ApplicationSet` deleted and
     /// re-created under the same name has a new uid, and the leftover `ownerReference` of the
     /// previous incarnation must be *stale*, not adopted — otherwise the new object would prune the
     /// old object's fleet.

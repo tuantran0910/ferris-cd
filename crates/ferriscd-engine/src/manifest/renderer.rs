@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Uniform manifest-renderer seam: auto-detection, explicit selection, and the pipeline from
-//! raw renderer output back into Phase 03/04 normalization.
+//! raw renderer output back into manifest parsing and normalization.
 //!
 //! Every renderer — [`PlainYamlRenderer`], [`KustomizeRenderer`](super::kustomize),
 //! [`HelmRenderer`](super::helm) — returns *raw manifest text*. Nothing is normalized inside a
@@ -78,7 +92,7 @@ impl fmt::Display for RendererKind {
 /// Options for [`PlainYamlRenderer`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlainYamlOptions {
-    /// Descend into sub-directories of the source path (Phase 03 default: `true`).
+    /// Descend into sub-directories of the source path (default: `true`).
     pub recursive: bool,
 }
 
@@ -132,7 +146,7 @@ impl RendererConfig {
     /// two different configurations encode identically.
     ///
     /// Crate-private on purpose: the string embeds Helm inline `values` and `--set`/`--set-string`
-    /// pairs verbatim, so it is a credential pre-image rather than loggable text (finding H1).
+    /// pairs verbatim, so it is a credential pre-image rather than loggable text.
     /// Outside the engine a key comes from [`super::cache::RenderCacheKey::from_context`], whose
     /// `Debug` prints a digest of this value instead.
     #[must_use]
@@ -202,7 +216,7 @@ impl RendererBinaries {
     }
 }
 
-/// Identity of one declared source of a multi-source `Application` (`T20.1`).
+/// Identity of one declared source of a multi-source `Application`.
 ///
 /// Part of [`super::cache::RenderCacheKey`] and nothing else: it answers "which exact source
 /// contents does this render depend on?" without carrying any content. `Debug` redacts the URL,
@@ -263,12 +277,12 @@ pub struct RenderContext {
     pub loader: ManifestLoaderConfig,
     /// Optional `kustomize`/`helm` binary overrides (never part of the render cache key).
     pub binaries: RendererBinaries,
-    /// `T20.1`: every declared source of a multi-source `Application`, in declaration order.
+    /// Every declared source of a multi-source `Application`, in declaration order.
     ///
     /// Empty for a single-source `Application`, which is what keeps its cache key (and therefore
-    /// its digest) byte-identical to the pre-`T20.1` one.
+    /// its digest) byte-identical to the single-source key.
     pub sources: Vec<SourceIdentity>,
-    /// `T20.1`: the alias → worktree roots a renderer may address with `$ref/...`.
+    /// The alias → worktree roots a renderer may address with `$ref/...`.
     ///
     /// Like [`Self::root_dir`] this is a *materialization* detail (the paths are temp
     /// directories), so it is deliberately **not** part of the cache key: [`Self::sources`] is.
@@ -338,7 +352,7 @@ impl RenderContext {
         Self::for_application_source(root_dir, app, &source, cluster_kube_version)
     }
 
-    /// Builds a context for one declared source of `app` (`T20.1`).
+    /// Builds a context for one declared source of `app`.
     ///
     /// Used for `spec.source` and for every `spec.sources` entry, so a multi-source render and a
     /// single-source render take the same path: `repo_url`/`source_path`/`renderer` describe the
@@ -432,10 +446,10 @@ impl RenderContext {
         self
     }
 
-    /// Declares every source this render depends on (`T20.1`).
+    /// Declares every source this render depends on.
     ///
     /// Only a multi-source `Application` sets a non-empty list: a single-source render must keep
-    /// its pre-`T20.1` cache key (and therefore its digest) exactly, so the empty list means "the
+    /// its single-source cache key (and therefore its digest) exactly, so the empty list means "the
     /// `repo_url`/`commit_sha`/`source_path` fields above are the whole identity".
     #[must_use]
     pub fn with_sources(mut self, sources: Vec<SourceIdentity>) -> Self {
@@ -443,7 +457,7 @@ impl RenderContext {
         self
     }
 
-    /// Declares the `$ref` alias → worktree roots a renderer may address (`T20.1`).
+    /// Declares the `$ref` alias → worktree roots a renderer may address.
     #[must_use]
     pub fn with_source_roots(mut self, source_roots: super::sources::SourceRoots) -> Self {
         self.source_roots = source_roots;
@@ -467,7 +481,7 @@ pub trait ManifestRenderer: Send + Sync {
     fn render<'a>(&'a self, ctx: &'a RenderContext) -> RenderFuture<'a, Vec<ManifestFile>>;
 }
 
-/// Phase 03's plain YAML/JSON loader behind the [`ManifestRenderer`] seam.
+/// Plain YAML/JSON loader behind the [`ManifestRenderer`] seam.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PlainYamlRenderer {
     options: PlainYamlOptions,
@@ -552,7 +566,7 @@ pub async fn render(ctx: &RenderContext) -> Result<Vec<ManifestFile>, ManifestEr
     renderer.render(ctx).await
 }
 
-/// Renders `ctx` and runs the result through Phase 03 parsing and Phase 04 normalization.
+/// Renders `ctx` and runs the result through manifest parsing and normalization.
 ///
 /// # Errors
 ///
@@ -682,7 +696,7 @@ impl fmt::Debug for RedactedUrl<'_> {
 ///
 /// Forgetting this is a real leak: repository URLs routinely embed a personal access token, and
 /// [`RenderContext`], [`super::cache::RenderCacheKey`], the `AppProject` policy messages
-/// (`T12.1`), and the sync refusals (`T12.3` finding M4) all quote a repository URL in a log line
+/// , and the sync refusals all quote a repository URL in a log line
 /// or in `Application.status`, which anyone allowed to read the CR can see.
 #[must_use]
 pub fn redact_repo_url(url: &str) -> String {
@@ -1012,7 +1026,7 @@ mod tests {
         assert_eq!(render(&flat).await.expect("flat").len(), 1);
     }
 
-    /// Finding M8: the caller's `ManifestLoaderConfig` must reach the renderer, not be replaced by
+    /// The caller's `ManifestLoaderConfig` must reach the renderer, not be replaced by
     /// a hard-coded default inside `PlainYamlRenderer`.
     #[tokio::test]
     async fn context_loader_config_budgets_apply_to_the_plain_path() {
@@ -1366,7 +1380,7 @@ metadata:
         assert!(rendered.contains("robot:***@example.com"), "{rendered}");
         assert!(rendered.contains("redacted"), "{rendered}");
 
-        // Finding C1: a *bare* userinfo is a token, not a username, so nothing of it survives.
+        // A *bare* userinfo is a token, not a username, so nothing of it survives.
         let bare = RenderContext::new("/repo")
             .with_repo_url("https://ghp_16C7e42Ftoken@github.com/org/repo.git")
             .with_app("ferriscd-system", "demo");
@@ -1391,7 +1405,7 @@ metadata:
                 "https://oauth2:abc123@gitlab.com/g/r.git",
                 "https://oauth2:***@gitlab.com/g/r.git",
             ),
-            // A bare userinfo is a token: it must be redacted whole (finding C1).
+            // A bare userinfo is a token: it must be redacted whole.
             (
                 "https://ghp_16C7e42Ftoken@github.com/org/repo.git",
                 "https://***@github.com/org/repo.git",

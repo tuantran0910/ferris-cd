@@ -1,6 +1,20 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Live `v1.2` drift-watcher test: an out-of-band `kubectl edit` and `kubectl delete` of an
 //! inventory `ConfigMap` must be healed in **less than 10 s** even though the `Application` asks for
-//! a `600 s` requeue (`T18.2`).
+//! a `600 s` requeue.
 //!
 //! # Safety gate
 //!
@@ -25,7 +39,7 @@
 //! 3. An out-of-band `kubectl delete` of that same `ConfigMap` is re-created in `< 10 s`. This is
 //!    the end-to-end proof of the `Delete`-classification contract: a delete event repeats the
 //!    object's last written `resourceVersion`, so only a recorded prune marker may suppress it —
-//!    anything else and an external delete would be invisible forever (finding C1).
+//!    anything else and an external delete would be invisible forever.
 //!
 //! Every wait is a bounded poll of the observable state, never a fixed sleep, and the child process
 //! is killed on every exit path (a `Drop` guard), so a failing assertion cannot leak a controller.
@@ -54,12 +68,12 @@ const APPLICATION: &str = "payments";
 const CONFIG_MAP: &str = "settings";
 /// The Git value of `.data.key` (what a converging reconcile restores).
 const GIT_VALUE: &str = "value";
-/// `T18.2` acceptance criterion: heal within **less than** ten seconds.
+/// Acceptance criterion: heal within **less than** ten seconds.
 const CONVERGENCE_SLA: Duration = Duration::from_secs(10);
 /// How long the controller may take to sync the fixture and start its watch.
 const STARTUP_BUDGET: Duration = Duration::from_secs(180);
 
-/// `T18.2`: `--enable-drift-watcher` starts a metadata watch, and an out-of-band `kubectl edit` /
+/// `--enable-drift-watcher` starts a metadata watch, and an out-of-band `kubectl edit` /
 /// `kubectl delete` of a managed `ConfigMap` converges in `< 10 s` although the `Application` asks
 /// for a `600 s` requeue.
 #[test]
@@ -142,7 +156,7 @@ fn drift_watcher_heals_an_out_of_band_edit_and_delete_within_ten_seconds() {
         configmap_data_key() == Some(GIT_VALUE.to_owned())
     });
     println!(
-        "T18.2: out-of-band edit healed in {:?} (requeueAfterSeconds is 600)",
+        "out-of-band edit healed in {:?} (requeueAfterSeconds is 600)",
         edit_start.elapsed()
     );
     // The heal is attributable: the drift trigger counter advanced, and Model 1 could not have run
@@ -167,7 +181,7 @@ fn drift_watcher_heals_an_out_of_band_edit_and_delete_within_ten_seconds() {
         || configmap_exists() && configmap_data_key() == Some(GIT_VALUE.to_owned()),
     );
     println!(
-        "T18.2: out-of-band delete healed in {:?} (requeueAfterSeconds is 600)",
+        "out-of-band delete healed in {:?} (requeueAfterSeconds is 600)",
         delete_start.elapsed()
     );
     assert_eq!(
@@ -199,7 +213,7 @@ struct ControllerProcess {
 }
 
 impl ControllerProcess {
-    /// Starts `ferriscd controller` with the `T18.2` flags.
+    /// Starts `ferriscd controller` with the flags.
     ///
     /// `--drift-watcher-kinds=ConfigMap` is deliberately restrictive: it is the operator lever the
     /// roadmap documents, and it keeps the process from watching the kinds this fixture never
@@ -341,7 +355,7 @@ metadata:
   name: {PROJECT}
   namespace: {CONTROL_NAMESPACE}
 spec:
-  description: "drift watcher e2e (T18.2)"
+  description: "drift watcher e2e"
   sourceRepos: ["*"]
   sourceNamespaces: ["{CONTROL_NAMESPACE}"]
   destinations:

@@ -1,4 +1,18 @@
-//! Live Phase 08 end-to-end test: ordered sync, CRD `Established` + discovery refresh,
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live end-to-end test: ordered sync, CRD `Established` + discovery refresh,
 //! immutable-field `Replace`, brownfield takeover, and ownership-verified pruning.
 //!
 //! # Safety gate
@@ -10,18 +24,18 @@
 //!
 //! # What this pins
 //!
-//! 1. **T08.3 (trap T6 / finding C3):** a brand-new `CustomResourceDefinition` and its custom
+//! 1. **CRD-before-CR ordering:** a brand-new `CustomResourceDefinition` and its custom
 //!    resource in one commit succeed on the **first** sync: the CRD is applied, waited on until
 //!    `Established`, discovery is refreshed, and the `Widget` is created in the same pass. The
 //!    fixture is `examples/crd-and-cr/`, which is the documented example bundle.
-//! 2. **T08.4 (trap T7, finding M3):** editing an `immutable: true` `ConfigMap` fails safely
+//! 2. **Immutable Replace recovery:** editing an `immutable: true` `ConfigMap` fails safely
 //!    (the resource keeps its old data and the `Application` reports a terminal failure naming
 //!    `ferriscd.io/sync-options: Replace=true`), and recreates cleanly once that annotation is
 //!    committed.
-//! 3. **T08.4 (trap T5, finding H6):** a `ConfigMap` created by `kubectl apply` is not adopted by
+//! 3. **Field-ownership protection:** a `ConfigMap` created by `kubectl apply` is not adopted by
 //!    default, and is adopted once `syncOptions.takeoverFieldManagers` lists
 //!    `kubectl-client-side-apply`.
-//! 4. **T08.5 (trap T10, findings C1/H3):** a resource removed from Git is pruned only when
+//! 4. **Safe pruning:** a resource removed from Git is pruned only when
 //!    `prune: true` and only while its `ferriscd.io/tracking-id` is still ours; a
 //!    `CustomResourceDefinition` orphan is preserved unless `syncOptions.pruneCRDs` opts in.
 //!    The fixture proves **both** halves of the policy: the same orphans are first re-synced with
@@ -75,7 +89,7 @@ fn a_crd_and_its_custom_resource_sync_on_the_first_pass() {
     apply_application(repo, "createNamespace: true\n      pruneCRDs: false");
 
     // The first reconcile must produce both objects: the CRD *and* the Widget. A controller that
-    // re-queued the CR (the pre-T08.3 behaviour) would leave the Widget missing until a later
+    // re-queued the CR (the prior behaviour) would leave the Widget missing until a later
     // pass, so waiting for it here is the direct assertion of "first sync".
     wait_for(Duration::from_secs(300), "the Widget to exist", || {
         object_exists("widgets.example.com", "one", TARGET_NAMESPACE)
@@ -233,7 +247,7 @@ fn a_kubectl_applied_configmap_is_adopted_only_when_the_manager_is_listed() {
     assert_eq!(
         configmap_data(TARGET_NAMESPACE, "brownfield"),
         Some("from-kubectl".to_owned()),
-        "a foreign field manager must never be forced silently (trap T5)"
+        "a foreign field manager must never be forced silently"
     );
 
     // Listing the manager opts into one forced retry of that single resource.
@@ -431,7 +445,7 @@ impl ClusterCleanup {
             TARGET_NAMESPACE,
             "--ignore-not-found=true",
             // Blocking delete: a namespace left `Terminating` by an earlier run races the next
-            // create with `AlreadyExists`/`Forbidden` (finding M2).
+            // create with `AlreadyExists`/`Forbidden`.
             "--timeout=120s",
         ]);
         let _ = kubectl(&[
@@ -641,7 +655,7 @@ fn install_crds() {
     );
 }
 
-/// Applies the shipped `default` `AppProject` (`T12.1`).
+/// Applies the shipped `default` `AppProject`.
 ///
 /// Every `Application` is validated against the project it references and a missing project is a
 /// terminal denial, so the live suite has to install the same manifest an operator applies.

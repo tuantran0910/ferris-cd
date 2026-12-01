@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! `helm template` renderer (Helm v4) with opt-in CRDs, `--kube-version`, and a path jail.
 //!
 //! # Offline by construction
@@ -11,13 +25,13 @@
 //!
 //! `crds/` content is installed by `helm install` by default, but *pruning* a CRD deletes every
 //! custom resource of that type. FerrisCD therefore never passes `--include-crds` unless
-//! `spec.source.renderer.helm.includeCRDs` is explicitly `true` (Finding H3). When it is enabled
+//! `spec.source.renderer.helm.includeCRDs` is explicitly `true`. When it is enabled
 //! the CRDs enter the normal pipeline and are owned/tracked like any other rendered resource.
 //!
 //! # Values handling
 //!
 //! * `valueFiles` are resolved relative to `spec.source.git.path` and must canonicalize **inside**
-//!   the checkout root (Trap T11). `--values` also accepts URLs in Helm, so remote values paths are
+//!   the checkout root. `--values` also accepts URLs in Helm, so remote values paths are
 //!   rejected before the subprocess runs.
 //! * inline `values` are written to a per-invocation scratch file, never to argv or the worktree.
 //! * `--set` / `--set-string` entries are passed as separate `OsStr` arguments — there is no shell,
@@ -30,13 +44,13 @@
 //!
 //! `--kube-version` is **always** passed: an empty discovered version is a render error
 //! (`RendererRejected`), never a silent fallback to helm's compiled-in version, because
-//! `.Capabilities.KubeVersion` legitimately changes what a chart renders (finding M3).
+//! `.Capabilities.KubeVersion` legitimately changes what a chart renders.
 //!
-//! `--no-hooks` is always passed too (finding M4). `helm template` would otherwise inline
+//! `--no-hooks` is always passed too. `helm template` would otherwise inline
 //! `helm.sh/hook*` resources into the rendered stream, where this pipeline would treat them as
 //! ordinary managed objects: a hook `Job` would be applied, diffed `OutOfSync` forever, and — with
 //! `automated.prune` — deleted like a workload, while `PreSync`/`PostSync` ordering was never
-//! honoured. Lifecycle hooks are Phase 10/12 work, so they stay out of the bundle entirely.
+//! honoured. Helm lifecycle hooks are excluded via `--no-hooks` so they stay out of the bundle.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -155,7 +169,7 @@ impl ManifestRenderer for HelmRenderer {
             let root = ctx.root_dir.clone();
             let source_path = ctx.source_path.clone();
             let options = self.options.clone();
-            // `T20.1`: the sibling worktrees a `$ref/...` values reference may point into.
+            // The sibling worktrees a `$ref/...` values reference may point into.
             let source_roots = ctx.source_roots.clone();
 
             let prepared = tokio::task::spawn_blocking(move || {
@@ -236,7 +250,7 @@ fn prepare(
             source,
         })?;
 
-    // Every value file must be a real file inside the checkout (Trap T11).
+    // Every value file must be a real file inside the checkout.
     let mut value_files = Vec::with_capacity(options.value_files.len());
     for value_file in &options.value_files {
         value_files.push(validate_value_file(
@@ -271,7 +285,7 @@ fn prepare(
 
 /// Rejects remote, escaping, or missing `valueFiles` entries.
 ///
-/// `T20.1`: a `$ref/...` entry is resolved inside the **referenced** source's worktree instead
+/// A `$ref/...` entry is resolved inside the **referenced** source's worktree instead
 /// (`SourceRoots::resolve`), which is what lets a chart and its per-environment values live in two
 /// different repositories. The jail is the referenced root, not the chart's: `$values/../..` and a
 /// symlink out of the values checkout are both refused, so a chart can never read a file the
@@ -363,7 +377,7 @@ fn template_args(
         args.push(OsString::from(namespace));
     }
 
-    // Finding M3: `.Capabilities.KubeVersion` is part of what a chart renders, so a missing
+    // `.Capabilities.KubeVersion` is part of what a chart renders, so a missing
     // discovered version must fail loudly instead of silently rendering with helm's built-in one.
     let kube_version = ctx.cluster_kube_version.trim();
     if kube_version.is_empty() {
@@ -379,10 +393,10 @@ fn template_args(
     args.push(OsString::from("--kube-version"));
     args.push(OsString::from(kube_version));
 
-    // Finding M4: chart hooks must never enter the managed inventory (see the module docs).
+    // Chart hooks must never enter the managed inventory (see the module docs).
     args.push(OsString::from("--no-hooks"));
 
-    // Finding H3: CRDs are never managed unless the Application opts in.
+    // CRDs are never managed unless the Application opts in.
     if options.include_crds {
         args.push(OsString::from("--include-crds"));
     }
@@ -708,7 +722,7 @@ mod tests {
         );
     }
 
-    /// Finding M4: a chart's `helm.sh/hook` Job must not appear in the rendered bundle (it would
+    /// A chart's `helm.sh/hook` Job must not appear in the rendered bundle (it would
     /// otherwise be applied, diffed, and pruned like an ordinary workload).
     #[tokio::test]
     async fn chart_hooks_are_excluded_from_the_rendered_bundle() {
@@ -764,7 +778,7 @@ mod tests {
         );
     }
 
-    /// Finding M3: an empty discovered kube version must fail loudly, not silently render with
+    /// An empty discovered kube version must fail loudly, not silently render with
     /// helm's compiled-in `.Capabilities.KubeVersion`.
     #[tokio::test]
     async fn an_empty_kube_version_is_rejected() {
@@ -988,7 +1002,7 @@ mod tests {
             .map(|(_, value)| PathBuf::from(value))
     }
 
-    /// **`T20.1` acceptance criterion, at the seam that matters.** A `valueFiles` entry naming a
+    /// **Acceptance criterion, at the seam that matters.** A `valueFiles` entry naming a
     /// sibling source (`$values/envs/prod/values.yaml`) is resolved **inside that source's own
     /// worktree** and helm is handed that path — the file is never copied into, or read through, the
     /// chart's checkout.
@@ -1038,7 +1052,7 @@ mod tests {
         );
     }
 
-    /// **`T20.1` trap guard.** A reference that leaves the referenced worktree — lexically, through an
+    /// **Security invariant:** A reference that leaves the referenced worktree — lexically, through an
     /// absolute path, or through an alias nobody declared — is refused *before* helm runs, so a chart
     /// can never read a file the `Application` did not declare a source for.
     #[tokio::test]

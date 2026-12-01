@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
@@ -9,7 +23,7 @@ import {
   sampleDiffPayloadWithPolicyViolations,
 } from "./fixtures";
 
-describe("DiffViewer (T16.4)", () => {
+describe("DiffViewer", () => {
   it("highlights OutOfSync, Missing, Orphaned, FieldConflict managers, and ***REDACTED(...)*** secret badges", async () => {
     const user = userEvent.setup();
     render(<MemoryRouter><DiffViewer diff={sampleDiffPayload} /></MemoryRouter>);
@@ -102,7 +116,7 @@ describe("DiffViewer (T16.4)", () => {
     expect(screen.getByTestId("diff-empty-state")).toBeInTheDocument();
   });
 
-  it("shows a blocking policy violation banner above the diff (T20.2)", () => {
+  it("shows a blocking policy violation banner above the diff", () => {
     render(<MemoryRouter><DiffViewer diff={sampleDiffPayloadWithPolicyViolations} /></MemoryRouter>);
 
     const banner = screen.getByTestId("policy-violations-banner");
@@ -133,7 +147,7 @@ describe("DiffViewer (T16.4)", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders advisories without claiming the sync is blocked (T20.2)", () => {
+  it("renders advisories without claiming the sync is blocked", () => {
     const advisoryOnly = {
       ...sampleDiffPayloadWithPolicyViolations,
       wouldSync: true,
@@ -149,7 +163,7 @@ describe("DiffViewer (T16.4)", () => {
     expect(banner).not.toHaveTextContent(/blocking/i);
   });
 
-  it("renders no policy banner when no rule fired (T20.2)", () => {
+  it("renders no policy banner when no rule fired", () => {
     render(<MemoryRouter><DiffViewer diff={sampleDiffPayload} /></MemoryRouter>);
     expect(
       screen.queryByTestId("policy-violations-banner"),

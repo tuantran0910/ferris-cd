@@ -1,22 +1,18 @@
 ## Summary
-<!-- Briefly describe what this PR changes and why. -->
-
-## Roadmap Task
-<!-- Reference atomic task ID(s) from docs/roadmap/, e.g. T01.1, T01.2 -->
-- Task ID(s):
+<!-- Briefly describe what this PR changes and why. Link related issues if any. -->
 
 ## Changes
 -
 
 ## Verification
 <!-- List exact commands run and observed results. -->
-- [ ] `cargo fmt --all -- --check`
-- [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo test --workspace`
-- [ ] Live `kind-ferriscd-dev` verification (if applicable, with `^kind-` context guard)
+- [ ] `make gate` (`fmt`, `clippy`, `RUSTDOCFLAGS="-D warnings" cargo doc`, CRD/OpenAPI drift checks, `cargo test --workspace`)
+- [ ] Web UI checks (`npm run lint && npm run typecheck && npm test && npm run build`) — if applicable
+- [ ] Helm / Kustomize validation (`helm lint`, `kustomize build`) — if applicable
+- [ ] Live `kind` verification (with `^kind-` context guard) — if applicable
 
-## FerrisCD Invariants & Trap Guard Checklist
-- [ ] No `k8s-openapi` version feature (`v1_35`) enabled in library crates (`ferriscd-crd`, `ferriscd-engine`)
-- [ ] Zero `unwrap()` / `expect()` in runtime code
-- [ ] SSA defaults remain safe (`force: false`), `.status` stripped before apply, secrets redacted
-- [ ] Task-specific Trap Guard verified
+## Engineering Checklist
+- [ ] Library crates keep `k8s-openapi` version features (`v1_35`) out of `[dependencies]`
+- [ ] No `unwrap()` / `expect()` / `panic!()` in runtime code
+- [ ] SSA defaults remain safe (`force: false`), `.status` stripped before apply, secrets and credentials redacted
+- [ ] Regression tests added for behavior changes and bug fixes

@@ -1,10 +1,24 @@
-//! Bounded revision history and GitOps-safe rollback decisions (`T10.5`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Bounded revision history and GitOps-safe rollback decisions.
 //!
 //! Two operator needs, one module:
 //!
 //! 1. **Audit.** Every successful sync appends a `RevisionHistoryEntry` to `status.history`, so an
 //!    operator can see *which* commit was deployed and *when*. The list is bounded by
-//!    `min(spec.revisionHistoryLimit, 20)` so it can never bloat `/status` (trap T9).
+//!    `min(spec.revisionHistoryLimit, 20)` so it can never bloat `/status`.
 //! 2. **Emergency rollback.** `ferriscd.io/operation: {"rollback":{"id":N}}` redeploys the commit
 //!    recorded by history entry `N`. The decision is not just "sync that SHA": a rollback must also
 //!    **disable `spec.syncPolicy.automated`** and emit a `Warning` condition, otherwise the very
@@ -64,7 +78,7 @@ pub const fn effective_history_limit(revision_history_limit: i32) -> usize {
 
 /// What a record call did to `status.history`.
 ///
-/// Recording is idempotent per *operation*, not per call (finding M-5): the machine reports
+/// Recording is idempotent per *operation*, not per call: the machine reports
 /// `Finished` on every pass until the controller stops requeueing, so "append on every pass" would
 /// churn `/status` (and re-trigger watches) for as long as the operation stays terminal. A repeated
 /// pass therefore returns [`SyncRecording::AlreadyRecorded`] and writes nothing.
@@ -100,7 +114,7 @@ impl SyncRecording {
 
 /// Summarizes `source` for `status.history`, with the **credential-free** URL.
 ///
-/// Finding M-D: `status.history[].sourceSummary` is shipped in `/status` and printed by
+/// `status.history[].sourceSummary` is shipped in `/status` and printed by
 /// `kubectl describe`, so it must not publish the credential that may be embedded in a source URL.
 /// `SourceSummary::from_source` copies the effective URL verbatim (it lives in `ferriscd-crd`, which
 /// deliberately has no shared Git URL grammar), so the one production site that builds a history
@@ -129,12 +143,12 @@ fn redacted_source_summary(source: &SourceSpec) -> SourceSummary {
 /// The new entry gets `id = max(existing ids) + 1` — monotonic even when older entries have been
 /// trimmed — is inserted newest-first, and the list is truncated to
 /// [`effective_history_limit`]. `revision` is the resolved commit SHA (never `HEAD`), and
-/// `source` (when known) is summarized into the entry's `sourceSummary` metadata (finding H4).
+/// `source` (when known) is summarized into the entry's `sourceSummary` metadata.
 ///
 /// `deployed_at` must be the time the deployment finished — normally
 /// `operationState.finishedAt` — because `(revision, deployed_at)` is the idempotency key: a second
 /// call with the same pair returns [`SyncRecording::AlreadyRecorded`] instead of appending a
-/// duplicate (finding M-5). [`record_operation_success`] derives both from the operation state, so
+/// duplicate. [`record_operation_success`] derives both from the operation state, so
 /// callers should prefer it.
 ///
 /// The truncation itself is delegated to [`ApplicationStatus::push_history`], which enforces the
@@ -164,7 +178,7 @@ pub fn record_sync_success(
         .map_or(1, |id| id.saturating_add(1));
     let entry = RevisionHistoryEntry::new(next_id, revision, deployed_at)
         .with_source_summary(source.map(redacted_source_summary))
-        // `T20.1`: a multi-source deployment records **every** source's revision here (and only
+        // A multi-source deployment records **every** source's revision here (and only
         // here — a single-source deployment leaves the field absent, so a `v1.0` history entry is
         // byte-identical). A rollback reads it back to re-pin the same per-source revisions.
         .with_revisions(revisions.to_vec());
@@ -204,7 +218,7 @@ pub fn record_operation_success(
     )
 }
 
-/// The per-source revisions to re-pin when `pinned` names an existing history entry (`T20.1`).
+/// The per-source revisions to re-pin when `pinned` names an existing history entry.
 ///
 /// A rollback of a multi-source `Application` cannot be honoured by pinning one string: the
 /// deployment identity is the composite digest (`sha256:<64 hex>` over the ordered list), which no
@@ -213,10 +227,10 @@ pub fn record_operation_success(
 /// from the recorded list.
 ///
 /// Returns `None` when no entry matches `pinned`, **or** when the matching entry recorded no
-/// per-source list (a `v1.0` single-source entry, or one written before `T20.1`). The caller must
+/// per-source list (a `v1.0` single-source entry). The caller must
 /// treat the two cases as it sees fit — a single-source pass can still pin `pinned` directly, while
 /// a multi-source one has to refuse rather than hand a composite digest to a Git/OCI resolver
-/// (finding H2) — which is why this function reports "not recorded" instead of guessing.
+/// — which is why this function reports "not recorded" instead of guessing.
 #[must_use]
 pub fn recorded_revisions(status: &ApplicationStatus, pinned: &str) -> Option<Vec<String>> {
     status
@@ -308,7 +322,7 @@ pub fn disable_automated_sync(spec: &mut ApplicationSpec) -> bool {
 /// A rollback disables automation and records the warning so the operator knows the rollback is
 /// holding `HEAD` back. Nothing clears it today, so the warning would stay on `kubectl describe`
 /// forever, long after Git was fixed — a stale warning that trains operators to ignore warnings.
-/// [`clear_rollback_warning_if_automation_reenabled`] is the wiring seam (finding M-4).
+/// [`clear_rollback_warning_if_automation_reenabled`] is the wiring seam.
 pub fn clear_rollback_warning(status: &mut ApplicationStatus) -> bool {
     let before = status.conditions.len();
     status.conditions.retain(|condition| {
@@ -743,7 +757,7 @@ mod tests {
         assert!(manual.sync_policy.is_none());
     }
 
-    /// T10.5 trap guard: without disabling automation the next reconcile self-heals `HEAD` right
+    /// Without disabling automation the next reconcile self-heals `HEAD` right
     /// back over the rollback. This test drives the real decision gate to prove it does not.
     #[test]
     fn a_planned_rollback_stops_self_heal_from_overwriting_the_pinned_commit() {
@@ -845,7 +859,7 @@ mod tests {
     #[test]
     fn history_and_operation_state_coexist_in_one_status() {
         // Sanity check that a rollback decision does not disturb the operation state that the
-        // `T10.1` state machine persists, and vice versa.
+        // state machine persists, and vice versa.
         let mut status = record_and_status();
         status.operation_state = Some(OperationState {
             phase: ferriscd_crd::status::OperationPhase::Succeeded,
@@ -916,7 +930,7 @@ mod tests {
         assert_eq!(status.history[0].revision.as_deref(), Some(SHA_V2));
     }
 
-    /// Finding H4: the entry records which source produced the revision, so history stays
+    /// The entry records which source produced the revision, so history stays
     /// self-describing after a `spec.source` edit.
     #[test]
     fn history_entries_record_the_source_summary() {
@@ -964,7 +978,7 @@ mod tests {
         assert!(recorded.entry().expect("appended").source_summary.is_none());
     }
 
-    /// **`T20.1` finding H2.** The per-source revisions a multi-source rollback re-pins come from
+    /// The per-source revisions a multi-source rollback re-pins come from
     /// the history entry the composite identity was recorded with — and only from there.
     #[test]
     fn recorded_revisions_are_read_back_from_the_matching_history_entry() {
@@ -988,7 +1002,7 @@ mod tests {
         );
 
         // An entry that recorded no per-source list (a `v1.0` single-source deployment, or one
-        // written before `T20.1`) answers `None`: the caller must not guess the per-source split.
+        // legacy entry) answers `None`: the caller must not guess the per-source split.
         let legacy = status_with(vec![RevisionHistoryEntry::new(
             1,
             Some(SHA_V1.to_owned()),
@@ -1036,8 +1050,8 @@ mod tests {
         assert_eq!(recorded_revisions(&single, SHA_V1), None);
     }
 
-    /// **Finding M-D (`T18.4`).** `status.history[].sourceSummary.repoURL` is shipped in `/status`
-    /// and printed by `kubectl describe`, so an embedded credential must be redacted — the T18.3
+    /// `status.history[].sourceSummary.repoURL` is shipped in `/status`
+    /// and printed by `kubectl describe`, so an embedded credential must be redacted — the
     /// build pinned the leaky shape on purpose, and this is the flip.
     ///
     /// The rule is per source kind: a Git remote keeps its SCP-style login and loses only real
@@ -1155,7 +1169,7 @@ mod tests {
         }
     }
 
-    /// Finding M-5: the machine keeps reporting `Finished` for a terminal operation, so recording
+    /// The machine keeps reporting `Finished` for a terminal operation, so recording
     /// must be idempotent — a second pass must not append a duplicate history entry or churn ids.
     #[test]
     fn repeated_finished_passes_do_not_churn_history() {
@@ -1218,7 +1232,7 @@ mod tests {
         assert_eq!(status.history.len(), 3);
     }
 
-    /// Finding M-4: the rollback warning must not outlive the rollback it describes.
+    /// The rollback warning must not outlive the rollback it describes.
     #[test]
     fn the_rollback_warning_is_cleared_when_automation_is_reenabled() {
         let status = status_with(vec![entry(2, Some(SHA_V2)), entry(1, Some(SHA_V1))]);

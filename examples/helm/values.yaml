@@ -1,4 +1,4 @@
-# Default values for the Phase 11 Helm example.
+# Default values for the Helm example.
 replicaCount: 1
 
 image:

@@ -1,4 +1,18 @@
-//! Opt-in deterministic `Application` sharding (`T13.3`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Opt-in deterministic `Application` sharding.
 //!
 //! Active/standby election ([`crate::leader_election`]) keeps exactly one replica busy and every
 //! other one idle. That is the right shape for correctness, and the wrong shape for a control plane
@@ -27,7 +41,7 @@
 //! ## Sharding is *per-shard* leader election, never a replacement for it
 //!
 //! A shard is only a work partition. Two replicas that were both started with `--shard-id 0` would
-//! reconcile the same `Application`s twice — the exact double-apply the `T13.2` lease exists to
+//! reconcile the same `Application`s twice — the exact double-apply the lease exists to
 //! prevent — and a *single* lease shared by all shards would make shards 1..N unreachable, because
 //! only one replica would ever hold it. Both mistakes are refused at startup
 //! ([`ShardingConfigError::RequiresLeaderElection`],
@@ -100,7 +114,7 @@ impl ShardOptions {
         }
     }
 
-    /// Resolves and validates the pair (`T13.3`).
+    /// Resolves and validates the pair.
     ///
     /// # Errors
     ///
@@ -503,7 +517,7 @@ mod tests {
             .collect()
     }
 
-    /// **`T13.3` verification:** for `N = 1, 3, 5` the assignment is 100% disjoint, covers every
+    /// **Verification:** for `N = 1, 3, 5` the assignment is 100% disjoint, covers every
     /// `Application` exactly once, and leaves no shard empty.
     #[test]
     fn a_thousand_applications_are_partitioned_disjointly_and_completely() {
@@ -710,7 +724,7 @@ mod tests {
         assert_eq!(format!("{shard:?}"), "shard 2/5");
     }
 
-    /// **Trap guard (`T13.3`):** a half-specified or impossible sharding configuration is rejected
+    /// A half-specified or impossible sharding configuration is rejected
     /// instead of being defaulted into a fleet that silently watches nothing (or everything).
     #[test]
     fn invalid_sharding_configurations_are_rejected() {

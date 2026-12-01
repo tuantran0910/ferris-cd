@@ -1,12 +1,26 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 /**
- * WCAG 2.2 AA contrast verification (`T17.3`).
+ * WCAG 2.2 AA contrast verification.
  *
  * `axe-core` cannot check contrast under jsdom (there is no layout engine, so it reports
  * `color-contrast` as *incomplete* rather than passing it). The requirement "verified contrast ratios
  * >= 4.5:1" is therefore proven here **arithmetically**, from the exact palette tokens the components
  * use.
  *
- * The table below holds the sRGB form of the Tailwind tokens the `T17.3` surfaces are built from
+ * The table below holds the sRGB form of the Tailwind tokens the surfaces are built from
  * (`slate`/`indigo`/`amber`/`emerald`/`sky`/`rose`). Tailwind v4 expresses the same palette in OKLCH;
  * these are the values it resolves to in an sRGB display, which is what the WCAG formula consumes.
  * Colour-critical choices in the new code are deliberately conservative: every asserted pair clears
@@ -71,7 +85,7 @@ function contrast(foreground: string, background: string): number {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-describe("WCAG 2.2 AA contrast (T17.3)", () => {
+describe("WCAG 2.2 AA contrast", () => {
   it("keeps every normal-text pair at >= 4.5:1", () => {
     /** `[foreground, background, where the pair is actually used]` */
     const pairs: [string, string, string][] = [

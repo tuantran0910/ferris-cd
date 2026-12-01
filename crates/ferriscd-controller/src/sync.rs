@@ -1,12 +1,24 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The wired sync pipeline: `Application` -> Git -> manifests -> scope -> live state ->
 //! SSA `dryRun=All` diff -> sync decision -> [`SyncPlan`] -> [`SyncExecutor`] -> crash-safe
 //! inventory -> `/status`.
 //!
-//! Phase 07 replaced the `v0.2` "apply everything on every pass" loop with a diff-gated one: the
-//! pipeline classifies the whole bundle with a Server-Side Apply dry-run (T07.1–T07.3) and asks
-//! [`ferriscd_engine::diff::should_sync`] whether this reconcile may apply anything (T07.4).
-//! Phase 08 turns that verdict into an explicit [`SyncPlan`] (T08.2) and executes it with
-//! [`SyncExecutor`] (T08.3–T08.5) instead of looping over the desired set here.
+//! The pipeline classifies the whole bundle with a Server-Side Apply dry-run, asks
+//! [`ferriscd_engine::diff::should_sync`] whether this reconcile may apply anything, turns
+//! that verdict into an explicit [`SyncPlan`], and executes it with [`SyncExecutor`].
 //!
 //! | Concern | Here |
 //! |---|---|
@@ -15,21 +27,21 @@
 //! | What may be mutated | `ferriscd_engine::sync::SyncPlan` (pure: order, rails, skip reasons) |
 //! | How it is mutated | [`SyncExecutor`]: SSA apply, `Replace` (delete → `404` → apply), ownership-verified prune, CRD `Established` wait + discovery refresh |
 //! | Force / takeover | SSA defaults to no force; named managers permit one selective retry, or `serverSideForce` explicitly forces from the first attempt |
-//! | Prune | `automated.prune` + the gate; `OwnedBySelf` only, re-verified immediately before `Delete`; `CRD`/`Namespace` need `pruneCRDs`/`pruneNamespaces`; exact reverse apply order (T08.5) |
-//! | CRD `Established` wait | bounded poll + `DiscoveryCache::invalidate_and_refresh()` before the CRs, so a CRD + CR pair lands on the **first** sync (T08.3) |
+//! | Prune | `automated.prune` + the gate; `OwnedBySelf` only, re-verified immediately before `Delete`; `CRD`/`Namespace` need `pruneCRDs`/`pruneNamespaces`; exact reverse apply order |
+//! | CRD `Established` wait | bounded poll + `DiscoveryCache::invalidate_and_refresh` before the CRs, so a CRD + CR pair lands on the **first** sync |
 //! | `createNamespace: true` | `SyncPlan::pre_create_namespace`: the namespace is SSA-applied (unstamped, so never prunable) before the first step |
-//! | Rendering | `spec.source.renderer` via the Phase 11 `RenderPipeline` (auto-detected plain/YAML, Kustomize, or Helm; one parse+normalize funnel; tier-sorted; cached per render tuple) |
-//! | Waves | `ferriscd_engine::graph::waves`: the permanent set grouped by `ferriscd.io/sync-wave`, applied one wave per pass, gated on the wave being `Healthy` (`T10.2`) |
-//! | Hooks | `crate::hooks`: created with `Api::create` (so `generateName` works), tracked in `status.operationState.activeHooks`, reaped by their delete policy, never in `status.inventory` (`T10.3`/`T10.4`) |
-//! | Operation state | `ferriscd_engine::sync::SyncMachine`: `PreSync` -> `Sync(wave)` -> `PostSync` -> `Succeeded`, persisted before the requeue, 5 s while waiting, 10 min timeouts (`T10.1`) |
-//! | Metric gates | `crate::metric_gate` (`T20.3`): `spec.syncPolicy.metricGates[]` holds promotion **off** a converged wave until one bounded Prometheus query per pass has satisfied `successCondition` `count` times. Progress lives in `status.operationState.metricGate`, so a restart resumes the bake; a breach aborts the operation (`Pause`) or re-enters the `T10.5` rollback path (`Rollback`) |
-//! | History & rollback | `ferriscd_engine::sync::history`: bounded `status.history`, and `{"rollback":{"id":N}}` pinned before the diff gate with automation disabled (`T10.5`) |
-//! | Tenancy policy | `ferriscd_engine::policy::AppProjectPolicy`: the referenced `AppProject` is read from the control-plane namespace and enforced **before** the repository is resolved, then re-checked on **every** rendered resource after scope normalization (`T12.1`) |
-//! | Application namespaces | `--application-namespaces` widens the watch (`T12.2`), and a tenant `Application` is refused unless its project lists its namespace and it names its own authorized `serviceAccountName` |
-//! | Impersonation | `crate::impersonation` (`T12.3`): an `Application` with `spec.serviceAccountName` deploys as that ServiceAccount in `spec.destination.namespace` — live reads, `dryRun=All` diffs, applies, deletes/hooks and the cascade cleanup all run as it — while the `Application`'s own `/status` and finalizer stay with the controller |
-//! | Destination clusters | `crate::cluster_manager` (`T13.1`): `in-cluster` uses the controller's own seams, any other name resolves through the `ClusterManager` registry, and **every** workload call of the pass (live reads, `dryRun=All` diffs, applies, deletes, hooks, prune, cascade) runs over that cluster's client and discovery — while the `Application`'s `/status` and finalizer stay on the control plane |
-//! | Git credentials | `ferriscd.io/secret-type=repository` Secrets in the control-plane namespace (`T12.4`): exact URL or longest-prefix match, one scoped label-filtered list per resolve, no match is anonymous |
-//! | Health | evaluated from the pass-level live read on **every** pass (including a `Skip`), into `status.health` + `status.resources`, and it is what the wave gate waits on (`T09.5`, `T10.2`) |
+//! | Rendering | `spec.source.renderer` via `RenderPipeline` (auto-detected plain/YAML, Kustomize, or Helm; one parse+normalize funnel; tier-sorted; cached per render tuple) |
+//! | Waves | `ferriscd_engine::graph::waves`: the permanent set grouped by `ferriscd.io/sync-wave`, applied one wave per pass, gated on the wave being `Healthy` |
+//! | Hooks | `crate::hooks`: created with `Api::create` (so `generateName` works), tracked in `status.operationState.activeHooks`, reaped by their delete policy, never in `status.inventory` |
+//! | Operation state | `ferriscd_engine::sync::SyncMachine`: `PreSync` -> `Sync(wave)` -> `PostSync` -> `Succeeded`, persisted before the requeue, 5 s while waiting, 10 min timeouts |
+//! | Metric gates | `crate::metric_gate`: `spec.syncPolicy.metricGates[]` holds promotion **off** a converged wave until one bounded Prometheus query per pass has satisfied `successCondition` `count` times. Progress lives in `status.operationState.metricGate`, so a restart resumes the bake; a breach aborts the operation (`Pause`) or re-enters the rollback path (`Rollback`) |
+//! | History & rollback | `ferriscd_engine::sync::history`: bounded `status.history`, and `{"rollback":{"id":N}}` pinned before the diff gate with automation disabled |
+//! | Tenancy policy | `ferriscd_engine::policy::AppProjectPolicy`: the referenced `AppProject` is read from the control-plane namespace and enforced **before** the repository is resolved, then re-checked on **every** rendered resource after scope normalization |
+//! | Application namespaces | `--application-namespaces` widens the watch, and a tenant `Application` is refused unless its project lists its namespace and it names its own authorized `serviceAccountName` |
+//! | Impersonation | `crate::impersonation`: an `Application` with `spec.serviceAccountName` deploys as that ServiceAccount in `spec.destination.namespace` — live reads, `dryRun=All` diffs, applies, deletes/hooks and the cascade cleanup all run as it — while the `Application`'s own `/status` and finalizer stay with the controller |
+//! | Destination clusters | `crate::cluster_manager`: `in-cluster` uses the controller's own seams, any other name resolves through the `ClusterManager` registry, and **every** workload call of the pass (live reads, `dryRun=All` diffs, applies, deletes, hooks, prune, cascade) runs over that cluster's client and discovery — while the `Application`'s `/status` and finalizer stay on the control plane |
+//! | Git credentials | `ferriscd.io/secret-type=repository` Secrets in the control-plane namespace: exact URL or longest-prefix match, one scoped label-filtered list per resolve, no match is anonymous |
+//! | Health | evaluated from the pass-level live read on **every** pass (including a `Skip`), into `status.health` + `status.resources`, and it is what the wave gate waits on |
 //!
 //! Blocking work never runs on a Tokio worker: manifest file I/O and YAML parsing run in
 //! `tokio::task::spawn_blocking` here, and the repo/git layer does the same internally. Every
@@ -45,7 +57,7 @@
 //!
 //! Three safety properties are non-negotiable and implemented here:
 //!
-//! * **Ownership is verified before any mutation** (the `T06.4` trap guard, trap T10). Every
+//! * **Ownership is verified before any mutation**. Every
 //!   desired key whose live object carries a *foreign* `ferriscd.io/tracking-id` fails the
 //!   reconcile **before** a single `Patch` is issued — before the dry-run pass too — so two
 //!   `Application`s pointing at the same manifest can never fight over (or prune) each other's
@@ -54,35 +66,35 @@
 //!   immediately before their `Delete`.
 //! * **Nothing is applied without proof it is needed.** The dry-run diff decides; a `Skip` from
 //!   [`should_sync`] issues **zero** mutating `Patch` calls, and a second reconcile of an
-//!   already-synced `Application` converges to exactly that (the assertion the T07.5 live test
+//!   already-synced `Application` converges to exactly that (the assertion the live test
 //!   makes against a real API server).
 //! * **The inventory is crash-safe.** It is only ever `next_inventory(prev, confirmed,
 //!   pruned_ok)`, and a mid-sync failure still persists the partial inventory
 //!   ([`ReconcileError::PartialSync`] / [`ReconcileError::SyncConflict`]), so a create that
-//!   already succeeded can never become an untracked orphan (finding C1).
-//! * **A wave is only done when it is `Healthy`** (`T10.2`). A pass applies **one** wave per
+//!   already succeeded can never become an untracked orphan.
+//! * **A wave is only done when it is `Healthy`**. A pass applies **one** wave per
 //!   requeue and never sleeps waiting for it: the phase (`Sync(wave -1)`, …) lives in
 //!   `status.operationState`, which is patched *before* the requeue, so a controller restart resumes
 //!   where it stopped. A wave that carries a `CustomResourceDefinition` refreshes discovery before
-//!   the next wave (`WavePlan::contains_crd`), which is the `T08.3` rule lifted to the wave boundary.
-//! * **A hook is never desired state** (`T10.3`). Hooks are partitioned out before anything is
+//!   the next wave (`WavePlan::contains_crd`), lifting the CRD-established rule to the wave boundary.
+//! * **A hook is never desired state**. Hooks are partitioned out before anything is
 //!   stamped, planned, diffed or inventoried; they are created with `Api::create` and tracked in
 //!   `status.operationState.activeHooks` by their rendered id, so a requeue observes the `Job` the
-//!   previous pass created instead of running the migration again (finding H2).
-//! * **A metric gate never sleeps** (`T20.3`). A gate at a wave boundary issues at most one
+//!   previous pass created instead of running the migration again.
+//! * **A metric gate never sleeps**. A gate at a wave boundary issues at most one
 //!   bounded (5 s) query per pass, records `gatePhase`/`consecutiveSuccesses`/`lastCheckedAt` in
 //!   `status.operationState.metricGate`, and requeues; the hold moves both timeout clocks so a bake
 //!   is never mistaken for a stuck wave. The provider is named by a `ConfigMap` key, never a URL.
-//! * **A remediation pass is never gated** (`T20.3` finding C1). The pass that honours a rollback —
+//! * **A remediation pass is never gated**. The pass that honours a rollback —
 //!   the one a *failed gate* requested, and every pass that keeps redeploying the revision the
 //!   rollback warning pinned — renders a known-good revision, so its gates are inert
 //!   (`PassRequest::gate_suppressed`). Sampling it would re-run the query that just failed and
 //!   overwrite the request, and the remediation would never land.
-//! * **A rollback is pinned, not compared** (`T10.5`). `{"rollback":{"id":N}}` is parsed before the
+//! * **A rollback is pinned, not compared**. `{"rollback":{"id":N}}` is parsed before the
 //!   diff gate: the pass renders the *historical* commit, removes `spec.syncPolicy.automated` and
 //!   records a `Warning` condition, because a rollback `selfHeal` immediately reverts is not a
 //!   rollback.
-//! * **`Synced` is never reported as `Healthy`** (`T09.5` trap guard). `status.sync.status` comes
+//! * **`Synced` is never reported as `Healthy`**. `status.sync.status` comes
 //!   from the diff, `status.health.status` from the live objects' `status` blocks; a pass that
 //!   applies nothing still assesses health, and a pass that applied everything still reports
 //!   `Progressing` for the objects it just created (the live read predates the write).
@@ -159,16 +171,16 @@ use crate::waves::{self, BundleWaves};
 /// the controller retries quickly instead of waiting for the full `spec.requeueAfterSeconds`.
 pub const PENDING_REQUEUE: Duration = Duration::from_secs(10);
 
-/// Upper bound on the requeue delay while an `Application` is `Progressing` (`T09.5`).
+/// Upper bound on the requeue delay while an `Application` is `Progressing`.
 ///
 /// A rollout is expected to converge in seconds, so a settled interval of three minutes means the
-/// operator (and the sync wave that waits for it, in Phase 10) waits three minutes for a `Healthy`
+/// operator (and any sync wave waiting on it) waits three minutes for a `Healthy`
 /// verdict that was available after ten seconds. While anything is still converging the controller
 /// polls at least this often; the interval is never *longer* than the configured
 /// `spec.requeueAfterSeconds` (so an operator who asked for a 3 s interval keeps it).
 pub const PROGRESSING_REQUEUE: Duration = Duration::from_secs(10);
 
-/// `Ready` reason while a multi-wave/hook operation is between requeues (`T10.2`).
+/// `Ready` reason while a multi-wave/hook operation is between requeues.
 ///
 /// A pass that dispatched one wave is neither `Synced` (later waves have not been applied yet) nor
 /// idle: the operator has to be able to tell "FerrisCD is working through the waves" from "nothing
@@ -177,7 +189,7 @@ pub const REASON_SYNC_IN_PROGRESS: &str = "SyncInProgress";
 
 /// The destination cluster name that means "the cluster the controller runs in".
 ///
-/// Every other name is resolved through the [`ClusterSource`] registry (`T13.1`); this one is
+/// Every other name is resolved through the [`ClusterSource`] registry; this one is
 /// always available and never goes through a `Secret`.
 pub const IN_CLUSTER: &str = crate::cluster_manager::IN_CLUSTER;
 
@@ -210,15 +222,15 @@ struct SyncCounts {
     /// Resources deferred on a `CustomResourceDefinition` or a `Namespace`.
     pending: usize,
     /// `ignoreDifferences` pointers that are not valid RFC 6901 and were therefore ignored
-    /// (finding H1).
+    /// .
     invalid_ignore_pointers: usize,
     /// Whether `spec.syncPolicy.automated.prune` is enabled.
     ///
     /// It decides how a retained orphan is reported: with pruning enabled an orphan still means
     /// "a prune is due" (`OutOfSync`), with pruning disabled it can never be deleted, so it must
-    /// not pin the status (finding H2).
+    /// not pin the status.
     prune_enabled: bool,
-    /// The aggregated health verdict of this pass (`T09.5`).
+    /// The aggregated health verdict of this pass.
     ///
     /// It only selects the requeue interval ([`plan_requeue`]): a `Progressing` `Application` is
     /// polled every [`PROGRESSING_REQUEUE`] instead of every `spec.requeueAfterSeconds`. It never
@@ -268,7 +280,7 @@ pub enum DeleteOutcome {
     AlreadyGone,
 }
 
-/// One imperative create of a lifecycle hook (`T10.3`).
+/// One imperative create of a lifecycle hook.
 #[derive(Debug)]
 pub struct CreateRequest<'a> {
     /// The hook's rendered object (it is never part of the desired state).
@@ -279,7 +291,7 @@ pub struct CreateRequest<'a> {
     pub namespace: Option<&'a str>,
 }
 
-/// One JSON merge patch on the `Application`'s **own** object (`T10.5`).
+/// One JSON merge patch on the `Application`'s **own** object.
 ///
 /// A rollback mutates `spec.syncPolicy.automated` and consumes the `ferriscd.io/operation`
 /// annotation, neither of which is part of the `/status` subresource. Both go through this narrow,
@@ -328,9 +340,9 @@ pub trait Applier: Send + Sync + 'static {
 
     /// Patches the `Application`'s own object (`spec`/`metadata`, never `/status`).
     ///
-    /// Deliberately **not** impersonated (`T12.3`): the object is the tenant's `Application` CR,
+    /// Deliberately **not** impersonated: the object is the tenant's `Application` CR,
     /// which the tenant's ServiceAccount typically cannot write, and the controller must always be
-    /// able to record a rollback (`T10.5`) even when the destination is unavailable.
+    /// able to record a rollback even when the destination is unavailable.
     fn patch_application<'a>(
         &'a self,
         _request: ApplicationPatch<'a>,
@@ -368,7 +380,7 @@ impl DynamicApiApplier {
         }
     }
 
-    /// The field manager every apply uses (trap T5: one stable manager, never `client-side`).
+    /// The field manager every apply uses (one stable manager, never `client-side`).
     ///
     /// Split out of [`Self::new`] so tests can prove the construction path without a cluster:
     /// it must be [`ferriscd_engine::default_field_manager`], never a literal.
@@ -380,7 +392,7 @@ impl DynamicApiApplier {
 
 /// Builds the `PatchParams` of one Server-Side Apply patch.
 ///
-/// `force` is the trap T5 lever: `true` silently steals fields an HPA or another controller
+/// `force` controls SSA field-ownership takeover: `true` silently steals fields an HPA or another controller
 /// owns. `v0.2` pins it to `false`, so a `409` stays visible instead of being resolved by
 /// clobbering.
 fn apply_patch_params(field_manager: &str, force: bool) -> PatchParams {
@@ -421,7 +433,7 @@ impl Applier for DynamicApiApplier {
             let resource = request.key.canonical();
             let api: Api<DynamicObject> =
                 dynamic_api(&client, request.api_resource, request.namespace);
-            // `background()` (finding H1): the API server owns garbage collection, so a
+            // `background`: the API server owns garbage collection, so a
             // finalizer can never block this worker while the object drains.
             match api
                 .delete(&request.key.name, &DeleteParams::background())
@@ -438,7 +450,7 @@ impl Applier for DynamicApiApplier {
     ///
     /// A `PreSync` migration must not be Server-Side Applied: SSA needs a name, so a
     /// `generateName: migrate-` Job would either be rejected or (worse) overwrite the previous
-    /// run of a hook that has the same explicit name (finding H2).
+    /// run of a hook that has the same explicit name.
     fn create<'a>(
         &'a self,
         request: CreateRequest<'a>,
@@ -503,18 +515,18 @@ pub fn apply_body(object: &DynamicObject) -> DynamicObject {
     body
 }
 
-/// Everything one pass needs once the diff gate has decided (`T08.2`, `T10.2`).
+/// Everything one pass needs once the diff gate has decided.
 struct PassRequest<'a> {
     app: &'a Application,
-    /// The cluster access this pass acts through (`T12.3`): the pipeline's own seams for a
+    /// The cluster access this pass acts through: the pipeline's own seams for a
     /// controller-identity `Application`, the pooled impersonated client for a tenant one.
     access: ClusterAccess,
-    /// The destination cluster's discovery cache (`T13.1`): a remote cluster's API surface is not
+    /// The destination cluster's discovery cache: a remote cluster's API surface is not
     /// the control plane's, so nothing in the pass may fall back to it.
     discovery: &'a DiscoveryCache,
     owner: &'a TrackingOwner,
     revision: &'a str,
-    /// The per-source list `revision` is the composite digest of (`T20.1`).
+    /// The per-source list `revision` is the composite digest of.
     ///
     /// Empty for a `v1.0` `spec.source` `Application`. A failure raised inside the pass still carries
     /// it, so the identity a failed pass reports and the per-source rows shown beside it always
@@ -527,15 +539,15 @@ struct PassRequest<'a> {
     orphans: &'a [OrphanCandidate],
     options: &'a SyncOptions,
     decision: SyncDecision,
-    /// The sync-window verdict behind `decision` (`T17.4`): a `Skip` pass applies and prunes
+    /// The sync-window verdict behind `decision`: a `Skip` pass applies and prunes
     /// nothing, and a paused operation requeues for the window boundary.
     window: &'a SyncWindowVerdict,
-    /// `T20.3`: the metric gates declared by `spec.syncPolicy.metricGates` (empty when none).
+    /// The metric gates declared by `spec.syncPolicy.metricGates` (empty when none).
     ///
     /// Carried on the request so the pass-local boundary check cannot disagree with what the diff
     /// gate ran against: `prepare_pass` validated them and refused an unwired pipeline already.
     gates: &'a [ferriscd_crd::MetricGate],
-    /// `T20.3` finding C1: this pass is a **remediation**, so no gate may hold it.
+    /// This pass is a **remediation**, so no gate may hold it.
     ///
     /// A pass that renders a pinned revision — the first pass of a `{"rollback":{"id":N}}` request
     /// and every pass after it while the rollback's `warning` pin stands — is deploying a *known
@@ -620,18 +632,18 @@ impl PassExecution {
     }
 }
 
-/// A rollback this pass must honour (`T10.5`).
+/// A rollback this pass must honour.
 struct RollbackRequested {
     decision: RollbackDecision,
     /// Whether `spec.syncPolicy.automated` still has to be cleared for the pin to hold.
     ///
-    /// The write is **deferred** until the policy gate has accepted the bundle (finding M6): a
+    /// The write is **deferred** until the policy gate has accepted the bundle: a
     /// rollback whose historical manifests violate a policy must leave `spec` exactly as the
     /// operator wrote it, instead of disabling automation for a pass that never applies anything.
     spec_patch_required: bool,
 }
 
-/// Whether a prepared pass may write to the cluster (`T14.1`).
+/// Whether a prepared pass may write to the cluster.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PassMode {
     /// A full reconcile: applies, prunes, `/status` patches, and the documented rollback spec edit.
@@ -642,7 +654,7 @@ enum PassMode {
     Preview,
 }
 
-/// What the OCI fetch half of a pass produced (`T18.4`).
+/// What the OCI fetch half of a pass produced.
 ///
 /// Either the render cache already holds the digest's bundle (so nothing was fetched), or the
 /// artifact was materialized and still has to be rendered. The distinction is what makes the
@@ -661,7 +673,7 @@ enum OciFetch {
     },
 }
 
-/// Everything one pass learns before it writes anything (`T14.1`).
+/// Everything one pass learns before it writes anything.
 ///
 /// Shared by [`InventorySyncPipeline::sync_apply`] and [`InventorySyncPipeline::diff_preview`], so
 /// the API's diff and the controller's reconcile cannot diverge: both resolve policy, cluster,
@@ -669,7 +681,7 @@ enum OciFetch {
 struct PreparedPass {
     owner: TrackingOwner,
     access: ClusterAccess,
-    /// The destination cluster (`T13.1`): its discovery cache answers every kind lookup.
+    /// The destination cluster: its discovery cache answers every kind lookup.
     target: ClusterTarget,
     options: SyncOptions,
     prev_inventory: Inventory,
@@ -677,9 +689,9 @@ struct PreparedPass {
     pass_started: Time,
     rollback: Option<RollbackRequested>,
     /// The deployment identity of the pass: the resolved commit for a single source, the composite
-    /// digest over every declared source for a multi-source `Application` (`T20.1`).
+    /// digest over every declared source for a multi-source `Application`.
     revision: String,
-    /// Per-source revisions in declaration order (`T20.1`); exactly one entry for a single-source
+    /// Per-source revisions in declaration order; exactly one entry for a single-source
     /// `Application`.
     revisions: SourceRevisions,
     bundle: BundleWaves,
@@ -688,7 +700,7 @@ struct PreparedPass {
     summary: DiffSummary,
     spec_hash: String,
     decision: SyncDecision,
-    /// The `AppProject` sync-window verdict this pass was decided with (`T17.4`), evaluated at
+    /// The `AppProject` sync-window verdict this pass was decided with, evaluated at
     /// `pass_started` — the same instant the gate and the requeue hint use, so they cannot disagree.
     window: SyncWindowVerdict,
     statuses: BTreeMap<ResourceKey, DiffStatus>,
@@ -697,12 +709,12 @@ struct PreparedPass {
     prune_enabled: bool,
     desired_inventory: Inventory,
     invalid_ignore_pointers: usize,
-    /// `T20.2`: the pre-sync policy gate's verdict over the rendered bundle.
+    /// The pre-sync policy gate's verdict over the rendered bundle.
     policy_gate: PolicyGateOutcome,
-    /// `T20.3`: the metric gates declared by the spec, copied once so the pass cannot re-read a
+    /// The metric gates declared by the spec, copied once so the pass cannot re-read a
     /// different `spec` than the one it validated.
     metric_gates: Vec<ferriscd_crd::MetricGate>,
-    /// `T20.3` finding C1: this pass renders a **pinned** (remediation) revision, so its gates are
+    /// This pass renders a **pinned** (remediation) revision, so its gates are
     /// inert. Computed here — before anything is fetched — from the same two facts that pin the
     /// revision, so `pinned_revision` and the suppression can never disagree.
     gate_suppressed: bool,
@@ -715,88 +727,88 @@ pub struct InventorySyncPipeline {
     reader: ClusterStateReader,
     applier: Arc<dyn Applier>,
     dry_run: Arc<dyn DryRunApi>,
-    /// Phase 11 render pipeline: `spec.source.renderer` (auto-detected by default) → raw manifests
-    /// → Phase 03/04 parse + normalize → tier-sorted `DesiredResource`s, with a collision-free
+    /// Render pipeline: `spec.source.renderer` (auto-detected by default) → raw manifests
+    /// → parse + normalize → tier-sorted `DesiredResource`s, with a collision-free
     /// render cache in front of the subprocess.
     render: RenderPipeline,
     /// `kustomize`/`helm` binary overrides handed to every render context.
     renderer_binaries: RendererBinaries,
     loader: ManifestLoaderConfig,
     url_policy: RepoUrlPolicy,
-    /// Phase 09 health registry: `(group, kind)` -> evaluator, unknown kinds falling back to the
+    /// Health registry: `(group, kind)` -> evaluator, unknown kinds falling back to the
     /// generic `status.conditions` heuristic.
     health: HealthRegistry,
-    /// Phase 09 health tunables (`LoadBalancer` on a local cluster, spec-only CRs).
+    /// Health tunables (`LoadBalancer` on a local cluster, spec-only CRs).
     health_config: HealthConfig,
-    /// Phase 08 executor pacing (CRD `Established` wait, `Replace` delete wait).
+    /// Executor pacing (CRD `Established` wait, `Replace` delete wait).
     execution_policy: ExecutionPolicy,
-    /// Phase 10 wave/hook state machine (timeouts, wave gate, requeue hint).
+    /// Wave/hook state machine (timeouts, wave gate, requeue hint).
     machine: SyncMachine,
-    /// `T12.1`: reads the `AppProject` an `Application` references. `None` is a wiring bug and
+    /// Reads the `AppProject` an `Application` references. `None` is a wiring bug and
     /// refuses every sync (fail closed) — policy is never silently skipped.
     project_source: Option<Arc<dyn ProjectSource>>,
-    /// `T17.4`: reports an unusable `spec.syncWindows` entry on the `AppProject` `/status`.
+    /// Reports an unusable `spec.syncWindows` entry on the `AppProject` `/status`.
     project_status: Option<Arc<dyn ProjectStatusSink>>,
     /// Projects that have already produced the "`spec.syncWindows` cannot be evaluated" warning
-    /// (finding M3). A permanently broken project fails closed on every single pass, so without
+    /// . A permanently broken project fails closed on every single pass, so without
     /// this the same line would be repeated by every reconcile forever and bury everything else;
     /// the first occurrence stays a `warn!` (it is actionable) and the rest is `debug!`.
     ///
     /// Only project names are stored: a broken project that is fixed and broken again warns again,
     /// because the entry is removed as soon as the windows evaluate.
     invalid_window_warned: std::sync::Mutex<BTreeSet<String>>,
-    /// `T12.2`: which namespaces may host `Application` objects; the safe default is the
+    /// Which namespaces may host `Application` objects; the safe default is the
     /// control-plane namespace only.
     application_scope: ApplicationScope,
-    /// `T12.3`: how an `Application`'s `serviceAccountName` is turned into cluster access. `None`
+    /// How an `Application`'s `serviceAccountName` is turned into cluster access. `None`
     /// means impersonation is not wired, and an `Application` that asks for it is refused rather
     /// than silently deployed with the controller's own identity.
     impersonation: Option<Arc<dyn ImpersonationSource>>,
-    /// `T12.4`: how a repository URL is turned into `RepoCredentials`. `None` — the default —
-    /// clones every repository anonymously, exactly as before `T12.4`; that stays correct for
+    /// How a repository URL is turned into `RepoCredentials`. `None` — the default —
+    /// clones every repository anonymously, exactly as before; that stays correct for
     /// public repositories, which is why a missing source is not an error (unlike a missing
     /// [`ProjectSource`], which would disable multi-tenancy).
     credentials: Option<Arc<dyn CredentialSource>>,
-    /// `T13.1`: how `spec.destination.cluster` is resolved to a client and a discovery cache.
+    /// How `spec.destination.cluster` is resolved to a client and a discovery cache.
     /// `None` means only `in-cluster` is addressable, and any other name is a terminal error —
     /// never a silent fallback to the control plane, which would deploy into the wrong cluster.
     clusters: Option<Arc<dyn ClusterSource>>,
-    /// `T15.1`: the Prometheus recorder, or `None` (metrics disabled). It observes the Git fetch
+    /// The Prometheus recorder, or `None` (metrics disabled). It observes the Git fetch
     /// duration and bridges the render cache's own counters — nothing else in the pipeline is
     /// instrumented, so the metric surface stays small and matching the roadmap's families.
     metrics: Option<crate::metrics::Metrics>,
-    /// `T17.2`: optional compliance audit logger for `controller.impersonation` resolutions.
+    /// Optional compliance audit logger for `controller.impersonation` resolutions.
     audit: Option<crate::audit::AuditLogger>,
-    /// `T20.2`: cluster-wide policy rules (`ConfigMap/ferriscd-policies-cm`). `None` means the
+    /// Cluster-wide policy rules (`ConfigMap/ferriscd-policies-cm`). `None` means the
     /// cluster configures none, which leaves `AppProject.spec.policyRules[]` in force.
     policy_rule_source: Option<Arc<dyn crate::policy_rules::PolicyRuleSource>>,
-    /// `T20.2`: the policy gate, held across passes so the compiled-program cache is reused.
+    /// The policy gate, held across passes so the compiled-program cache is reused.
     policy_gate: PolicyGate,
-    /// `T20.3`: the admin-allowlisted Prometheus providers
+    /// The admin-allowlisted Prometheus providers
     /// (`ConfigMap/ferriscd-metrics-providers-cm`), read on demand — one scoped `GET`, and only for
     /// an `Application` that actually declares a metric gate.
     ///
     /// `None` means this build cannot resolve a provider, and an `Application` that declares a gate
     /// is refused **terminally** rather than promoted without a sample (fail closed).
     metric_providers: Option<Arc<dyn crate::metric_gate::MetricProviderSource>>,
-    /// `T20.3`: the bounded Prometheus query transport. `None` fails closed exactly like an
+    /// The bounded Prometheus query transport. `None` fails closed exactly like an
     /// unwired provider source: a gate that cannot be sampled must never be skipped.
     metric_transport: Option<Arc<dyn crate::metric_gate::MetricQueryTransport>>,
-    /// `T18.1`: what ownership stamp every permanent resource receives before the diff and the
+    /// What ownership stamp every permanent resource receives before the diff and the
     /// apply. The default (`StampOptions::tracking_id_only`) is the `v1.0` behaviour; the opt-in
     /// `--enable-drift-watcher` adds the `ferriscd.io/managed-by` / `ferriscd.io/app-hash` label
-    /// pair a label-scoped `DriftWatcher` selects on (`T18.2`).
+    /// pair a label-scoped `DriftWatcher` selects on.
     stamp: ferriscd_engine::inventory::StampOptions,
-    /// `T18.2`: where every confirmed apply/prune records its `metadata.resourceVersion`, so the
+    /// Where every confirmed apply/prune records its `metadata.resourceVersion`, so the
     /// opt-in drift watcher can suppress the watch event FerrisCD's own write produces. `None`
     /// (the default) records nothing, which is exactly the pre-`v1.2` behaviour.
     self_echo: Option<Arc<crate::drift_watcher::SelfEchoCache>>,
-    /// `T18.4`: the registry transport that materializes `spec.source.oci`.
+    /// The registry transport that materializes `spec.source.oci`.
     ///
     /// `None` means this build cannot fetch an artifact, and an OCI `Application` is refused
     /// **terminally** — never rendered as an empty bundle and never silently fetched from Git.
     oci: Option<Arc<dyn OciClient>>,
-    /// `T18.4`: which `spec.source.oci.url` schemes that client may dial.
+    /// Which `spec.source.oci.url` schemes that client may dial.
     ///
     /// [`OciUrlPolicy::Production`] (the default) is HTTPS-only; plaintext is reachable only through
     /// the controller's explicit local-development opt-in (`--allow-local-repos`), which a
@@ -839,7 +851,7 @@ impl std::fmt::Debug for InventorySyncPipeline {
     }
 }
 
-/// What a metric gate allowed at a wave boundary (`T20.3`).
+/// What a metric gate allowed at a wave boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Promotion {
     /// Promotion may continue: the state machine's action stands.
@@ -848,11 +860,11 @@ enum Promotion {
     Held,
 }
 
-/// Persists "the gate is holding promotion" (`T20.3`).
+/// Persists "the gate is holding promotion".
 ///
 /// The operation stays `Running` on the wave it converged from, so a controller restart resumes at
 /// exactly that boundary. Both timeout clocks move to `now`: a bake is not a stuck rollout (the
-/// `T17.4` sync-window rule), and the wait is expressed as a requeue hint — never a `sleep`.
+/// sync-window rule), and the wait is expressed as a requeue hint — never a `sleep`.
 fn hold_promotion(
     request: &PassRequest<'_>,
     step: SyncStep,
@@ -943,7 +955,7 @@ impl InventorySyncPipeline {
         }
     }
 
-    /// Wires the Prometheus recorder (`T15.1`).
+    /// Wires the Prometheus recorder.
     ///
     /// Without one the pipeline behaves exactly as before: no allocation, no lock, no metric. The
     /// recorder observes the Git fetch duration (`Self::fetch_desired`) and bridges the render
@@ -954,32 +966,32 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the compliance audit logger (`T17.2`) for `controller.impersonation` resolutions.
+    /// Wires the compliance audit logger for `controller.impersonation` resolutions.
     #[must_use]
     pub fn with_audit(mut self, audit: crate::audit::AuditLogger) -> Self {
         self.audit = Some(audit);
         self
     }
 
-    /// Selects what the ownership stamp writes (`T18.1`).
+    /// Selects what the ownership stamp writes.
     ///
     /// `StampOptions::tracking_id_only` (the default) stamps the `ferriscd.io/tracking-id`
     /// annotation only. `StampOptions::with_drift_labels` additionally stamps the
     /// `ferriscd.io/managed-by` and `ferriscd.io/app-hash` labels, which is what lets a
-    /// label-scoped `DriftWatcher` filter server-side (`T18.2`, `--enable-drift-watcher`).
+    /// label-scoped `DriftWatcher` filter server-side (`--enable-drift-watcher`).
     #[must_use]
     pub fn with_stamp_options(mut self, stamp: ferriscd_engine::inventory::StampOptions) -> Self {
         self.stamp = stamp;
         self
     }
 
-    /// The ownership stamp this pipeline applies (`T18.1`).
+    /// The ownership stamp this pipeline applies.
     #[must_use]
     pub fn stamp_options(&self) -> ferriscd_engine::inventory::StampOptions {
         self.stamp
     }
 
-    /// Wires the `T18.2` self-echo cache: every confirmed apply/prune records the write it made, so
+    /// Wires the self-echo cache: every confirmed apply/prune records the write it made, so
     /// the opt-in drift watcher can drop the watch event that write produces (without it, a
     /// generation-less `ConfigMap`/`Secret` would loop apply → watch → apply forever).
     ///
@@ -991,15 +1003,15 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// The wired self-echo cache, if any (`T18.2`).
+    /// The wired self-echo cache, if any.
     #[must_use]
     pub fn self_echo(&self) -> Option<&Arc<crate::drift_watcher::SelfEchoCache>> {
         self.self_echo.as_ref()
     }
 
-    /// Wires the OCI registry client that serves `spec.source.oci` (`T18.4`).
+    /// Wires the OCI registry client that serves `spec.source.oci`.
     ///
-    /// Without one, an OCI `Application` is refused with a **terminal** diagnostic: the pre-`T18.4`
+    /// Without one, an OCI `Application` is refused with a **terminal** diagnostic: the pre
     /// behaviour, kept honest rather than turned into a silent empty render. The production
     /// controller always wires a [`RegistryOciClient`](ferriscd_engine::repo::RegistryOciClient) —
     /// this seam exists so a test can script the registry without a socket.
@@ -1009,7 +1021,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Selects the `spec.source.oci.url` transport policy (`T18.4`).
+    /// Selects the `spec.source.oci.url` transport policy.
     ///
     /// [`OciUrlPolicy::Production`] (the default) accepts `oci://`/`https://` only. The
     /// local-development opt-in (`--allow-local-repos`) selects [`OciUrlPolicy::AllowLocal`], which
@@ -1020,13 +1032,13 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// The wired OCI registry client, if any (`T18.4`).
+    /// The wired OCI registry client, if any.
     #[must_use]
     pub fn oci_client(&self) -> Option<&Arc<dyn OciClient>> {
         self.oci.as_ref()
     }
 
-    /// The `spec.source.oci.url` transport policy (`T18.4`).
+    /// The `spec.source.oci.url` transport policy.
     #[must_use]
     pub fn oci_url_policy(&self) -> OciUrlPolicy {
         self.oci_url_policy
@@ -1037,7 +1049,7 @@ impl InventorySyncPipeline {
     /// A metric/test seam, not part of the stable API. Every in-place mutation goes through
     /// [`Applier`]; every *prediction* goes through [`DryRunApi`] (`dryRun=All`) and is
     /// deliberately **not** counted here. The delta across two reconciles is therefore exactly
-    /// "how many mutating `Patch` calls did that pass issue", which is the seam the T07.5
+    /// "how many mutating `Patch` calls did that pass issue", which is the seam the
     /// invariant is asserted on: an already-synced `Application` performs zero of them (its
     /// dry-run PATCHes still happen, and must).
     #[doc(hidden)]
@@ -1054,7 +1066,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the `AppProject` `/status` writer (`T17.4`).
+    /// Wires the `AppProject` `/status` writer.
     ///
     /// Without one, a project with an unparseable `spec.syncWindows` is still deny-all (the runtime
     /// guard does not depend on the reporter) — the operator just has to read the sync-pipeline log
@@ -1065,7 +1077,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the `AppProject` reader the policy enforcer uses (`T12.1`).
+    /// Wires the `AppProject` reader the policy enforcer uses.
     ///
     /// Without one the pipeline refuses every sync (`Ready=False`): a missing project source is a
     /// wiring bug, and treating it as "permissive" would silently disable multi-tenancy.
@@ -1075,7 +1087,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the cluster-wide policy rule reader (`T20.2`).
+    /// Wires the cluster-wide policy rule reader.
     ///
     /// Without one only `AppProject.spec.policyRules[]` is enforced, which is the documented
     /// behaviour of a cluster that configures no `ConfigMap/ferriscd-policies-cm`.
@@ -1095,7 +1107,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the `T20.3` Prometheus provider allowlist
+    /// Wires the Prometheus provider allowlist
     /// (`ConfigMap/ferriscd-metrics-providers-cm`).
     ///
     /// Without it an `Application` that declares `spec.syncPolicy.metricGates` is refused
@@ -1110,7 +1122,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the `T20.3` bounded Prometheus query transport (see [`Self::with_metric_providers`]).
+    /// Wires the bounded Prometheus query transport (see [`Self::with_metric_providers`]).
     #[must_use]
     pub fn with_metric_transport(
         mut self,
@@ -1120,7 +1132,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Sets the namespaces that may host `Application` objects (`T12.2`).
+    /// Sets the namespaces that may host `Application` objects.
     ///
     /// The safe default is [`ApplicationScope::default`] (`ferriscd-system` only); the controller
     /// passes the same scope it watches, so the guard and the watch never disagree.
@@ -1136,21 +1148,21 @@ impl InventorySyncPipeline {
         &self.application_scope
     }
 
-    /// Wires the pooled `ServiceAccount` impersonation seam (`T12.3`).
+    /// Wires the pooled `ServiceAccount` impersonation seam.
     ///
     /// Without it an `Application` that sets `spec.serviceAccountName` is **refused**
     /// ([`ReconcileError::Impersonation`] via [`ImpersonationError::NotWired`]): deploying it with
     /// the controller's own identity instead would hand a tenant the controller's privileges
-    /// (trap T12). `Application`s that name no `serviceAccountName` are unaffected.
+    /// . `Application`s that name no `serviceAccountName` are unaffected.
     #[must_use]
     pub fn with_impersonation_source(mut self, source: Arc<dyn ImpersonationSource>) -> Self {
         self.impersonation = Some(source);
         self
     }
 
-    /// Wires the Secret-backed repository credential store (`T12.4`).
+    /// Wires the Secret-backed repository credential store.
     ///
-    /// Without one every clone is anonymous — the pre-`T12.4` behaviour, which is still the right
+    /// Without one every clone is anonymous — the default behaviour, which is still the right
     /// answer for public repositories and therefore not an error. With one, an `Application`'s
     /// `spec.source.git.repoUrl` is matched against the labeled
     /// [`SecretCredentialStore`](crate::credentials::SecretCredentialStore) templates and the
@@ -1163,7 +1175,7 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Wires the remote-cluster registry (`T13.1`).
+    /// Wires the remote-cluster registry.
     ///
     /// Without one, only `spec.destination.cluster: in-cluster` is addressable and any other name
     /// is a **terminal** [`ReconcileError::Cluster`]: silently deploying a remote `Application`
@@ -1178,10 +1190,10 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Resolves the credentials one repository is cloned with (`T12.4`).
+    /// Resolves the credentials one repository is cloned with.
     ///
     /// The lookup happens **after** the `AppProject` policy has authorized the repository URL
-    /// (`T12.1`), so a credential is never resolved for an `Application` the project does not
+    /// , so a credential is never resolved for an `Application` the project does not
     /// permit, and **before** the URL is fetched, so the clone never starts anonymously.
     ///
     /// # Errors
@@ -1194,7 +1206,7 @@ impl InventorySyncPipeline {
         };
         let credentials = source.credentials_for(repo_url).await?;
         tracing::debug!(
-            // Finding M4: this line and the `/status` message that may quote it go through the
+            // This line and the `/status` message that may quote it go through the
             // shared redaction helper — a Git remote routinely embeds a personal access token.
             repo = %manifest::redact_repo_url(repo_url),
             credentials = %credentials,
@@ -1203,13 +1215,13 @@ impl InventorySyncPipeline {
         Ok(credentials)
     }
 
-    /// Resolves the destination cluster of `app` to the seams this pass uses (`T13.1`).
+    /// Resolves the destination cluster of `app` to the seams this pass uses.
     ///
     /// Called **after** [`AppProjectPolicy::check_application`] authorized
     /// `(spec.destination.cluster, spec.destination.namespace)`, so a tenant can only ever probe
     /// cluster names its own project lists. `in-cluster` never consults the registry: it is the
     /// controller's own applier, live source, dry-run source and discovery cache, i.e. exactly the
-    /// wiring Phases 05–12 had. Any other name resolves through the [`ClusterSource`]; a name
+    /// single-cluster wiring. Any other name resolves through the [`ClusterSource`]; a name
     /// nothing registers is a **terminal** [`ReconcileError::Cluster`] — never a silent fallback to
     /// the control plane, which would apply the manifests into the wrong cluster.
     ///
@@ -1220,7 +1232,7 @@ impl InventorySyncPipeline {
     fn target_for(&self, app: &Application) -> Result<ClusterTarget, ReconcileError> {
         // The name is compared **trimmed**, consistently with `AppProjectPolicy` (which trims both
         // the `Application`'s destination and the project's entries). A blank name is a typo, never
-        // an implicit `in-cluster`: `serde(default)` already covers the omitted field (finding M11).
+        // an implicit `in-cluster`: `serde(default)` already covers the omitted field.
         let cluster = app.spec.destination.cluster.trim();
         if cluster.is_empty() {
             return Err(ReconcileError::Cluster(ClusterError::InvalidName {
@@ -1253,14 +1265,14 @@ impl InventorySyncPipeline {
         clusters.target(cluster)
     }
 
-    /// Resolves the cluster access one `Application` deploys through (`T12.3`).
+    /// Resolves the cluster access one `Application` deploys through.
     ///
     /// The `ServiceAccount` is resolved in `spec.destination.namespace` — never in the
-    /// `Application`'s own namespace (ADR-007) — and only after the caller has run
+    /// `Application`'s own namespace — and only after the caller has run
     /// [`AppProjectPolicy::check_application`], i.e. after the project has authorized the
     /// destination *and* the `ServiceAccount` name. The identity is resolved **on the target
     /// cluster**: a remote `Application` is impersonated with the remote cluster's own pool
-    /// (`T13.1`), so a tenant never inherits the control plane's connector.
+    /// so a tenant never inherits the control plane's connector.
     ///
     /// # Errors
     ///
@@ -1281,7 +1293,7 @@ impl InventorySyncPipeline {
             Ok(None) => {
                 // No `serviceAccountName`: the target cluster's credential (the controller's own
                 // identity in-cluster). Cloning a `ClusterAccess` is four `Arc` clones, so the
-                // non-impersonated path costs what it did before `T12.3`.
+                // non-impersonated path costs what it did before.
                 return Ok(target.access().clone());
             }
             Err(error) => {
@@ -1384,13 +1396,13 @@ impl InventorySyncPipeline {
         self
     }
 
-    /// Render-cache counters (`hits`/`misses`/`entries`), for Phase 15 metrics and tests.
+    /// Render-cache counters (`hits`/`misses`/`entries`), for Prometheus metrics and tests.
     #[must_use]
     pub fn render_cache_stats(&self) -> ferriscd_engine::manifest::RenderCacheStats {
         self.render.cache().stats()
     }
 
-    /// Overrides the health tunables (`T09.5`).
+    /// Overrides the health tunables.
     ///
     /// A local cluster needs `health_config.load_balancer = LoadBalancerPolicy::Ignore`, otherwise
     /// every `Service: LoadBalancer` stays `Progressing` forever (there is no cloud provider to
@@ -1432,7 +1444,7 @@ impl InventorySyncPipeline {
         self.url_policy
     }
 
-    /// Overrides the wave/hook state machine (`T10.1` tunables).
+    /// Overrides the wave/hook state machine (tunables).
     ///
     /// Production uses [`SyncMachine::default`] (5 s requeue, 10 min wave and operation timeouts);
     /// hermetic tests shorten the timeouts so a stuck wave is provable without sleeping.
@@ -1453,19 +1465,19 @@ impl InventorySyncPipeline {
     /// The pass is one of two shapes, and which one is a property of the **commit**, not of a
     /// configuration flag (see [`BundleWaves::needs_operation`]):
     ///
-    /// * a single hook-less wave is applied in one pass exactly like Phase 08
+    /// * a single hook-less wave is applied in one pass
     ///   ([`Self::run_single_pass`]);
     /// * anything with several waves, a lifecycle hook, or an operation that is already running is
     ///   driven by [`SyncMachine`] across requeues ([`Self::run_operation`]).
     async fn sync_apply(&self, app: &Application) -> Result<ApplyOutcome, ReconcileError> {
         let prepared = self.prepare_pass(app, PassMode::Apply).await?;
-        // `T20.1`: the per-source list this pass publishes, computed once from the same resolution
+        // The per-source list this pass publishes, computed once from the same resolution
         // `prepared.revision` was derived from. Every path that reports a revision — success, a
         // partial/terminal sync failure, a history entry — publishes this list with it, so
         // `status.sync.revision` and `status.sync.revisions` can never describe different passes.
         let published = prepared.revisions.published(&app.spec);
 
-        // --- Phase 08/10: execute -------------------------------------------------------
+        // --- Execute sync plan / wave state machine -----------------------------------
         let request = PassRequest {
             app,
             access: prepared.access.clone(),
@@ -1493,7 +1505,7 @@ impl InventorySyncPipeline {
             waves = prepared.bundle.plan.wave_count(),
             prune_enabled = prepared.prune_enabled,
         );
-        // `T20.3`: a declared metric gate forces the operation state machine even for a
+        // A declared metric gate forces the operation state machine even for a
         // single-wave, hook-less bundle. Without it the gate would be silently unreachable (there
         // is no wave boundary to promote off in a single pass), and a `spec` that asks for a bake
         // would be promoted in one shot — the exact fail-open the gate exists to prevent.
@@ -1510,7 +1522,7 @@ impl InventorySyncPipeline {
         }
         .instrument(sync_span)
         .await?;
-        // The zero-mutation seam (T07.5): only the SSA applies are counted, never a
+        // The zero-mutation seam: only the SSA applies are counted, never a
         // `dryRun=All` prediction.
         self.mutating_applies
             .fetch_add(pass.apply_calls(), Ordering::SeqCst);
@@ -1524,13 +1536,13 @@ impl InventorySyncPipeline {
             // A policy failure (immutable field without `Replace`, an unlisted field manager, a
             // foreign owner) can never be fixed by retrying; everything else is a partial sync the
             // next pass converges from. Both carry the inventory that is already true, so a create
-            // that succeeded never becomes an untracked orphan (finding C1). The retryable case also
-            // carries the `operationState` this pass reached (finding M4): its `activeHooks` records
+            // that succeeded never becomes an untracked orphan. The retryable case also
+            // carries the `operationState` this pass reached: its `activeHooks` records
             // are the only thing that keeps the next pass from creating a second `generateName` hook
             // (a second database migration) instead of observing the one that already exists.
             let message = failure.error.to_string();
             let operation = pass.operation.clone().map(Box::new);
-            // `T20.1` finding M1: the failure still resolved every source, so it publishes the
+            // The failure still resolved every source, so it publishes the
             // composite identity **and** the per-source list that identity is computed from. Reporting
             // the new composite next to the previous deployment's list would describe a commit set
             // that is not what `status.sync.revision` names.
@@ -1541,7 +1553,7 @@ impl InventorySyncPipeline {
                     inventory: next_inventory,
                     revision: Some(prepared.revision.clone()),
                     revisions,
-                    // Finding H-A: a terminal failure drops nothing either. The state (and with it
+                    // A terminal failure drops nothing either. The state (and with it
                     // `activeHooks`) has to reach `/status` for both failure classes, or the next
                     // pass sees a hook that already exists as untracked.
                     operation,
@@ -1556,7 +1568,7 @@ impl InventorySyncPipeline {
             });
         }
 
-        // --- Phase 10: history, and consuming a completed rollback request ---------------
+        // --- History and consuming a completed rollback request -----------------------
         let deployment_is_new = prepared
             .previous_status
             .sync
@@ -1564,7 +1576,7 @@ impl InventorySyncPipeline {
             .and_then(|sync| sync.last_synced_revision.as_deref())
             != Some(prepared.revision.as_str());
         let operation = pass.operation.clone().or_else(|| {
-            // A single-pass sync is an operation too (`T10.5`): recording it is what makes a later
+            // A single-pass sync is an operation too: recording it is what makes a later
             // `{"rollback":{"id":N}}` possible for an application that has no waves.
             pass.settled.then(|| {
                 succeeded_operation(
@@ -1579,7 +1591,7 @@ impl InventorySyncPipeline {
                 &prepared.previous_status,
                 app,
                 operation,
-                // `T20.1`: a deployment of an `Application` that declares `spec.sources` records
+                // A deployment of an `Application` that declares `spec.sources` records
                 // every source revision in the history entry, which is what a later rollback
                 // re-pins.
                 &published,
@@ -1592,14 +1604,14 @@ impl InventorySyncPipeline {
             // The request has been honoured: consuming it keeps it from re-triggering forever. A
             // rollback's pin now lives in `/status`, next to its warning condition; a manual sync has
             // no trace at all, and `manual_operation()` reads this annotation, so leaving it behind
-            // would keep bypassing `automated: None` on every requeue (finding `P14-C1`).
+            // would keep bypassing `automated: None` on every requeue.
             self.consume_operation(app, value, prepared.rollback.as_ref())
                 .await?;
         }
 
-        // --- Phase 09: health --------------------------------------------------------------
+        // --- Health assessment --------------------------------------------------------
         // Assessed from the pass-level live read on **every** pass, including a `Skip` one: health
-        // and sync are orthogonal (T09.5 trap guard). A `Deployment` can be `Synced` and
+        // and sync are orthogonal. A `Deployment` can be `Synced` and
         // `ImagePullBackOff` at the same time, and it can be `OutOfSync` (an HPA owns
         // `spec.replicas`) while every pod is serving.
         let assessment = self.assess_health(
@@ -1625,7 +1637,7 @@ impl InventorySyncPipeline {
                     state.sync_phase.unwrap_or(SyncPhase::Sync),
                     state.current_wave,
                 );
-                // `T20.3`: a held operation is not "waiting for a wave to become Healthy" — the
+                // A held operation is not "waiting for a wave to become Healthy" — the
                 // wave already converged and the *gate* is what is holding promotion. Say so, or
                 // an operator reads a perfectly working canary as a stuck rollout.
                 match state.metric_gate.as_ref() {
@@ -1681,14 +1693,14 @@ impl InventorySyncPipeline {
         })
     }
 
-    /// Collects everything a pass learns **before** it writes anything (`T14.1`).
+    /// Collects everything a pass learns **before** it writes anything.
     ///
     /// This is the whole read-only half of a reconcile: tenancy policy, the destination cluster and
     /// identity, the desired bundle (resolved commit → render → normalize → scope), the live read of
     /// `desired ∪ status.inventory`, the ownership gate, and the SSA `dryRun=All` diff. Nothing here
     /// applies, prunes, or patches anything (except the documented rollback spec edit, which
     /// [`PassMode::Preview`] suppresses), so the control-plane API's `GET .../diff` can run the very
-    /// same code in-process instead of duplicating the engine (finding C9) — a preview can therefore
+    /// same code in-process instead of duplicating the engine — a preview can therefore
     /// never disagree with the reconcile that follows it.
     ///
     /// # Errors
@@ -1712,18 +1724,18 @@ impl InventorySyncPipeline {
                 .to_owned(),
         })?;
 
-        // --- Phase 12 (`T12.1`/`T12.2`): tenancy policy, *before* anything is cloned ------
+        // --- Tenancy policy, *before* anything is cloned ------------------------------
         // The project is read from the control-plane namespace and enforced here, before the
         // repository is resolved: an `Application` the project does not permit must never cause a
         // fetch, a render, a `dryRun=All` PATCH, an apply, or a prune. A missing project is a
         // terminal denial, never an implicit "allow".
         let policy = self.load_project_policy(app).await?;
         policy.check_application(app, &self.application_scope)?;
-        // `T13.1`: the project has authorized `(destination.cluster, destination.namespace)`, so
+        // The project has authorized `(destination.cluster, destination.namespace)`, so
         // this is the first point at which the cluster registry may be consulted — a tenant can
         // therefore only probe cluster names its project lists.
         let target = self.target_for(app)?;
-        // `T12.3`: the project has also authorized the `serviceAccountName`, so this is the first
+        // The project has also authorized the `serviceAccountName`, so this is the first
         // point at which the identity may be resolved — in the destination namespace, never in the
         // `Application`'s own namespace, and on the destination **cluster**.
         let access = self.access_for(app, &target)?;
@@ -1732,7 +1744,7 @@ impl InventorySyncPipeline {
         let previous_status = app.status.clone().unwrap_or_default();
         let pass_started = now();
 
-        // --- Phase 20 (`T20.3`): metric gates must be samplable or the pass is refused ----------
+        // --- Metric gates must be samplable or the pass is refused --------------------
         // Checked here, before anything is fetched, rendered, diffed or applied: an `Application`
         // that declares a gate a *build* cannot sample would otherwise be promoted silently, which
         // is the fail-open the gate exists to prevent. `spec.syncPolicy.metricGates` is validated by
@@ -1759,7 +1771,7 @@ impl InventorySyncPipeline {
             });
         }
 
-        // --- Phase 10: the rollback request decides *which commit* this pass sees ---------
+        // --- Rollback request decides *which commit* this pass sees -------------------
         // Parsed before the diff gate and before `spec.source` is resolved: a rollback that first
         // applied `HEAD` and then "rolled back" would have mutated the cluster towards the wrong
         // commit (and, with `selfHeal`, fought itself on every requeue).
@@ -1770,7 +1782,7 @@ impl InventorySyncPipeline {
             .as_ref()
             .map(|rollback| rollback.decision.pinned_revision().to_owned())
             .or_else(|| pinned_rollback_revision(&previous_status));
-        // `T20.3` finding C1: both halves of "this pass is a remediation". The first pass renders the
+        // Both halves of "this pass is a remediation". The first pass renders the
         // revision an operator (or a failed metric gate) asked to go back to; every pass after it
         // renders the revision the standing rollback warning pinned, until automation is re-enabled.
         // Neither is a promotion of the current revision, so neither may be gated.
@@ -1792,7 +1804,7 @@ impl InventorySyncPipeline {
             );
         }
 
-        // `T20.1`: `fetch_desired` resolves **every** declared source before anything is rendered,
+        // `fetch_desired` resolves **every** declared source before anything is rendered,
         // so a partial fetch failure (source 2 of 2) fails the whole pass atomically: nothing has
         // been applied, and the inventory the caller patches back is the one it read.
         let pending_refresh = self.pending_refresh_token(app);
@@ -1826,7 +1838,7 @@ impl InventorySyncPipeline {
             )
             .await?;
 
-        // `T12.1`: re-check **every** rendered resource on its *actual* scope. Scope normalization
+        // Re-check **every** rendered resource on its *actual* scope. Scope normalization
         // is what makes "namespaced vs cluster-scoped" and the effective namespace facts, so a
         // manifest that hardcodes `metadata.namespace: kube-system` (preserved by Stage 2) or ships
         // a `ClusterRoleBinding` is caught here — before the partition, the ownership stamp, the
@@ -1834,7 +1846,7 @@ impl InventorySyncPipeline {
         // imperatively but they are still rendered resources.
         policy.check_resources(&app.spec.destination.cluster, &resources)?;
 
-        // --- Phase 20 (`T20.2`): pre-sync policy gate --------------------------------------
+        // --- Pre-sync policy gate -----------------------------------------------------
         // Immediately after Stage-2 scope normalization — the resources are the very bodies the
         // applier would receive, namespaces and kinds already resolved — and before the live read,
         // the `dryRun=All` diff, every apply and every prune. An `Enforce` violation therefore
@@ -1857,8 +1869,8 @@ impl InventorySyncPipeline {
             })));
         }
 
-        // --- Phase 10: the rollback's spec edit, now that the bundle is allowed ------------
-        // Finding M6: `spec.syncPolicy.automated` is cleared *after* the policy gate, so a rollback
+        // --- Apply rollback spec edit now that the bundle is allowed ------------------
+        // `spec.syncPolicy.automated` is cleared *after* the policy gate, so a rollback
         // the gate refuses leaves the operator's spec exactly as written — it applies nothing, so
         // it must not silently stop following Git either. A preview never writes at all.
         if let Some(rollback) = &rollback
@@ -1867,7 +1879,7 @@ impl InventorySyncPipeline {
             self.pin_automation_off(app, rollback).await?;
         }
 
-        // --- Phase 17 (`T17.4`): the deployment-governance verdict -------------------------
+        // --- Deployment-governance verdict (sync windows) -----------------------------
         // Evaluated after the pre-sync policy gate (a policy refusal is terminal and must cost the
         // cluster nothing, not even the `AppProject` `/status` write this can emit) and before the
         // live read, the `dryRun=All` diff, every apply and every prune. The engine takes the
@@ -1877,12 +1889,12 @@ impl InventorySyncPipeline {
             .evaluate_sync_windows(&policy, app, &pass_started, mode)
             .await;
 
-        // --- Phase 10: hooks out of the desired state, permanent set into waves ------------
+        // --- Partition hooks out of desired state, permanent set into waves -----------
         // The partition is what keeps a hook out of `status.inventory`, the pruner's universe and
-        // the drift diff (finding H2), so it happens before anything is stamped, planned or read.
+        // the drift diff, so it happens before anything is stamped, planned or read.
         let mut bundle = BundleWaves::partition(resources).map_err(ReconcileError::Manifest)?;
         // Stamp ownership *after* scope normalization, because the marker is rendered from the
-        // final GKNN key (Phase 05 mirrors the effective namespace onto the key) — and only onto
+        // final GKNN key (`ScopeNormalizer` mirrors the effective namespace onto the key) — and only onto
         // the permanent half: a hook is never prunable inventory.
         stamp_ownership(bundle.hooks.permanent_mut(), &owner, self.stamp)?;
         // The wave plan owns clones of the permanent resources, so it has to be re-derived from the
@@ -1890,7 +1902,7 @@ impl InventorySyncPipeline {
         // `ferriscd.io/tracking-id` and report that annotation as permanent drift.
         bundle.replan().map_err(ReconcileError::Manifest)?;
 
-        // --- Phase 20 (`T20.3` finding M6): a gate that matches no wave is never silent ---------
+        // --- A metric gate that matches no wave is never silent -----------------------
         // A gate is evaluated at the boundary *after* its wave, so one naming a wave this bundle does
         // not render can never fire. That is not a bypass — the promotion it was meant to guard is
         // simply not the one it names — but an operator who typed `afterWave: 2` against a two-wave
@@ -1919,9 +1931,9 @@ impl InventorySyncPipeline {
                      status.inventory; refusing to sync (check the source paths and the repository \
                      contents). Set {ALLOW_EMPTY_DESIRED_ENV}=1 to allow pruning the entire \
                      inventory",
-                    // Finding M4: this message reaches `Application.status`, so every repository URL
+                    // This message reaches `Application.status`, so every repository URL
                     // is quoted through the shared redaction helper — a Git remote routinely carries
-                    // a personal access token. `T20.1`: a multi-source `Application` names all of
+                    // a personal access token.: a multi-source `Application` names all of
                     // them, so the operator can see which source rendered nothing.
                     describe_sources(app),
                     prev_inventory.len()
@@ -1941,7 +1953,7 @@ impl InventorySyncPipeline {
                 &requests,
                 // The destination cluster's snapshot: a remote cluster resolves the same GKNN to a
                 // different plural/scope (or not at all), so the control plane's cache must never
-                // answer for it (`T13.1`).
+                // answer for it.
                 target.discovery(),
                 &in_bundle_crds,
                 &in_bundle_namespaces,
@@ -1950,7 +1962,7 @@ impl InventorySyncPipeline {
             .instrument(live_span)
             .await?;
 
-        // Trap guard: ownership is verified for the whole bundle *before* any mutation — and
+        // Ownership is verified for the whole bundle *before* any mutation — and
         // before the dry-run pass, so an object another `Application` owns never even receives a
         // `dryRun=All` PATCH. The failure is terminal and still reports `OutOfSync`.
         if let Err(err) = reject_foreign_ownership(bundle.hooks.permanent(), &live) {
@@ -1958,13 +1970,13 @@ impl InventorySyncPipeline {
                 message: err.to_string(),
                 inventory: prev_inventory,
                 revision: Some(revision),
-                // `T20.1` finding M1: this pass already resolved every source, so the composite it
+                // This pass already resolved every source, so the composite it
                 // reports is published with the list that composite is computed from.
                 revisions: revisions.published(&app.spec),
             });
         }
 
-        // --- Phase 07: diff gate -------------------------------------------------------
+        // --- Diff gate ----------------------------------------------------------------
         // The dry-run diff runs over the *permanent* stamped slice the applier receives (see
         // `DryRunEvaluator::evaluate`'s desired-body contract): diffing a pre-stamp body would look
         // like a request to remove `ferriscd.io/tracking-id`, leaving every resource `OutOfSync`
@@ -2005,7 +2017,7 @@ impl InventorySyncPipeline {
             .collect();
         // A resource the pass-level live read deferred on a *Namespace* cannot be applied yet;
         // one deferred on a *CRD* is planned as an apply, because the executor establishes the
-        // CRD and refreshes discovery inside this very pass (T08.3, trap T6).
+        // CRD and refreshes discovery inside this very pass.
         let deferred: BTreeSet<ResourceKey> = bundle
             .hooks
             .permanent()
@@ -2050,7 +2062,7 @@ impl InventorySyncPipeline {
         })
     }
 
-    /// Computes the read-only diff preview the control-plane API serves (`T14.1`).
+    /// Computes the read-only diff preview the control-plane API serves.
     ///
     /// It is [`Self::prepare_pass`] in [`PassMode::Preview`] and nothing else: no apply, no prune,
     /// no `/status` patch, no annotation patch, no counter for mutating applies. The returned
@@ -2079,14 +2091,14 @@ impl InventorySyncPipeline {
             summary: prepared.summary,
             desired: prepared.desired_inventory.len(),
             // A blocking policy violation means the next reconcile would refuse this bundle, so a
-            // preview must not claim it is applicable (finding C9: the preview and the reconcile
+            // preview must not claim it is applicable (the preview and the reconcile
             // cannot disagree).
             would_sync: prepared.decision.is_execute() && prepared.policy_gate.allowed(),
             policy_violations: prepared.policy_gate.violations.clone(),
         })
     }
 
-    /// Applies the whole permanent set in one pass (Phase 08 behaviour).
+    /// Applies the whole permanent set in one pass.
     ///
     /// Used for a bundle with exactly one wave and no lifecycle hooks: there is nothing to order
     /// and nothing to wait for, so the operation state machine would only add a requeue.
@@ -2130,7 +2142,7 @@ impl InventorySyncPipeline {
         }
     }
 
-    /// Drives one step of a multi-wave / hook operation (`T10.1`, `T10.2`, `T10.3`).
+    /// Drives one step of a multi-wave / hook operation.
     ///
     /// One pass does exactly one of the following, and every branch persists the state it reached
     /// **before** the caller requeues (crash safety):
@@ -2151,10 +2163,10 @@ impl InventorySyncPipeline {
             .as_ref()
             .and_then(|status| status.operation_state.clone());
 
-        // 0. `T17.4`: a blocking sync window pauses the operation.
+        // 0.: a blocking sync window pauses the operation.
         //
         // The guard runs *before* the state machine is stepped, so a pass the window blocks can
-        // neither apply a wave nor reach the prune step (the trap guard: never prune while blocked).
+        // neither apply a wave nor reach the prune step (invariant: never prune while blocked).
         // The persisted phase/step is left exactly where it was, and the two clocks
         // (`startedAt`/`phaseStartedAt`) are moved to `now`: a change freeze is not a stuck rollout,
         // so it must not accrue against the ten-minute wave/operation timeouts. The requeue hint is
@@ -2186,7 +2198,7 @@ impl InventorySyncPipeline {
         let mut state = match persisted.as_ref() {
             Some(state) if state.phase == OperationPhase::Running => state.clone(),
             Some(state) if failed_operation_is_not_retried(request, state) => {
-                // Finding M5: a `Failed` operation is only restarted for a **new revision** or an
+                // A `Failed` operation is only restarted for a **new revision** or an
                 // explicit manual operation. Restarting it on every requeue would re-run `PreSync`
                 // (and `SyncFail`) hooks against an unchanged commit — for a `generateName` hook a
                 // brand-new `Job`, i.e. a migration that already failed re-run forever.
@@ -2211,7 +2223,7 @@ impl InventorySyncPipeline {
         };
 
         // 2. The hooks of the persisted step. Idempotent by construction: a hook that is already
-        //    tracked is observed, never created again (finding H2).
+        //    tracked is observed, never created again.
         let step = self.machine.current_step(&state);
         // When `syncOptions.createNamespace: true` is set and `PreSync` actually has hooks to run,
         // ensure the destination namespace exists *before* creating `PreSync` hooks: otherwise a
@@ -2257,7 +2269,7 @@ impl InventorySyncPipeline {
             &state.active_hooks,
         )
         .await;
-        // The records are merged **before** the error is inspected (finding H-NEW): a hook created
+        // The records are merged **before** the error is inspected: a hook created
         // before the failure is only protected by its `activeHooks` record, and `apply_once` can
         // only persist the state the error carries. Merging afterwards would let the retry create a
         // second `migrate-*` `Job` for a hook that already exists.
@@ -2276,7 +2288,7 @@ impl InventorySyncPipeline {
         let hook_run = hook_step.run;
         if let Some(name) = &hook_run.pending_delete {
             // `BeforeHookCreation` deleted a previous run of a named hook and Kubernetes has not
-            // finished reaping it: re-creating now would answer `409 AlreadyExists` (finding M3), so
+            // finished reaping it: re-creating now would answer `409 AlreadyExists`, so
             // this pass only requeues.
             tracing::debug!(
                 app.namespace = %request.owner.namespace,
@@ -2309,14 +2321,14 @@ impl InventorySyncPipeline {
         pass.operation = Some(outcome.state.clone());
         pass.requeue = outcome.action.requeue_after();
 
-        // 4. `T20.3`: the metric gate guards promotion **off** the wave that just converged.
+        // 4.: the metric gate guards promotion **off** the wave that just converged.
         //
         // The machine has already decided to leave `step` (it is `Sync(wave)` and the next action
         // ranks strictly higher). A gate on that boundary turns that decision into a *sample now,
         // promote later*: this pass issues at most one bounded query, persists the progress in
         // `status.operationState.metricGate`, and requeues — no worker ever sleeps on a bake.
         //
-        // `gate_suppressed` is finding C1: a pass that renders a **pinned** revision (the rollback a
+        // `gate_suppressed` is intentional: a pass that renders a **pinned** revision (the rollback a
         // failed gate asked for, or the one the standing rollback warning pins) is a remediation, not
         // a promotion, so it must never be sampled — otherwise the gate fails again on the same
         // dashboard, rewrites the rollback request, and the remediation never lands.
@@ -2387,12 +2399,12 @@ impl InventorySyncPipeline {
             log_plan(request, &plan);
             pass.retained += execution.retained + plan.retained_orphans().len();
             pass.reports.push(execution);
-            // `T10.2` trap guard: a wave that carries a `CustomResourceDefinition` registers new
+            // A wave that carries a `CustomResourceDefinition` registers new
             // kinds only once the API server establishes it, so the next wave must resolve against a
-            // refreshed discovery snapshot (this is `T08.3`'s rule, lifted to the wave boundary).
+            // refreshed discovery snapshot (this is rule, lifted to the wave boundary).
             if request.bundle.plan.contains_crd(target.wave) {
                 // A refresh failure stops the pass, but not the state: the wave that was just
-                // applied (and any hook record) must survive the requeue (finding H-NEW).
+                // applied (and any hook record) must survive the requeue.
                 if let Err(error) = request.discovery.invalidate_and_refresh().await {
                     let inventory =
                         inventory::next_inventory(request.prev_inventory, &pass.confirmed(), &[]);
@@ -2443,7 +2455,7 @@ impl InventorySyncPipeline {
         Ok(pass)
     }
 
-    /// Applies the metric gate that guards promotion off `step` (`T20.3`).
+    /// Applies the metric gate that guards promotion off `step`.
     ///
     /// Called only when the pure state machine has decided to leave the converged `Sync(wave)`
     /// step. Exactly one of three things happens, and each of them persists what it learned:
@@ -2456,11 +2468,11 @@ impl InventorySyncPipeline {
     /// | failed | aborts the operation (`Failed`), and for `failureAction: Rollback` writes the
     ///   `ferriscd.io/operation` rollback request the existing safe-rollback path consumes |
     ///
-    /// Not called at all for a remediation pass (`request.gate_suppressed`, finding C1): the pinned
+    /// Not called at all for a remediation pass (`request.gate_suppressed`): the pinned
     /// revision is redeployed as-is, and the caller never even reads the provider allowlist.
     ///
     /// The hold deliberately resets both timeout clocks (`startedAt`/`phaseStartedAt`), exactly like
-    /// the `T17.4` sync-window pause: a bake is not a stuck rollout, so a sixty-second sample
+    /// the sync-window pause: a bake is not a stuck rollout, so a sixty-second sample
     /// interval with `count: 3` must not trip the ten-minute wave timeout. It is also what keeps the
     /// pass non-blocking — the wait lives in `/status` and in the requeue hint, never in the worker.
     ///
@@ -2590,10 +2602,10 @@ impl InventorySyncPipeline {
         }
     }
 
-    /// Writes the `ferriscd.io/operation` rollback request a failed metric gate asks for (`T20.3`).
+    /// Writes the `ferriscd.io/operation` rollback request a failed metric gate asks for.
     ///
     /// The rollback itself is **not** performed here: patching the annotation is what re-enters the
-    /// existing, crash-safe rollback path (`T10.5`) on the next reconcile — it renders the pinned
+    /// existing, crash-safe rollback path on the next reconcile — it renders the pinned
     /// historical commit, removes `spec.syncPolicy.automated` so `selfHeal` cannot overwrite the pin,
     /// records the `Warning` condition, and consumes the request. Re-implementing that here would be
     /// a second rollback implementation that could disagree with the operator-driven one.
@@ -2645,7 +2657,7 @@ impl InventorySyncPipeline {
         )))
     }
 
-    /// Emits the compliance audit record of a metric-gate failure (`T20.3`, `T17.2`).
+    /// Emits the compliance audit record of a metric-gate failure.
     ///
     /// Best effort by construction: [`crate::audit::AuditLogger::emit`] never blocks a reconcile.
     /// The reason is the gate's own bounded message, so no URL and no `Secret` value can reach the
@@ -2684,7 +2696,7 @@ impl InventorySyncPipeline {
     /// Builds and executes the plan for one slice of desired resources.
     ///
     /// The single place that turns "these resources, this decision" into cluster calls, so the
-    /// Phase 08 executor (its rails, its `Replace` recovery, its ownership-verified prune, its CRD
+    /// sync executor (its rails, its `Replace` recovery, its ownership-verified prune, its CRD
     /// `Established` wait) is shared bit-for-bit by a single pass, each wave, and the prune step.
     #[allow(clippy::too_many_arguments)]
     async fn execute_plan(
@@ -2730,9 +2742,9 @@ impl InventorySyncPipeline {
             owner,
             &policy,
         )
-        // `T18.2`: record every confirmed write so the opt-in drift watcher can tell FerrisCD's own
+        // Record every confirmed write so the opt-in drift watcher can tell FerrisCD's own
         // echo from an out-of-band edit. `None` when the watcher is off. The destination cluster is
-        // part of the record's identity (finding M-1), so a write in one cluster never suppresses an
+        // part of the record's identity, so a write in one cluster never suppresses an
         // event from another.
         .with_self_echo_option(self.self_echo.clone(), cluster)
         .execute(&plan, desired, prev_inventory)
@@ -2740,14 +2752,14 @@ impl InventorySyncPipeline {
         (plan, execution)
     }
 
-    /// Resolves a `{"rollback":{"id":N}}` request (`T10.5`).
+    /// Resolves a `{"rollback":{"id":N}}` request.
     ///
     /// Returns the decision when the annotation really is a rollback request, plus whether
     /// `spec.syncPolicy.automated` still has to be cleared. Pinning automation off **before** the
     /// diff gate is what stops the very next reconcile from comparing live state against `HEAD` and
     /// self-healing the rollback away — the classic GitOps rollback-vs-`selfHeal` fight loop.
     ///
-    /// The patch itself is deliberately **not** issued here (finding M6). This method runs before
+    /// The patch itself is deliberately **not** issued here. This method runs before
     /// the pre-sync policy gate, so patching here would disable automation for a bundle the gate is
     /// about to refuse — a refused rollback would leave a spec change behind for nothing. The write
     /// happens in [`Self::pin_automation_off`], which the pass calls once the gate has accepted the
@@ -2783,7 +2795,7 @@ impl InventorySyncPipeline {
         if spec_patch_required && mode == PassMode::Preview {
             // A preview must not write: `GET .../diff` reports the pin and the warning the
             // reconcile will produce, and the reconcile that redeploys it is what actually disables
-            // automation (`T14.1`).
+            // automation.
             tracing::debug!(
                 app.namespace = %app.namespace().unwrap_or_default(),
                 app.name = %app.name_any(),
@@ -2799,9 +2811,9 @@ impl InventorySyncPipeline {
         }))
     }
 
-    /// Clears `spec.syncPolicy.automated` so `selfHeal` cannot overwrite a rollback pin (`T10.5`).
+    /// Clears `spec.syncPolicy.automated` so `selfHeal` cannot overwrite a rollback pin.
     ///
-    /// Called **after** the pre-sync policy gate accepted the bundle (finding M6): a refused
+    /// Called **after** the pre-sync policy gate accepted the bundle: a refused
     /// rollback leaves `spec` untouched, because it applies nothing and would otherwise silently
     /// stop following Git for a revision it never deployed.
     async fn pin_automation_off(
@@ -2840,7 +2852,7 @@ impl InventorySyncPipeline {
     /// one-shot requests:
     ///
     /// * a rollback's pin and its `Warning` condition now live in `/status`, so leaving the request
-    ///   behind would keep asking for the same rollback on every requeue (`T10.5`);
+    ///   behind would keep asking for the same rollback on every requeue;
     /// * a manual sync leaves no trace at all, and [`manual_operation`] reads this annotation — so
     ///   leaving it behind would keep bypassing `automated: None` (and `selfHeal: false`) on every
     ///   requeue forever, and an API `POST .../sync` would block every later sync/rollback (finding
@@ -2887,10 +2899,10 @@ impl InventorySyncPipeline {
         Ok(())
     }
 
-    /// Assesses the health of the desired set from this pass's live read (`T09.5`).
+    /// Assesses the health of the desired set from this pass's live read.
     ///
     /// `scheduled` is the part of `resources` a *later* wave of the running operation owns
-    /// (finding M3): those resources have deliberately not been created yet, so they are
+    /// : those resources have deliberately not been created yet, so they are
     /// `Progressing` (scheduled) instead of `Missing`.
     fn assess_health(
         &self,
@@ -2903,7 +2915,7 @@ impl InventorySyncPipeline {
         health::assess(&inputs, &self.health, &self.health_config)
     }
 
-    /// Resolves the `AppProject` an `Application` references and builds its policy (`T12.1`).
+    /// Resolves the `AppProject` an `Application` references and builds its policy.
     ///
     /// The project is fetched once per reconcile from the control-plane namespace (a scoped read,
     /// never a cluster-wide informer) and reduced to a pure [`AppProjectPolicy`] the engine can
@@ -2939,7 +2951,7 @@ impl InventorySyncPipeline {
         Ok(AppProjectPolicy::from_project(&project))
     }
 
-    /// Evaluates the pre-sync policy gate over the rendered bundle (`T20.2`).
+    /// Evaluates the pre-sync policy gate over the rendered bundle.
     ///
     /// The rules in force are the union of `AppProject.spec.policyRules[]` and the cluster-wide
     /// `ConfigMap/ferriscd-policies-cm`. Both are read per reconcile through a scoped seam (a
@@ -2984,7 +2996,7 @@ impl InventorySyncPipeline {
         policy: &AppProjectPolicy,
         resources: &[DesiredResource],
     ) -> Result<PolicyGateOutcome, ReconcileError> {
-        // Finding H1: the project list is capped *and* the overflow is reported, so the pass can
+        // The project list is capped *and* the overflow is reported, so the pass can
         // refuse instead of evaluating the first 32 rules of 40.
         let (mut rules, project_overflowed) =
             PolicyRule::set_from_project_spec(&policy.spec().policy_rules);
@@ -3031,7 +3043,7 @@ impl InventorySyncPipeline {
         Ok(outcome)
     }
 
-    /// Compiles and evaluates the project's `spec.syncWindows` for this `Application` (`T17.4`).
+    /// Compiles and evaluates the project's `spec.syncWindows` for this `Application`.
     ///
     /// Three things happen here, in this order:
     ///
@@ -3040,17 +3052,17 @@ impl InventorySyncPipeline {
     /// 2. the verdict is computed for `(application name, namespace, destination cluster)` at the
     ///    pass's own `now`;
     /// 3. for a project that declares windows — or whose `/status` still records the condition
-    ///    (finding H-A: an operator who deleted *every* window must still get the stale report
+    ///    (an operator who deleted *every* window must still get the stale report
     ///    removed) — the `AppProject` `/status` is synchronised with that verdict: an unparseable
     ///    entry sets a `Ready=False` (`reason=SyncWindowInvalid`) condition naming the offending
-    ///    list entry, and a project whose windows all evaluate **clears** it again (finding H2) —
+    ///    list entry, and a project whose windows all evaluate **clears** it again —
     ///    otherwise `kubectl describe appproject` would keep announcing a change freeze the operator
     ///    already fixed.
     ///
     /// Reporting is best effort: the sync is denied either way, so a failure to *describe* the
     /// problem must not be escalated into a retryable reconcile error.
     ///
-    /// **Nothing is written in [`PassMode::Preview`]** (finding M2). The control-plane API's
+    /// **Nothing is written in [`PassMode::Preview`]**. The control-plane API's
     /// `GET .../diff` runs this very code in-process; a read-only request must not patch another
     /// object's `/status`, and the verdict it needs is in the returned [`SyncWindowVerdict`]
     /// anyway.
@@ -3085,7 +3097,7 @@ impl InventorySyncPipeline {
                      denied (fail closed)"
                 );
             } else {
-                // Finding M3: a project that stays broken denies every pass, so the same warning
+                // A project that stays broken denies every pass, so the same warning
                 // would be logged by every reconcile forever. The first one is the actionable line;
                 // the repeats are debug so they do not bury everything else.
                 tracing::debug!(
@@ -3099,7 +3111,7 @@ impl InventorySyncPipeline {
         }
 
         if mode == PassMode::Apply
-            // Finding H-A: the gate is "declares windows **or** still carries the condition". An
+            // The gate is "declares windows **or** still carries the condition". An
             // operator who deletes every window leaves nothing in the spec that asks for a report,
             // so the recorded condition is the only evidence that the stale one has to be removed —
             // and a project that never declared windows records no condition, so it still costs no
@@ -3108,8 +3120,8 @@ impl InventorySyncPipeline {
             && let Some(sink) = self.project_status.as_deref()
         {
             // `None` clears: the sink derives its own generation from the project it reads, so
-            // this pipeline never supplies one (finding H1). `sync_window_condition` answers `None`
-            // for an empty `invalid` list, which is the same "evaluates again" case (finding M-1).
+            // this pipeline never supplies one. `sync_window_condition` answers `None`
+            // for an empty `invalid` list, which is the same "evaluates again" case.
             let condition = sync_window_condition(windows.invalid(), now.clone());
             if let Err(err) = sink.report(project, condition).await {
                 warn!(
@@ -3123,7 +3135,7 @@ impl InventorySyncPipeline {
     }
 
     /// Records that `project`'s unusable `spec.syncWindows` is being logged, answering whether
-    /// this is the **first** time (`true`) or a repeat (`false`) — finding M3.
+    /// this is the **first** time (`true`) or a repeat (`false`).
     fn note_invalid_window_report(&self, project: &str) -> bool {
         // A poisoned lock only means another pass panicked while taking it; the answer is a log
         // rate limit, so recovering the guard is strictly better than failing the reconcile.
@@ -3145,20 +3157,20 @@ impl InventorySyncPipeline {
 
     /// Resolves the revision and renders the desired manifest set.
     ///
-    /// Rendering goes through the Phase 11 pipeline (`T11.1`): the renderer is selected by
+    /// Rendering goes through `RenderPipeline`: the renderer is selected by
     /// `spec.source.renderer` (`Auto` → `Chart.yaml`/`kustomization.yaml` detection, else plain
-    /// YAML) and every byte it produces flows through the same Phase 03 parse and Phase 04
+    /// YAML) and every byte it produces flows through the same manifest parse and
     /// normalize steps a plain-YAML bundle does. The pipeline returns the bundle already tier
     /// sorted, and its result cache is keyed on the full render tuple, so a periodic requeue at an
     /// unchanged commit costs one hash lookup instead of a `kustomize`/`helm` subprocess.
     ///
-    /// `pinned` overrides the source's requested revision (`T10.5`): a rollback — or an application
+    /// `pinned` overrides the source's requested revision: a rollback — or an application
     /// still holding a rollback warning — must render the revision it was pinned to, never the tip.
-    /// For a Git source that is a commit SHA, for an OCI source (`T18.4`) a manifest digest.
+    /// For a Git source that is a commit SHA, for an OCI source a manifest digest.
     ///
     /// The `AppProject` policy has already authorized this source before this point
     /// ([`Self::prepare_pass`]), which is what keeps an unauthorized `oci://` URL from becoming an
-    /// SSRF probe against an internal registry (trap guard `T18.4`).
+    /// SSRF probe against an internal registry.
     /// Returns the `ferriscd.io/refresh` token if it is non-empty and has not yet been honoured
     /// for this `Application` (matching both object key and UID).
     ///
@@ -3221,8 +3233,8 @@ impl InventorySyncPipeline {
         discovery: &DiscoveryCache,
         hard_refresh: bool,
     ) -> Result<(SourceRevisions, Vec<DesiredResource>), ReconcileError> {
-        // `T20.1`: `spec.sources` renders through the composition path; a `v1.0` `spec.source`
-        // keeps its exact pre-`T20.1` code path (including the OCI digest fast path), so nothing
+        // `spec.sources` renders through the composition path; a `v1.0` `spec.source`
+        // keeps its exact single-source code path (including the OCI digest fast path), so nothing
         // about a single-source `Application` changes.
         if app.spec.is_multi_source() {
             return self
@@ -3248,7 +3260,7 @@ impl InventorySyncPipeline {
         }
     }
 
-    /// Fetches, composes, and renders a multi-source `Application` (`T20.1`).
+    /// Fetches, composes, and renders a multi-source `Application`.
     ///
     /// The order is deliberate and is what makes the pass deterministic and atomic:
     ///
@@ -3261,7 +3273,7 @@ impl InventorySyncPipeline {
     ///    bundle of its own, so its files can only be read from a checkout) and every source that
     ///    carries a `ref` alias (another source may address it as `$ref/...`).
     /// 4. **Probe** the render cache for each rendered entry with the full composite key. A hit
-    ///    skips the artifact download *and* the renderer subprocess — the `T18.4` property is
+    ///    skips the artifact download *and* the renderer subprocess — the property is
     ///    preserved for a multi-source chart, at the cost of one digest resolution for a movable
     ///    tag (the composite key cannot be computed before every revision is known).
     /// 5. **Render** the misses in declaration order and concatenate. Duplicate GKNN detection runs
@@ -3280,7 +3292,7 @@ impl InventorySyncPipeline {
                 message: "spec.sources must declare at least one source".to_owned(),
             });
         }
-        // `T20.1` finding H2: a rollback pin that cannot be decomposed into per-source revisions is
+        // A rollback pin that cannot be decomposed into per-source revisions is
         // refused *here*, before the first resolve call — never handed to a resolver as an opaque
         // composite digest.
         let pins = per_source_pins(app, &sources, pinned)?;
@@ -3411,7 +3423,7 @@ impl InventorySyncPipeline {
         Ok((revisions, resources))
     }
 
-    /// Resolves the revision of one declared source (`T20.1`).
+    /// Resolves the revision of one declared source.
     ///
     /// `pin` (a rollback target) overrides the source's own requested revision, exactly like
     /// [`Self::fetch_git_desired`]'s `pinned` does for a single-source `Application`.
@@ -3474,7 +3486,7 @@ impl InventorySyncPipeline {
         Ok(resolved?.manifest_digest)
     }
 
-    /// Materializes the read-only worktree of one declared source at a resolved revision (`T20.1`).
+    /// Materializes the read-only worktree of one declared source at a resolved revision.
     async fn materialize_source(
         &self,
         source: &DeclaredSource,
@@ -3547,11 +3559,11 @@ impl InventorySyncPipeline {
         // bare local paths, so a misconfigured `Application` cannot read the pod's filesystem.
         source.validate(self.url_policy)?;
 
-        // `T12.4`: the credentials come from a `ferriscd.io/secret-type=repository` Secret in the
+        // The credentials come from a `ferriscd.io/secret-type=repository` Secret in the
         // control-plane namespace. No match is `Anonymous` (public repositories keep working);
         // an unusable Secret is a terminal error instead of a silent anonymous clone.
         let credentials = self.credentials_for(&source.repo_url).await?;
-        // `T15.1`: resolve + checkout is the Git work of one pass (both go through the `RepoCache`,
+        // Resolve + checkout is the Git work of one pass (both go through the `RepoCache`,
         // which carries the mirror/worktree state), so they are timed together. The observation is
         // recorded for a failed fetch too — the latency of a timeout is exactly what an operator
         // needs — and the histogram carries only the enum label `source_kind="git"`, so neither the
@@ -3582,7 +3594,7 @@ impl InventorySyncPipeline {
             // `record_git_fetch` *is* the `source_kind="git"` observation (it writes the historical
             // unlabelled family and forwards to `record_source_fetch`), so it is recorded once. A
             // second `record_source_fetch` call here would double every Git observation in
-            // `ferriscd_source_fetch_duration_seconds_count{source_kind="git"}` (finding H1).
+            // `ferriscd_source_fetch_duration_seconds_count{source_kind="git"}`.
             metrics.record_git_fetch(fetch_started.elapsed());
         }
         let (resolved, checkout) = fetched?;
@@ -3610,7 +3622,7 @@ impl InventorySyncPipeline {
             path = %source.path,
         );
         let rendered = self.render.render(&context).instrument(render_span).await;
-        // `T15.1`: the render cache owns the `hits`/`misses` counters; the recorder turns the
+        // The render cache owns the `hits`/`misses` counters; the recorder turns the
         // increase into `ferriscd_render_cache_total{outcome="hit|miss"}`. Sampled on a failed
         // render too, because a miss is counted before the renderer runs.
         if let Some(metrics) = &self.metrics {
@@ -3625,10 +3637,10 @@ impl InventorySyncPipeline {
         ))
     }
 
-    /// Fetches and renders an OCI-backed `Application` (`T18.4`).
+    /// Fetches and renders an OCI-backed `Application`.
     ///
     /// The artifact flows through exactly the same render path as a Git checkout, so
-    /// `PlainYaml`/`Kustomize`/`Helm` — and the whole Phase 03/04 parse-and-normalize chain — behave
+    /// `PlainYaml`/`Kustomize`/`Helm` — and the whole parse-and-normalize chain — behave
     /// identically; the only difference is how the read-only checkout was produced. Three rules make
     /// this cheap and safe:
     ///
@@ -3702,7 +3714,7 @@ impl InventorySyncPipeline {
             return Ok((SourceRevisions::single(digest), cached.as_ref().clone()));
         }
 
-        // `T12.4`/`T18.3`: registry credentials come from a
+        // Registry credentials come from a
         // `ferriscd.io/secret-type=repository` Secret, matched on the effective `oci://` URL — and
         // only after `AppProjectPolicy::check_application` authorized that URL, so a credential is
         // never resolved for a project that does not permit the registry.
@@ -3782,7 +3794,7 @@ impl InventorySyncPipeline {
         Ok((SourceRevisions::single(digest), rendered.as_ref().clone()))
     }
 
-    /// Bridges the render cache's counters to `ferriscd_render_cache_total` (`T15.1`).
+    /// Bridges the render cache's counters to `ferriscd_render_cache_total`.
     fn record_render_metrics(&self) {
         if let Some(metrics) = &self.metrics {
             metrics.record_render_cache(self.render.cache().stats());
@@ -3809,7 +3821,7 @@ impl InventorySyncPipeline {
             .collect();
 
         // Refresh before scope normalization: a CRD installed by a previous sync must be
-        // visible now (trap T6). A bundle that (re)defines CRDs forces the refresh instead of
+        // visible now. A bundle that (re)defines CRDs forces the refresh instead of
         // waiting for the 5-minute TTL, otherwise a `DeferredPendingCrd` resource would spin on
         // a stale snapshot for minutes before its kind resolves.
         if in_bundle_crds.is_empty() {
@@ -3820,14 +3832,14 @@ impl InventorySyncPipeline {
         scope::normalize_scopes(resources, destination_namespace, discovery, &in_bundle_crds)?;
         // Namespace injection can create GKNN collisions that were absent in the raw set. Hooks are
         // excluded: a `generateName` hook has no name at all, so two of them legitimately share a
-        // GKNN — they are distinguishable only by their rendered id (`T10.3`, finding H2).
+        // GKNN — they are distinguishable only by their rendered id.
         manifest::check_duplicate_keys(resources.iter().filter(|resource| !is_hook(resource)))?;
         Ok((in_bundle_crds, in_bundle_namespaces))
     }
 
     /// Cleans up managed resources when the `Application` is being deleted.
     ///
-    /// The cascade uses exactly the same [`OwnershipVerifiedPruner`] as a normal prune (T08.5),
+    /// The cascade uses exactly the same [`OwnershipVerifiedPruner`] as a normal prune,
     /// in **reverse apply order** (`sort_keys_prune_order`): a `Namespace` is deleted after the
     /// workloads inside it, and a `CustomResourceDefinition` after its custom resources. Deleting
     /// an `Application` can therefore never delete more than a prune would — every delete is
@@ -3847,7 +3859,7 @@ impl InventorySyncPipeline {
     /// * every delete re-reads the live object and re-verifies `ferriscd.io/tracking-id` before
     ///   issuing it (`OwnershipVerifiedPruner`), so a foreign object is retained, never deleted;
     /// * the `pruneCRDs`/`pruneNamespaces`/`ferriscd.io/prune=false` rails still apply;
-    /// * it runs with the `Application`'s own identity (`T12.3`), so the API server's RBAC still
+    /// * it runs with the `Application`'s own identity, so the API server's RBAC still
     ///   bounds what a tenant can cascade.
     ///
     /// Tenant Applications without a ServiceAccount never fall back to the controller identity.
@@ -3880,7 +3892,7 @@ impl InventorySyncPipeline {
                 policy.check_inventory_key(&app.spec.destination.cluster, key)?;
             }
         }
-        // `T13.1` finding C5 + finding M-new-1: a destination cluster that cannot be resolved — its
+        // + new-1: a destination cluster that cannot be resolved — its
         // `Secret` was deleted (or it was never registered), or `spec.destination.cluster` is blank
         // (a spec typo: `serde(default)` covers only the omitted field) — is reported as
         // `TargetUnavailable`, which releases the finalizer with a warning instead of wedging the
@@ -3895,7 +3907,7 @@ impl InventorySyncPipeline {
             }
             Err(err) => return Err(err),
         };
-        // `T12.3`: the cascade runs as the *Application's* identity, like the sync that created
+        // The cascade runs as the *Application's* identity, like the sync that created
         // the objects — a tenant `Application` must not be able to use the controller's privileges
         // to delete (or to fail to delete) its own namespace's resources. `access_for` is the same
         // resolution the sync path uses, so an unusable ServiceAccount fails here too (retaining
@@ -3926,7 +3938,7 @@ impl InventorySyncPipeline {
     }
 }
 
-/// Builds the pre-sync policy gate a fresh pipeline starts with (`T20.2`).
+/// Builds the pre-sync policy gate a fresh pipeline starts with.
 ///
 /// A build **without** `opa-policy` gets the CEL-only gate, and a `Rego` rule is then a compile
 /// error (fail closed). A build **with** `opa-policy` wires the audited embedded engine so a `Rego`
@@ -3954,7 +3966,7 @@ fn default_policy_gate() -> PolicyGate {
 /// The terminal message of a refused sync, built from the gate's blocking violations.
 ///
 /// Bounded on purpose (the first few violations, then a count): the message reaches
-/// `Application.status`, whose budget is shared by the whole object (trap T9).
+/// `Application.status`, whose budget is shared by the whole object.
 fn policy_gate_message(outcome: &PolicyGateOutcome) -> String {
     const MAX_LISTED: usize = 5;
     let total = outcome.blocking_count();
@@ -3974,7 +3986,7 @@ fn policy_gate_message(outcome: &PolicyGateOutcome) -> String {
     format!("{}: {}", outcome.summary(), listed.join("; "))
 }
 
-/// The refusal for a rule set that will not fit in [`MAX_POLICY_RULES`] (`T20.2`, finding H1).
+/// The refusal for a rule set that will not fit in [`MAX_POLICY_RULES`].
 ///
 /// A synthesized **blocking** finding rather than a `ReconcileError`: the refusal then travels the
 /// same path as every other policy refusal — `GET .../diff` shows it, `ferriscd app diff` exits `3`,
@@ -3999,13 +4011,13 @@ fn rule_budget_outcome(count: usize, project: &str) -> PolicyGateOutcome {
     }
 }
 
-/// The `PolicyAdvisory` condition for this pass (`T20.2`).
+/// The `PolicyAdvisory` condition for this pass.
 ///
 /// When rules *are* in force the condition is returned on every pass — `True` with the advisories,
 /// `False`/`PolicyCompliant` without — so a stale advisory is always cleared.
 ///
 /// With **no** rule in force the pass usually touches nothing (an `Application` without policies
-/// must not gain a condition it did not have before `T20.2`) — but if a `PolicyAdvisory` is already
+/// must not gain a condition it did not have before) — but if a `PolicyAdvisory` is already
 /// on `/status` (the rules were removed, or the project changed), it is cleared instead of lingering
 /// forever: a stale warning trains operators to ignore warnings.
 fn advisory_condition(outcome: &PolicyGateOutcome, app: &Application) -> Option<Condition> {
@@ -4059,12 +4071,12 @@ impl SyncPipeline for InventorySyncPipeline {
 /// part of Git.
 ///
 /// It is a wrapper rather than an implementation on the pipeline because a hook must be created and
-/// observed as the pass's identity (`T12.3`): a `PreSync` migration Job of a tenant `Application`
+/// observed as the pass's identity: a `PreSync` migration Job of a tenant `Application`
 /// runs as that tenant's ServiceAccount, not as the controller.
 struct PassHooks<'a> {
     pipeline: &'a InventorySyncPipeline,
     access: &'a ClusterAccess,
-    /// The destination cluster's discovery cache (`T13.1`): a hook kind is resolved on the cluster
+    /// The destination cluster's discovery cache: a hook kind is resolved on the cluster
     /// the hook is created on.
     discovery: &'a DiscoveryCache,
 }
@@ -4179,7 +4191,7 @@ fn forced_execute(decision: SyncDecision) -> SyncDecision {
     }
 }
 
-/// Whether this pass must **not** restart a terminally failed operation (finding M5).
+/// Whether this pass must **not** restart a terminally failed operation.
 ///
 /// `false` means "restart it": that is the case for every phase that is not a terminal failure, and
 /// for a failed operation whose commit changed (a new revision is a new sync) or that the operator
@@ -4197,7 +4209,7 @@ fn failed_operation_is_not_retried(request: &PassRequest<'_>, persisted: &Operat
 }
 
 /// Turns a failure that happened *inside* a running operation into the error that still carries the
-/// state the pass reached (finding H-NEW).
+/// state the pass reached.
 ///
 /// A hook created before the failure is tracked nowhere but in
 /// `status.operationState.activeHooks`, and `apply_once` can only persist the state the error
@@ -4206,7 +4218,7 @@ fn failed_operation_is_not_retried(request: &PassRequest<'_>, persisted: &Operat
 ///
 /// A terminal failure is not retried, so it is reported as the [`ReconcileError::SyncConflict`] the
 /// rest of the pipeline uses for policy failures (it still carries the inventory that is true). It
-/// carries the operation state too, **marked `Failed`** (finding H-A): dropping it made the next
+/// carries the operation state too, **marked `Failed`**: dropping it made the next
 /// requeue restart the operation with an empty `activeHooks` list and create a second
 /// `generateName` `Job` — a second migration. Persisting the terminal phase is what makes
 /// `failed_operation_is_not_retried` hold an unchanged commit on the terminal backoff instead; a new
@@ -4219,7 +4231,7 @@ fn mid_operation_error(
 ) -> ReconcileError {
     let message = error.to_string();
     let revision = Some(request.revision.to_owned());
-    // `T20.1` finding M1: the failed pass resolved its sources, so the identity and the per-source
+    // The failed pass resolved its sources, so the identity and the per-source
     // list travel together to `/status`.
     let revisions = request.revisions.to_vec();
     match error.failure_class() {
@@ -4245,7 +4257,7 @@ fn mid_operation_error(
     }
 }
 
-/// The `Succeeded` operation state a **single-pass** sync records (`T10.5`).
+/// The `Succeeded` operation state a **single-pass** sync records.
 ///
 /// A hook-less single-wave commit is applied in one pass and never enters the state machine, but its
 /// deployment still has to be auditable and rollback-able: this synthesizes the terminal state the
@@ -4290,7 +4302,7 @@ fn record_history(
     .then_some(scratch.history)
 }
 
-/// The commit a still-standing rollback is pinned to (`T10.5`).
+/// The commit a still-standing rollback is pinned to.
 ///
 /// While the `AutomatedSyncDisabledByRollback` warning is on the application, the revision recorded
 /// by the operation that performed it — not `HEAD` — is what the controller must keep resolving:
@@ -4343,11 +4355,11 @@ fn log_hooks(request: &PassRequest<'_>, step: SyncStep, run: &HookRun) {
     );
 }
 
-/// Stamps `ferriscd.io/tracking-id` (and, when opted in, the `T18.1` ownership labels) onto every
+/// Stamps `ferriscd.io/tracking-id` (and, when opted in, the ownership labels) onto every
 /// **permanent** desired resource.
 ///
 /// Called with `HookPartition::permanent_mut()`, so a lifecycle hook is never stamped and nothing
-/// that is created imperatively ends up looking prunable (`T10.3`).
+/// that is created imperatively ends up looking prunable.
 fn stamp_ownership(
     resources: &mut [DesiredResource],
     owner: &TrackingOwner,
@@ -4367,7 +4379,7 @@ fn stamp_ownership(
 /// Reads `prev_inventory` from `status.inventory`.
 ///
 /// A malformed key is terminal: silently skipping it would drop a live resource out of the
-/// inventory and leak it forever (finding C1).
+/// inventory and leak it forever.
 fn status_inventory(app: &Application) -> Result<Inventory, ReconcileError> {
     match app.status.as_ref() {
         Some(status) => inventory::from_status_entries(status.inventory.iter()).map_err(|err| {
@@ -4379,7 +4391,7 @@ fn status_inventory(app: &Application) -> Result<Inventory, ReconcileError> {
     }
 }
 
-/// Returns whether `app` carries a **manual sync request** (T07.4 `SyncTrigger::Manual`).
+/// Returns whether `app` carries a **manual sync request** (`SyncTrigger::Manual`).
 ///
 /// `ferriscd.io/operation` is the annotation the CLI/API writes to ask for a sync
 /// (`{"sync":{"revision":"..."}}`). Any non-blank value counts as a manual operation, which
@@ -4435,7 +4447,7 @@ fn prune_enabled(app: &Application) -> bool {
 }
 
 /// Warns about every `ignoreDifferences` pointer that is not valid RFC 6901 and returns the total
-/// (finding H1).
+/// .
 ///
 /// [`IgnoreRule::with_json_pointer`](ferriscd_engine::diff::ignore::IgnoreRule) records such a
 /// pointer instead of applying it, so a typo never fails a reconcile — but an ignored rule that
@@ -4467,7 +4479,7 @@ fn report_invalid_pointers(rules: &IgnoreRuleSet, owner: &TrackingOwner) -> usiz
     total
 }
 
-/// Maps a diff summary onto `status.sync.status` **without** counting orphans (finding H2).
+/// Maps a diff summary onto `status.sync.status` **without** counting orphans.
 ///
 /// [`DiffSummary::sync_status`] deliberately reports `OutOfSync` for an orphan — the operator
 /// removed a resource from Git and must be told — and that engine semantic is unchanged. The
@@ -4508,7 +4520,7 @@ fn orphan_ownership(live: &BTreeMap<ResourceKey, LiveState>, key: &ResourceKey) 
             OrphanOwnership::Foreign(owner.clone())
         }
         Some(LiveState::Present(_, Ownership::Unmanaged)) => OrphanOwnership::Unmanaged,
-        // A confirmed absence is a confirmed prune (MASTER_PLAN §4.3).
+        // A confirmed absence is a confirmed prune.
         Some(LiveState::Missing | LiveState::OrphanGvkGone) => OrphanOwnership::Gone,
         // Deferred on a CRD/namespace this bundle creates, or never fetched at all: wait.
         Some(LiveState::DeferredPendingCrd | LiveState::DeferredPendingNamespace) | None => {
@@ -4517,7 +4529,7 @@ fn orphan_ownership(live: &BTreeMap<ResourceKey, LiveState>, key: &ResourceKey) 
     }
 }
 
-/// The decision gate's verdict for one pass, plus the instant it was decided (`T17.4`).
+/// The decision gate's verdict for one pass, plus the instant it was decided.
 ///
 /// The three belong together: the window verdict was evaluated at `now`, and the outcome message and
 /// requeue hint must quote that same instant. Bundling them also keeps [`build_outcome`] at the
@@ -4540,7 +4552,7 @@ struct GateVerdict<'a> {
 ///
 /// Counts (retained orphans, ignored `ignoreDifferences` pointers) and the `prune` policy all
 /// reach the `Ready` message: `Application.status` is the only place an operator looks, so a
-/// warning that only exists in a log line is invisible (findings H1/H2).
+/// warning that only exists in a log line is invisible.
 fn build_outcome(
     app: &Application,
     gate: GateVerdict<'_>,
@@ -4550,7 +4562,7 @@ fn build_outcome(
     revisions: &SourceRevisions,
     inventory: Inventory,
 ) -> ApplyOutcome {
-    // `T20.1`: both revision facts come from the same pass-local list, so they cannot disagree:
+    // Both revision facts come from the same pass-local list, so they cannot disagree:
     // `revision` is the deployment identity (`composite`) and `per_source` is what `/status`
     // publishes for an `Application` that declares `spec.sources` (empty for a `v1.0` `spec.source`
     // one). One rule decides both the publish and the API's `multi_source` badge.
@@ -4592,16 +4604,16 @@ fn build_outcome(
         } else if prune_enabled {
             summary.sync_status()
         } else {
-            // Finding H2: an orphan FerrisCD will never delete must not pin `OutOfSync` forever.
+            // An orphan FerrisCD will never delete must not pin `OutOfSync` forever.
             sync_status_without_orphans(summary)
         },
         revision: Some(revision.clone()),
-        // Finding H7: the (revision, spec hash) pair is what `selfHeal: false` compares, so both
+        // The (revision, spec hash) pair is what `selfHeal: false` compares, so both
         // markers are written together by the same successful pass. `merge_sync_state` keeps the
         // previous values when a pass reports `None` here.
         last_synced_revision: synced.then(|| revision.clone()),
         last_synced_spec_hash: synced.then(|| spec_hash.to_owned()),
-        // `T20.1`: the per-source revisions, empty for a single-source `Application` so its
+        // The per-source revisions, empty for a single-source `Application` so its
         // `/status` payload is unchanged.
         revisions: per_source,
         last_synced_at: synced.then(|| now.clone()),
@@ -4616,7 +4628,7 @@ fn build_outcome(
             "; {retained_orphans} orphan(s) retained (not owned, not prunable, or still pending)"
         )
     };
-    // Finding H1: a pointer that is not valid RFC 6901 is never applied, so the operator must see
+    // A pointer that is not valid RFC 6901 is never applied, so the operator must see
     // that the rule did nothing (the count is a number, so the message stays bounded).
     let invalid = match invalid_ignore_pointers {
         0 => String::new(),
@@ -4635,7 +4647,7 @@ fn build_outcome(
         )
     } else {
         match decision {
-            // `T17.4`: a blocked window keeps `Ready=True` (it is governance, not a failure) but
+            // A blocked window keeps `Ready=True` (it is governance, not a failure) but
             // says *why* — the blocking window, when it lifts, and the drift it deliberately leaves
             // untouched. `status.sync.status` still reports `OutOfSync` from the same summary.
             //
@@ -4690,7 +4702,7 @@ fn build_outcome(
         health,
         app,
         requeue_hint,
-        // `T17.4`: a blocked pass wakes at the window boundary instead of waiting for its next
+        // A blocked pass wakes at the window boundary instead of waiting for its next
         // periodic poll — no worker ever sleeps on the window.
         decision
             .is_skip()
@@ -4722,7 +4734,7 @@ fn empty_desired_allowed() -> bool {
     })
 }
 
-/// Builds the [`HealthInput`] list for a pass (`T09.5`).
+/// Builds the [`HealthInput`] list for a pass.
 ///
 /// Health is assessed **per desired resource**, fed by the live state the pass already fetched
 /// (one scoped read, model 1 drift detection — no extra API calls, no cluster-wide informers):
@@ -4743,10 +4755,10 @@ fn empty_desired_allowed() -> bool {
 /// **Orphans are not assessed.** A resource that is tracked in `status.inventory` but no longer in
 /// Git is on its way out (`prune`) or deliberately retained (`prune: false`); letting it pin
 /// `status.health` could keep the `Application` `Degraded`/`Missing` forever for an object nobody
-/// declares any more. Health describes what Git asks for — which is also exactly what Phase 10's
+/// declares any more. Health describes what Git asks for — which is also exactly what the
 /// waves wait on.
 ///
-/// **A scheduled wave is not `Missing` (finding M3).** Mid-rollout, the resources of a wave the
+/// **A scheduled wave is not `Missing`.** Mid-rollout, the resources of a wave the
 /// operation has not dispatched yet do not exist *by design*. Reporting them `Missing` makes
 /// `status.health` (and the per-resource list) claim the Application is broken in the middle of a
 /// perfectly healthy rollout; they are `Progressing` until their wave is dispatched.
@@ -4807,7 +4819,7 @@ fn resource_statuses(health: &HealthSummary, desired: &Inventory) -> Vec<Resourc
         .collect()
 }
 
-/// Decides how long to wait before the next reconcile (`T09.5` adaptive requeue).
+/// Decides how long to wait before the next reconcile (adaptive requeue).
 ///
 /// * a resource pending on a CRD/namespace → [`PENDING_REQUEUE`] (it is not an error, and the
 ///   deployment that follows it is blocked on it);
@@ -4876,7 +4888,7 @@ fn plan_requeue_with(
         Some(window) => delay.min(window),
         None => delay,
     };
-    // An in-flight wave/hook operation owns its own pacing (`T10.1`: `Action::requeue(5s)`): it is
+    // An in-flight wave/hook operation owns its own pacing (`Action::requeue(5s)`): it is
     // waiting for a rollout, not for a timer, and `spec.requeueAfterSeconds` (default 180 s) would
     // make a three-wave sync take nine minutes for no reason.
     if let Some(hint) = hint {
@@ -4905,7 +4917,7 @@ fn jittered(delay: Duration, jitter: f64) -> Duration {
     delay.mul_f64(scale)
 }
 
-/// The per-source pins a pass must honour for a multi-source `Application` (`T20.1`).
+/// The per-source pins a pass must honour for a multi-source `Application`.
 ///
 /// A rollback pins **one** revision string — the deployment identity recorded in
 /// `status.history[].revision`. For a multi-source `Application` that identity is the composite
@@ -4926,10 +4938,10 @@ fn jittered(delay: Duration, jitter: f64) -> Duration {
 /// Everything else is terminal ([`ReconcileError::Invalid`]): a `sha256:<64-hex>` digest has the same
 /// spelling whether it is FerrisCD's composite or an OCI manifest digest, so what the refusal can
 /// actually claim is the *fact* — no history entry decomposes this digest into one revision per
-/// declared source (finding N3: naming a cause the shape cannot prove misled operators whose pin was
+/// declared source (naming a cause the shape cannot prove misled operators whose pin was
 /// an OCI digest). Such a pin cannot be resolved as a single source's revision: handing it to a Git
 /// or registry resolver fails opaquely ("no such revision `sha256:...`") and retries forever, so the
-/// pass refuses with a message the operator can act on (finding H2).
+/// pass refuses with a message the operator can act on.
 fn per_source_pins(
     app: &Application,
     sources: &[DeclaredSource],
@@ -4989,7 +5001,7 @@ fn per_source_pins(
     }
 }
 
-/// Renders the declared sources of `app` for a `/status` message (`T20.1`).
+/// Renders the declared sources of `app` for a `/status` message.
 ///
 /// Every URL goes through the shared redaction helper: this string reaches `Application.status`,
 /// and a Git remote routinely embeds a token.
@@ -5033,7 +5045,7 @@ const SHORT_SHA_CHARS: usize = 7;
 /// A Git commit is shortened to its first 7 characters. A `sha256:<64-hex>` digest — the composite
 /// identity of a multi-source deployment, or an OCI manifest digest — is shortened **after** the
 /// algorithm prefix instead (`sha256:abc1234`): taking the first 7 characters of the whole string
-/// would print the bare prefix `sha256:`, which names no deployment at all (`T20.1` finding N1).
+/// would print the bare prefix `sha256:`, which names no deployment at all.
 fn short_sha(sha: &str) -> String {
     if let Some(hex) = sha.strip_prefix(COMPOSITE_PREFIX)
         && SourceRevisions::is_composite(sha)
@@ -5104,7 +5116,7 @@ fn is_hook(resource: &DesiredResource) -> bool {
 ///
 /// `metadata.generateName` stays unsupported for **permanent** resources: a planned resource is
 /// identified by its GKNN, and a name the API server picks cannot be tracked, diffed or pruned. A
-/// lifecycle hook is the one legitimate user of `generateName` (`T10.3`): it is created with
+/// lifecycle hook is the one legitimate user of `generateName`: it is created with
 /// `Api::create` and tracked in `status.operationState.activeHooks` by its rendered id instead.
 fn reject_unsupported(resource: &DesiredResource) -> Result<(), ReconcileError> {
     if resource.object.metadata.generate_name.is_some() && !is_hook(resource) {
@@ -5184,7 +5196,7 @@ mod tests {
         namespaces: StdMutex<Vec<String>>,
         /// Hook object names `Api::create` produced (a `generateName` hook gets a suffix appended).
         creates: StdMutex<Vec<String>>,
-        /// Merge patches issued against the `Application` object itself (`T10.5`).
+        /// Merge patches issued against the `Application` object itself.
         app_patches: StdMutex<Vec<serde_json::Value>>,
         applies: StdMutex<Vec<String>>,
         apply_force: StdMutex<Vec<bool>>,
@@ -5218,7 +5230,7 @@ mod tests {
         Establish,
         /// Accepted but not established (yet): `Established=False`.
         Pending,
-        /// Accepted, then rejected: `NamesAccepted=False` (never establishes, finding H5).
+        /// Accepted, then rejected: `NamesAccepted=False` (never establishes).
         Rejected,
     }
 
@@ -5257,7 +5269,7 @@ mod tests {
                 .map(str::to_owned)
         }
 
-        /// Models a `Deployment` whose rollout converged (`T09.2`'s health contract).
+        /// Models a `Deployment` whose rollout converged (health contract).
         fn make_deployment_ready(&self, name: &str, replicas: i32) {
             self.drift(&format!("apps/Deployment/payments/{name}"), |object| {
                 object.data["status"] = json!({
@@ -5320,7 +5332,7 @@ mod tests {
 
         /// The next `Api::create` of a hook whose `generateName` is `prefix` is rejected with the
         /// API server's terminal `422`, so the hook step fails *after* creating its first hook and
-        /// the reconcile is classified terminal (finding H-A).
+        /// the reconcile is classified terminal.
         fn fail_create_terminally(self, prefix: &str) -> Self {
             self.terminal_create.lock().unwrap().push(prefix.to_owned());
             self
@@ -5553,7 +5565,7 @@ mod tests {
                 self.cluster.applies.lock().unwrap().push(key.clone());
                 // A `CustomResourceDefinition` is established by the API server as soon as it is
                 // accepted, and the aggregated discovery document then serves its kind. Modelling
-                // both here is what lets the CRD+CR tests converge like a real cluster (T08.3).
+                // both here is what lets the CRD+CR tests converge like a real cluster.
                 let is_crd = body.types.as_ref().is_some_and(|types| {
                     types.kind == scope::CRD_KIND
                         && types.api_version.starts_with(scope::APIEXTENSIONS_GROUP)
@@ -5627,7 +5639,7 @@ mod tests {
                     if let Some(index) = failing.iter().position(|failed| failed == prefix) {
                         failing.remove(index);
                         // A transient API failure on the create: the hook step stops here, and the
-                        // hooks it already created must survive the requeue (finding H-NEW).
+                        // hooks it already created must survive the requeue.
                         return Err(ReconcileError::Api(backend_error()));
                     }
                     drop(failing);
@@ -5682,11 +5694,11 @@ mod tests {
     struct FakeDiscovery {
         snapshot: StdMutex<DiscoverySnapshot>,
         fetches: AtomicUsize,
-        /// Discovery-outage seam (finding H-A): how many further round trips are still served
+        /// Discovery-outage seam: how many further round trips are still served
         /// before every refresh fails (`Some(0)` = failing now, `None` = never fails).
         ///
         /// A single pass polls discovery several times (render, `prepare`, the executor's post-CRD
-        /// refresh, the wave-boundary refresh of `T10.2`), so "the API server goes down at *this*
+        /// refresh, the wave-boundary refresh), so "the API server goes down at *this*
         /// point of the pass" cannot be scripted as a blanket failure — that would land on the
         /// render refresh and prove nothing about the boundary.
         fail_refresh_after: StdMutex<Option<usize>>,
@@ -5699,13 +5711,13 @@ mod tests {
                 ("", "ConfigMap", Scope::Namespaced),
                 ("", "Namespace", Scope::Cluster),
                 ("", "Service", Scope::Namespaced),
-                // `T20.2`: the policy gate evaluates rendered `Secret`s (with redacted payloads),
+                // The policy gate evaluates rendered `Secret`s (with redacted payloads),
                 // so scope normalization has to resolve the kind.
                 ("", "Secret", Scope::Namespaced),
                 ("apps", "Deployment", Scope::Namespaced),
-                // Lifecycle hooks (T10.3) are `Job`s: scope normalization has to resolve them.
+                // Lifecycle hooks are `Job`s: scope normalization has to resolve them.
                 ("batch", "Job", Scope::Namespaced),
-                // `T12.1` trap guard: an unauthorized cluster-scoped kind must be resolvable (so the
+                // An unauthorized cluster-scoped kind must be resolvable (so the
                 // policy, not a scope lookup, is what rejects it).
                 ("rbac.authorization.k8s.io", "ClusterRole", Scope::Cluster),
                 (scope::APIEXTENSIONS_GROUP, scope::CRD_KIND, Scope::Cluster),
@@ -5779,7 +5791,7 @@ mod tests {
         fn fetch(&self) -> DiscoveryFuture<'_> {
             Box::pin(async move {
                 self.fetches.fetch_add(1, Ordering::SeqCst);
-                // Discovery outage (finding H-A): serve the scripted number of round trips, then
+                // Discovery outage: serve the scripted number of round trips, then
                 // fail every refresh the way an unavailable API server does.
                 let served = {
                     let mut remaining = self.fail_refresh_after.lock().unwrap();
@@ -5957,7 +5969,7 @@ mod tests {
     }
 
     /// A hermetic pipeline: fake Git, fake discovery, fake live cluster, fake applier.
-    /// `T17.4`: pre-window tests build an outcome with the gate's window dimension neutral, which
+    /// Pre-window tests build an outcome with the gate's window dimension neutral, which
     /// is exactly `SyncWindowVerdict::allowed()` (and the pass instant is irrelevant to them).
     fn build_outcome(
         app: &Application,
@@ -5991,9 +6003,9 @@ mod tests {
         cluster: Arc<FakeCluster>,
         discovery: Arc<FakeDiscovery>,
         dry_run: Arc<FakeDryRun>,
-        /// Scripted `AppProject` store wired into the pipeline (`T12.1`).
+        /// Scripted `AppProject` store wired into the pipeline.
         projects: Arc<FakeProjectSource>,
-        /// Scripted `T12.3` identity seam (the pipeline may be wired without one).
+        /// Scripted identity seam (the pipeline may be wired without one).
         impersonation: Option<Arc<FakeImpersonationSource>>,
         pipeline: InventorySyncPipeline,
         repo_url: String,
@@ -6042,7 +6054,7 @@ spec:
         .expect("test project must parse")
     }
 
-    /// Scripted `AppProject` store: the `T12.1` fetch seam, without an API server.
+    /// Scripted `AppProject` store: the fetch seam, without an API server.
     #[derive(Default)]
     struct FakeProjectSource {
         projects: StdMutex<BTreeMap<String, AppProject>>,
@@ -6057,7 +6069,7 @@ spec:
             self
         }
 
-        /// Replaces a stored project (`T17.4`): what a live `kubectl apply` of an `AppProject` does
+        /// Replaces a stored project: what a live `kubectl apply` of an `AppProject` does
         /// between two passes, and what a test uses to open a change freeze *mid-rollout*.
         fn set_project(&self, project: AppProject) {
             let name = project.name_any();
@@ -6080,9 +6092,9 @@ spec:
         }
     }
 
-    /// Scripted `AppProject` `/status` writer (`T17.4`): records what the pipeline reported.
+    /// Scripted `AppProject` `/status` writer: records what the pipeline reported.
     ///
-    /// A report of `None` is the *clearing* write (finding H2) and is recorded as such, so a test
+    /// A report of `None` is the *clearing* write and is recorded as such, so a test
     /// can tell "the pipeline asked for the condition to be removed" from "the pipeline said
     /// nothing at all".
     #[derive(Default)]
@@ -6143,7 +6155,7 @@ spec:
         }
     }
 
-    /// Scripted `T12.3` seam: resolves an impersonated identity onto the **same** fake cluster.
+    /// Scripted seam: resolves an impersonated identity onto the **same** fake cluster.
     ///
     /// The pass therefore behaves exactly as it would with the real pool — same live objects, same
     /// applies, same dry-runs — while the identity it resolved is observable, which is what the
@@ -6185,7 +6197,7 @@ spec:
         }
     }
 
-    /// Scripted [`CredentialSource`] (`T12.4`): answers per repository URL, records every lookup.
+    /// Scripted [`CredentialSource`]: answers per repository URL, records every lookup.
     ///
     /// The real store reads Kubernetes `Secret`s, which a hermetic test cannot do; this double
     /// proves the *seam* — that `fetch_desired` asks it for the `Application`'s URL, hands the
@@ -6259,7 +6271,7 @@ spec:
         }
     }
 
-    /// Scripted `T13.1` registry: answers registered targets and records every lookup.
+    /// Scripted registry: answers registered targets and records every lookup.
     ///
     /// The lookup recorder is what proves the **order** of the pass: the `AppProject` policy is
     /// enforced before the registry is consulted, so a tenant can never probe cluster names its
@@ -6311,7 +6323,7 @@ spec:
         remote_target_with_impersonation(name, cluster, discovery, None)
     }
 
-    /// The same seams, with the remote cluster's own impersonation pool (`T13.1` + `T12.3`).
+    /// The same seams, with the remote cluster's own impersonation pool.
     fn remote_target_with_impersonation(
         name: &str,
         cluster: Arc<FakeCluster>,
@@ -6395,7 +6407,7 @@ spec:
         .expect("the remote project with a ServiceAccount must parse")
     }
 
-    /// Whether a fixture wires the `T12.3` impersonation seam.
+    /// Whether a fixture wires the impersonation seam.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     enum ImpersonationWiring {
         /// Production wiring: an `Application` that names a ServiceAccount is impersonated.
@@ -6408,7 +6420,7 @@ spec:
         FakeProjectSource::default().with_project(default_project())
     }
 
-    /// The shipped `default` project as a value (`T17.4`: lets a test swap a project — and so its
+    /// The shipped `default` project as a value (lets a test swap a project — and so its
     /// `spec.syncWindows` — between two passes of the same `Application`).
     fn default_project() -> AppProject {
         serde_saphyr::from_str(DEFAULT_PROJECT_MANIFEST).expect("default project must parse")
@@ -6452,8 +6464,8 @@ spec:
         )
     }
 
-    /// A fixture whose pipeline enforces `projects` and `scope` (`T12.1`/`T12.2`) and wires the
-    /// impersonation seam (`T12.3`), like the production controller does.
+    /// A fixture whose pipeline enforces `projects` and `scope` and wires the
+    /// impersonation seam, like the production controller does.
     fn fixture_with_policy(
         cluster: FakeCluster,
         projects: FakeProjectSource,
@@ -6481,7 +6493,7 @@ spec:
         )
     }
 
-    /// A fixture whose pipeline resolves Git credentials through `source` (`T12.4`).
+    /// A fixture whose pipeline resolves Git credentials through `source`.
     fn fixture_with_credentials(
         cluster: FakeCluster,
         source: Arc<FakeCredentialSource>,
@@ -6498,7 +6510,7 @@ spec:
         )
     }
 
-    /// A fixture whose pipeline resolves remote clusters through `source` (`T13.1`).
+    /// A fixture whose pipeline resolves remote clusters through `source`.
     fn fixture_with_clusters(
         cluster: FakeCluster,
         projects: FakeProjectSource,
@@ -6568,7 +6580,7 @@ spec:
         )
         .with_url_policy(RepoUrlPolicy::AllowLocal)
         .with_renderer_binaries(binaries)
-        // `T12.1`: policy is enforced on every pass, so the fixture wires the real `default`
+        // Policy is enforced on every pass, so the fixture wires the real `default`
         // project. Tests that need a narrower or missing project replace the store.
         .with_project_source(projects.clone())
         // Hermetic: a scripted cluster never needs a bounded wait, and `without_waits` keeps the
@@ -6578,19 +6590,19 @@ spec:
             Some(scope) => pipeline.with_application_scope(scope),
             None => pipeline,
         };
-        // `T12.3`: the production controller always wires a pool, so the fixtures do too unless a
+        // The production controller always wires a pool, so the fixtures do too unless a
         // test is specifically about a pipeline that cannot impersonate.
         let pipeline = match &impersonation {
             Some(source) => pipeline.with_impersonation_source(source.clone()),
             None => pipeline,
         };
-        // `T12.4`: the production controller always wires a credential store, so a fixture that
+        // The production controller always wires a credential store, so a fixture that
         // cares about credentials does too; the rest keep the anonymous default on purpose.
         let pipeline = match &credentials {
             Some(source) => pipeline.with_credential_source(source.clone()),
             None => pipeline,
         };
-        // `T13.1`: the production controller always wires the registry, so a fixture that cares
+        // The production controller always wires the registry, so a fixture that cares
         // about remote clusters does too; the rest keep `in-cluster` only.
         let pipeline = match &clusters {
             Some(source) => pipeline.with_cluster_source(source.clone()),
@@ -6610,7 +6622,7 @@ spec:
         }
     }
 
-    /// Returns `fixture` with the `T15.1` recorder wired into its pipeline.
+    /// Returns `fixture` with the recorder wired into its pipeline.
     ///
     /// `InventorySyncPipeline::with_metrics` consumes the pipeline (it owns the render cache and the
     /// applier, so it is deliberately not `Clone`), so the fixture is taken apart and put back
@@ -6629,7 +6641,7 @@ spec:
         }
     }
 
-    /// Returns `fixture` with the `T18.1` ownership-stamp option wired into its pipeline.
+    /// Returns `fixture` with the ownership-stamp option wired into its pipeline.
     ///
     /// `InventorySyncPipeline::with_stamp_options` consumes the pipeline, so the fixture is taken
     /// apart and put back together (same reason as [`with_metrics`]).
@@ -6650,7 +6662,7 @@ spec:
         }
     }
 
-    /// An `Application` whose source is an OCI artifact (`T18.4`).
+    /// An `Application` whose source is an OCI artifact.
     fn oci_app(url: &str, tag: Option<&str>, digest: Option<&str>, path: &str) -> Application {
         let mut app = application("", path, "payments");
         let source = app.spec.source.as_mut().expect("spec.source");
@@ -6693,7 +6705,7 @@ spec:
         (Arc::new(client), digest)
     }
 
-    /// An `AppProject` that lists one `oci://` repository glob (`T18.4`).
+    /// An `AppProject` that lists one `oci://` repository glob.
     fn oci_only_project() -> AppProject {
         serde_saphyr::from_str(
             r#"
@@ -6721,7 +6733,7 @@ spec:
         .expect("the OCI project must parse")
     }
 
-    /// Returns `fixture` with the `T18.4` OCI client and policy wired into its pipeline.
+    /// Returns `fixture` with the OCI client and policy wired into its pipeline.
     fn with_oci(fixture: Fixture, client: Arc<FakeOciClient>) -> Fixture {
         Fixture {
             pipeline: fixture
@@ -6740,7 +6752,7 @@ spec:
     }
 
     impl Fixture {
-        /// Impersonated users the pipeline resolved, in order (`T12.3`).
+        /// Impersonated users the pipeline resolved, in order.
         fn identities(&self) -> Vec<String> {
             self.impersonation
                 .as_ref()
@@ -6764,14 +6776,14 @@ spec:
             application(&self.repo_url, path, "payments")
         }
 
-        /// An `Application` bound to the `payments` project the window tests wire (`T17.4`).
+        /// An `Application` bound to the `payments` project the window tests wire.
         fn governed_app(&self, path: &str) -> Application {
             let mut app = self.app(path);
             app.spec.project = "payments".to_owned();
             app
         }
 
-        /// Returns `fixture` with the `T17.4` `AppProject` `/status` writer wired in.
+        /// Returns `fixture` with the `AppProject` `/status` writer wired in.
         fn with_project_status(mut self, sink: Arc<FakeProjectStatusSink>) -> Self {
             self.pipeline = self
                 .pipeline
@@ -6807,7 +6819,7 @@ spec:
     }
 
     /// The same project with **no** windows at all — what an operator leaves behind when they delete
-    /// `spec.syncWindows` instead of fixing the typo (`T17.4`, finding H-A).
+    /// `spec.syncWindows` instead of fixing the typo.
     fn project_without_windows(name: &str) -> AppProject {
         let mut project = project_with_windows(
             name,
@@ -6822,7 +6834,7 @@ spec:
     }
 
     /// [`project_without_windows`] **plus** the `Ready=False/SyncWindowInvalid` condition a previous
-    /// pass wrote to its `/status` (finding H-A).
+    /// pass wrote to its `/status`.
     ///
     /// The fake `ProjectSource` and the fake `ProjectStatusSink` are separate seams, so a test has to
     /// put the condition on the project itself to model the API server's next read.
@@ -6901,7 +6913,7 @@ spec:
     }
 
     const CONFIGMAP: &str = "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\n";
-    /// A `generateName` `PreSync` hook — the one legitimate `generateName` user (`T10.3`).
+    /// A `generateName` `PreSync` hook — the one legitimate `generateName` user.
     const PRE_SYNC_HOOK: &str = "apiVersion: batch/v1\nkind: Job\nmetadata:\n  generateName: migrate-\n  annotations:\n    ferriscd.io/hook: PreSync\n";
     /// A second `generateName` `PreSync` hook that runs *before* [`PRE_SYNC_HOOK`] (wave `-1`), so a
     /// failure on the second create still has a hook object that already exists.
@@ -6974,10 +6986,10 @@ spec:
         assert_eq!(
             sync.last_synced_spec_hash.as_deref(),
             Some(source_spec_hash(&app.spec).expect("spec hash").as_str()),
-            "finding H7: a successful sync persists the spec hash alongside the revision"
+            "a successful sync persists the spec hash alongside the revision"
         );
         assert_eq!(outcome.reason, REASON_SYNC_SUCCEEDED);
-        // T09.5: the pass applied both resources, so the live read that predates the write saw
+        // The pass applied both resources, so the live read that predates the write saw
         // nothing: the `Application` is `Synced` (Git matches) but not yet `Healthy` (the API
         // server has not reported the new objects), and the controller polls fast until it is.
         assert_eq!(
@@ -7007,7 +7019,7 @@ spec:
         );
     }
 
-    /// **`T18.1`:** the opt-in ownership labels reach the applied body, and the default never
+    /// The opt-in ownership labels reach the applied body, and the default never
     /// changes it (`--enable-drift-watcher` is off by default, so `v1.0` behaviour is untouched).
     #[tokio::test]
     async fn the_drift_label_option_reaches_the_applied_body() {
@@ -7117,7 +7129,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Trap guards
+    // Governance invariants
     // ---------------------------------------------------------------------
 
     #[tokio::test]
@@ -7205,12 +7217,12 @@ spec:
         );
     }
 
-    /// **Finding M2:** a *terminal* apply failure — the API server's `422` for an immutable field
+    /// A *terminal* apply failure — the API server's `422` for an immutable field
     /// without `ferriscd.io/sync-options: Replace=true` — must surface as
     /// [`ReconcileError::SyncConflict`], never [`ReconcileError::PartialSync`]. The two carry a
     /// different [`crate::FailureClass`] downstream (terminal backoff vs retry), so a silent
     /// downgrade would turn a permanent policy failure into a livelock, and the inventory that is
-    /// already true must still travel with it (finding C1).
+    /// already true must still travel with it.
     #[tokio::test]
     async fn an_immutable_field_failure_is_a_sync_conflict_not_a_partial_sync() {
         let fixture = fixture(
@@ -7258,7 +7270,7 @@ spec:
     const WIDGET_MANIFEST: &str =
         "apiVersion: example.com/v1\nkind: Widget\nmetadata:\n  name: one\n";
 
-    /// **Verification (T08.3, trap T6):** a brand-new CRD and its CR in one commit land on the
+    /// **Verification:** a brand-new CRD and its CR in one commit land on the
     /// **first** sync: the CRD is applied, polled for `Established`, discovery is refreshed, and
     /// only then is the custom resource resolved and applied.
     #[tokio::test]
@@ -7280,7 +7292,7 @@ spec:
                 "apiextensions.k8s.io/CustomResourceDefinition//widgets.example.com".to_owned(),
                 "example.com/Widget/payments/one".to_owned(),
             ],
-            "the CRD must be applied before its custom resource (trap T6)"
+            "the CRD must be applied before its custom resource"
         );
         assert!(
             fixture.discovery.fetches() > fetches_before,
@@ -7294,7 +7306,7 @@ spec:
         );
     }
 
-    /// **Trap guard (T08.3):** when the CRD never establishes, the pass requeues and the custom
+    /// When the CRD never establishes, the pass requeues and the custom
     /// resource is never applied against a kind the API server does not serve.
     #[tokio::test]
     async fn an_unestablished_crd_defers_the_custom_resource_and_requeues() {
@@ -7331,7 +7343,7 @@ spec:
         );
     }
 
-    /// **Trap guard (H5):** a CRD the API server rejects (`NamesAccepted=False`) fails with an
+    /// A CRD the API server rejects (`NamesAccepted=False`) fails with an
     /// actionable message instead of requeueing forever.
     #[tokio::test]
     async fn a_rejected_crd_fails_instead_of_requeueing() {
@@ -7474,7 +7486,7 @@ spec:
         assert_eq!(ready(&status).reason, REASON_SYNC_SUCCEEDED);
     }
 
-    /// **Verification (T08.3):** `createNamespace: true` creates the destination namespace in the
+    /// **Verification:** `createNamespace: true` creates the destination namespace in the
     /// same pass and then applies into it — no livelock, and the namespace is never stamped with a
     /// `tracking-id` (so it is never prunable).
     #[tokio::test]
@@ -7780,7 +7792,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Sync windows & deployment governance (`T17.4`)
+    // Sync windows & deployment governance
     // ---------------------------------------------------------------------
 
     /// A window that is open at *every* instant: it fires every minute and lasts an hour.
@@ -7837,7 +7849,7 @@ spec:
         app
     }
 
-    /// **`T17.4` trap guard:** a blocked pass reports drift but applies nothing, prunes nothing,
+    /// A blocked pass reports drift but applies nothing, prunes nothing,
     /// keeps `Ready=True` (`reason=SyncWindowActive`), and never clears `lastSyncedRevision`.
     #[tokio::test]
     async fn an_active_deny_window_blocks_automated_sync_while_drift_stays_reported() {
@@ -7939,7 +7951,7 @@ spec:
             "unexpected requeue {requeue:?}"
         );
 
-        // 5. And the diff preview still computes live drift (`T17.4` verification: `GET .../diff`
+        // 5. And the diff preview still computes live drift (`GET .../diff`
         // is unaffected by a window).
         let preview = fixture.pipeline.diff(&app).await.expect("diff preview");
         assert!(
@@ -7997,7 +8009,7 @@ spec:
         assert_eq!(open.cluster.applies().len(), 1);
     }
 
-    /// **`T17.4` trap guard, mid-rollout:** a freeze that opens while an operation is `Running`
+    /// **Invariant (mid-rollout):** a freeze that opens while an operation is `Running`
     /// *pauses* it instead of stepping the state machine — no wave is applied, nothing is pruned,
     /// the persisted `(phase, step, activeHooks)` survives, and both operation clocks move to `now`
     /// so a change freeze never accrues against the ten-minute wave timeout. Removing the freeze
@@ -8117,7 +8129,7 @@ spec:
     }
 
     /// `manualSync: true` lets a **manual** sync through a deny window; the automated trigger stays
-    /// blocked (`T17.4`: manual override applies only to the Manual trigger).
+    /// blocked (manual override applies only to the Manual trigger).
     #[tokio::test]
     async fn a_manual_sync_override_breaks_the_glass_but_automation_stays_blocked() {
         let fixture = fixture_with_policy(
@@ -8247,7 +8259,7 @@ spec:
             "{}",
             condition.message
         );
-        // **Finding H1:** the pipeline no longer supplies a generation. The one recorded on the
+        // The pipeline no longer supplies a generation. The one recorded on the
         // project belongs to the *project* object, so only `ApiProjectStatusSink::report` (which
         // reads that object) may stamp it.
         assert_eq!(
@@ -8281,7 +8293,7 @@ spec:
         assert_eq!(outcome.reason, REASON_SYNC_WINDOW_ACTIVE);
     }
 
-    /// **`T17.4` trap guard, at the `/status` cap.** The blocked message reaches the `Ready`
+    /// **Invariant (at the `/status` cap):** The blocked message reaches the `Ready`
     /// condition through `bounded()`, which truncates to `MAX_STATUS_MESSAGE_CHARS` (200). The
     /// window explanation alone is long enough to exhaust that budget, so the two facts an operator
     /// needs — "nothing was applied or pruned" and *when the window lifts* — are written **first**.
@@ -8363,7 +8375,7 @@ spec:
         );
     }
 
-    /// **`T20.1` finding N1.** A composite identity is abbreviated **after** its algorithm prefix.
+    /// A composite identity is abbreviated **after** its algorithm prefix.
     ///
     /// `short_sha` took the first 7 characters of the whole string, so every multi-source `/status`
     /// message quoted the bare prefix `sha256:` — a "revision" that names no deployment, printed
@@ -8420,7 +8432,7 @@ spec:
         assert_eq!(super::short_sha("8f3a1c2b9d"), "8f3a1c2");
     }
 
-    /// **Finding H3:** the transition instant survives the cap even when the explanation is at its
+    /// The transition instant survives the cap even when the explanation is at its
     /// longest — two blocking `allow` windows in a DST-observing zone, which is the case the
     /// explanation-first ordering truncated away entirely.
     #[test]
@@ -8480,7 +8492,7 @@ spec:
         );
         assert!(
             written.contains("nothing was applied or pruned"),
-            "the trap guard must survive: {written}"
+            "the blocked-window reason must survive: {written}"
         );
         assert!(
             written.contains("drift is reported"),
@@ -8499,7 +8511,7 @@ spec:
         );
     }
 
-    /// **Finding H2:** the project condition is *cleared* once the windows evaluate again.
+    /// The project condition is *cleared* once the windows evaluate again.
     ///
     /// Fail-closed means a broken project is denied on every pass. Without the clearing write the
     /// `Ready=False/SyncWindowInvalid` condition would stay on the project forever, so the operator
@@ -8576,7 +8588,7 @@ spec:
             1,
             "the stale SyncWindowInvalid condition must be cleared"
         );
-        // Finding M-2: the clear is *wired*, not incidental. Clearing the condition also forgets the
+        // The clear is *wired*, not incidental. Clearing the condition also forgets the
         // "cannot be evaluated" warning dedupe, so the next report of this project warns again — the
         // dedupe was removed by pass 2, which is only true if pass 2 took the clearing path.
         assert!(
@@ -8606,7 +8618,7 @@ spec:
         );
     }
 
-    /// **Finding H-A:** the clearing write is *not* skipped when the operator deletes every window.
+    /// The clearing write is *not* skipped when the operator deletes every window.
     ///
     /// The gate used to be `has_sync_windows()` alone, so the one edit that most obviously fixes a
     /// broken change freeze — removing `spec.syncWindows` altogether — was the one edit that never
@@ -8685,7 +8697,7 @@ spec:
         );
     }
 
-    /// **Finding M2:** a preview never writes to the `AppProject` `/status`.
+    /// A preview never writes to the `AppProject` `/status`.
     ///
     /// `GET /api/v1/applications/{ns}/{name}/diff` runs this very code through
     /// [`PassMode::Preview`]. A read-only request must not patch a *different* object's `/status`
@@ -8733,7 +8745,7 @@ spec:
         assert_eq!(sink.conditions().len(), 1);
     }
 
-    /// **Finding M-B:** the "cannot be evaluated" warning is deduplicated per project, and the
+    /// The "cannot be evaluated" warning is deduplicated per project, and the
     /// dedupe is *forgotten* once the project evaluates again.
     ///
     /// Without the third assertion a project that breaks, is fixed, and breaks again would only ever
@@ -8756,7 +8768,7 @@ spec:
         );
     }
 
-    /// **Finding M-C:** a `metadata.generation` bump rewrites the condition even when the message
+    /// A `metadata.generation` bump rewrites the condition even when the message
     /// reads identically.
     ///
     /// `observedGeneration` is what says *which revision* of the project the condition describes; a
@@ -8809,7 +8821,7 @@ spec:
         assert_eq!(condition.status, ferriscd_crd::ConditionStatus::False);
         assert_eq!(
             condition.observed_generation, None,
-            "the generation belongs to the project object, so only the sink stamps it (finding H1)"
+            "the generation belongs to the project object, so only the sink stamps it"
         );
 
         // Nothing recorded yet -> patch. The same condition again -> no write at all.
@@ -8861,10 +8873,10 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Repository credentials (`T12.4`)
+    // Repository credentials
     // ---------------------------------------------------------------------
 
-    /// **`T12.4`:** the credentials the pipeline resolved actually reach the Git client.
+    /// The credentials the pipeline resolved actually reach the Git client.
     ///
     /// Before this task `fetch_desired` hardcoded `RepoCredentials::Anonymous`, so a private
     /// repository could never be cloned no matter what the operator put in a `Secret`. The fake
@@ -8909,7 +8921,7 @@ spec:
         );
     }
 
-    /// A repository no `Secret` matches keeps working: `T12.4` must not break public repositories.
+    /// A repository no `Secret` matches keeps working: must not break public repositories.
     #[tokio::test]
     async fn a_repository_no_secret_matches_is_cloned_anonymously() {
         let source = Arc::new(FakeCredentialSource::default());
@@ -8929,7 +8941,7 @@ spec:
         assert_eq!(
             fixture.git.credential_log(),
             vec!["anonymous".to_owned(), "anonymous".to_owned()],
-            "no match is anonymous, exactly as before T12.4"
+            "no match falls back to anonymous access"
         );
     }
 
@@ -8951,7 +8963,7 @@ spec:
         );
     }
 
-    /// **Trap guard:** an unusable credential `Secret` is a *terminal* error raised **before** the
+    /// An unusable credential `Secret` is a *terminal* error raised **before** the
     /// clone starts. Falling back to an anonymous clone would turn "the operator's credential is
     /// broken" into an unexplained `RepositoryNotFound`, and retrying it would churn the queue.
     #[tokio::test]
@@ -9039,7 +9051,7 @@ spec:
             }),
             Arc::new(FakeDryRun::default()),
         )
-        // Policy is enforced before the repository is resolved (`T12.1`), so the wiring has to be
+        // Policy is enforced before the repository is resolved, so the wiring has to be
         // complete for this test to reach the URL classification at all.
         .with_project_source(Arc::new(default_project_source()));
         assert_eq!(pipeline.url_policy(), RepoUrlPolicy::Production);
@@ -9063,7 +9075,7 @@ spec:
 
     /// A remote destination that nothing registers is a **terminal** error naming the cluster: it
     /// must never fall back to the control plane, which would apply the manifests into the wrong
-    /// cluster (`T13.1`).
+    /// cluster.
     ///
     /// The fixture wires an **empty** registry rather than none — the same answer both paths give,
     /// and the shape a control plane whose cluster `Secret`s are all absent has.
@@ -9098,7 +9110,7 @@ spec:
         );
     }
 
-    /// **Finding M11:** `destination.cluster` is normalized one way everywhere — trimmed for the
+    /// `destination.cluster` is normalized one way everywhere — trimmed for the
     /// comparison, and a **blank** value is a terminal refusal rather than a silent `in-cluster`.
     #[tokio::test]
     async fn the_destination_cluster_is_normalized_consistently() {
@@ -9143,7 +9155,7 @@ spec:
         );
     }
 
-    /// **Finding M10:** a remote `Application` that names a `serviceAccountName` is impersonated
+    /// A remote `Application` that names a `serviceAccountName` is impersonated
     /// with the **remote cluster's** pool, never with the control plane's connector.
     ///
     /// The remote cluster's credential may not even be allowed to impersonate: silently using the
@@ -9266,7 +9278,7 @@ spec:
 
     /// **The `AppProject` stays the boundary:** a project that does not list the remote cluster
     /// refuses the `Application` *before* the registry is consulted, so a tenant cannot use a
-    /// denied `Application` to probe which clusters exist (`T13.1` + `T12.1`).
+    /// denied `Application` to probe which clusters exist.
     #[tokio::test]
     async fn the_project_must_list_the_remote_cluster_before_the_registry_is_consulted() {
         let local = FakeCluster::default().with_namespace("payments");
@@ -9302,7 +9314,7 @@ spec:
     }
 
     /// The `/status` subresource (and every spec patch) stays on the **control plane**, even when
-    /// the pass deployed into a remote cluster (`T13.1`): the remote credential may not even serve
+    /// the pass deployed into a remote cluster: the remote credential may not even serve
     /// the FerrisCD CRs.
     #[tokio::test]
     async fn a_remote_sync_keeps_status_and_spec_patches_on_the_control_plane() {
@@ -9363,7 +9375,7 @@ spec:
         );
     }
 
-    /// **Finding C5:** deleting an `Application` whose destination cluster `Secret` is gone releases
+    /// Deleting an `Application` whose destination cluster `Secret` is gone releases
     /// the finalizer with a warning instead of wedging the object in `Terminating` forever.
     #[tokio::test]
     async fn deleting_an_application_whose_cluster_disappeared_releases_the_finalizer() {
@@ -9412,7 +9424,7 @@ spec:
         );
     }
 
-    /// **Finding M-new-1:** a blank `spec.destination.cluster` is a spec typo, not a registration.
+    /// A blank `spec.destination.cluster` is a spec typo, not a registration.
     /// Cleanup must treat it like a missing cluster — finalizer released with a warning — instead of
     /// wedging the deleted `Application` in `Terminating` on an `InvalidName` (which is not
     /// `is_not_found`).
@@ -9457,9 +9469,9 @@ spec:
         );
     }
 
-    /// `T10.3`: a lifecycle hook is created **once** with `Api::create`, tracked in
+    /// A lifecycle hook is created **once** with `Api::create`, tracked in
     /// `status.operationState.activeHooks` by its generated name, and never becomes prunable
-    /// inventory (finding H2).
+    /// inventory.
     #[tokio::test]
     async fn a_generate_name_hook_is_created_once_and_never_becomes_inventory() {
         let fixture = fixture(FakeCluster::default().with_namespace("payments"));
@@ -9567,7 +9579,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // `T20.3`: metric-gated rollout
+    // Metric-gated rollout
     // ---------------------------------------------------------------------
 
     /// A wave-`-1` migration plus the wave-0 pair: the smallest bundle with a gateable boundary.
@@ -9693,7 +9705,7 @@ spec:
             }
         }
 
-        /// A transport whose every query fails with `error` (`T20.3` finding M4).
+        /// A transport whose every query fails with `error`.
         fn failing(error: crate::metric_gate::MetricQueryError) -> Self {
             Self {
                 samples: Arc::new(StdMutex::new(Vec::new())),
@@ -9749,7 +9761,7 @@ spec:
         }
     }
 
-    /// Wires the `T20.3` provider source and transport into a fixture pipeline.
+    /// Wires the provider source and transport into a fixture pipeline.
     fn with_metric_gates(
         mut fixture: Fixture,
         source: FakeProviderSource,
@@ -9809,7 +9821,7 @@ spec:
         next
     }
 
-    /// `T20.3` acceptance (1)+(2): a `count: 2` gate holds promotion for one extra reconcile,
+    /// Verification: a `count: 2` gate holds promotion for one extra reconcile,
     /// requeues instead of sleeping, and resumes from the persisted state after a simulated restart.
     #[tokio::test]
     async fn a_metric_gate_holds_promotion_across_requeues_and_resumes_after_a_restart() {
@@ -9942,7 +9954,7 @@ spec:
         );
     }
 
-    /// `T20.3` acceptance (3): a breaching sample with `failureAction: Pause` aborts the rollout
+    /// Verification: a breaching sample with `failureAction: Pause` aborts the rollout
     /// deterministically, applies nothing, never touches `spec` or the annotation, and records one
     /// secret-free audit event.
     #[tokio::test]
@@ -10009,7 +10021,7 @@ spec:
             "Pause must not write the Application spec or annotation"
         );
 
-        // `T17.2`: one compliance audit record, naming the gate and the action, never the provider
+        // One compliance audit record, naming the gate and the action, never the provider
         // URL (the gate message carries only the provider *name* and the measurement).
         let events = sink.events();
         assert_eq!(events.len(), 1, "one audit event per breach: {events:?}");
@@ -10048,7 +10060,7 @@ spec:
         );
     }
 
-    /// `T20.3` acceptance (3): `failureAction: Rollback` re-enters the existing safe rollback path
+    /// Verification: `failureAction: Rollback` re-enters the existing safe rollback path
     /// by writing the `ferriscd.io/operation` request — it never re-implements the rollback.
     #[tokio::test]
     async fn a_metric_gate_breach_requests_the_safe_rollback_path() {
@@ -10099,7 +10111,7 @@ spec:
             "the breaching pass applies nothing"
         );
 
-        // The one write is the rollback request the next reconcile consumes (`T10.5`).
+        // The one write is the rollback request the next reconcile consumes.
         let patches = fixture.cluster.app_patches();
         assert_eq!(
             patches.len(),
@@ -10117,7 +10129,7 @@ spec:
         );
     }
 
-    /// `T20.3` finding C1: the pass that **redeploys the pinned revision** a failed gate asked for
+    /// The pass that **redeploys the pinned revision** a failed gate asked for
     /// must never be gated again.
     ///
     /// The bug this pins: `failureAction: Rollback` writes the rollback request, the next pass
@@ -10253,7 +10265,7 @@ spec:
             "the breaching revision is what was applied"
         );
 
-        // The rollback request the gate wrote — the *existing* `T10.5` path consumes it.
+        // The rollback request the gate wrote — the *existing* path consumes it.
         let patches = fixture.cluster.app_patches();
         let request = patches
             .iter()
@@ -10352,7 +10364,7 @@ spec:
             "the rollback warning is what pins the revision: {:?}",
             remediation_status.conditions
         );
-        // Exactly the two writes the `T10.5` path owes: pin automation off, consume the request. The
+        // Exactly the two writes rollback owes: pin automation off, consume the request. The
         // gate never rewrote the request on top of them (that is the oscillation this test exists
         // for).
         let rollback_requests = fixture
@@ -10401,7 +10413,7 @@ spec:
         );
     }
 
-    /// `T20.3` finding M6: a declared gate that matches no wave of the rendered bundle can never
+    /// A declared gate that matches no wave of the rendered bundle can never
     /// fire, and the pass must **say so** — silently ignoring a `metricGates` entry looks exactly
     /// like a bake that ran and passed.
     #[tokio::test]
@@ -10458,7 +10470,7 @@ spec:
         );
     }
 
-    /// `T20.3` finding M4: a provider/query failure pauses, and **never** writes a rollback request,
+    /// A provider/query failure pauses, and **never** writes a rollback request,
     /// even when the gate's `failureAction` is `Rollback`.
     #[tokio::test]
     async fn a_query_failure_pauses_instead_of_rolling_back() {
@@ -10525,7 +10537,7 @@ spec:
         );
     }
 
-    /// `T20.3`: `failureAction: Rollback` on a first rollout (no earlier `status.history` entry)
+    /// `failureAction: Rollback` on a first rollout (no earlier `status.history` entry)
     /// degrades to a pause instead of inventing a rollback target.
     #[tokio::test]
     async fn a_rollback_gate_with_no_prior_deployment_pauses_instead() {
@@ -10562,7 +10574,7 @@ spec:
         );
     }
 
-    /// `T20.3`: a gate on a **single-wave** bundle is not silently ignored — the operation state
+    /// A gate on a **single-wave** bundle is not silently ignored — the operation state
     /// machine runs it (Sync(0) -> gate -> PostSync) instead of one-shotting the apply.
     #[tokio::test]
     async fn a_gate_forces_the_operation_state_machine_on_a_single_wave_bundle() {
@@ -10655,7 +10667,7 @@ spec:
         );
     }
 
-    /// `T20.3` trap guard: a **failing** wave must reach `SyncFail` with its own reason. The gate
+    /// A **failing** wave must reach `SyncFail` with its own reason. The gate
     /// only guards promotion, so it must not be consulted (and certainly must not hold or replace
     /// the wave's failure).
     #[tokio::test]
@@ -10702,7 +10714,7 @@ spec:
         assert!(fixture.cluster.app_patches().is_empty());
     }
 
-    /// `T20.3` acceptance (4): a gate naming a provider the admin allowlist does not carry refuses
+    /// Verification: a gate naming a provider the admin allowlist does not carry refuses
     /// the pass terminally — before anything is applied.
     #[tokio::test]
     async fn a_gate_naming_an_unallowlisted_provider_refuses_the_pass() {
@@ -10745,7 +10757,7 @@ spec:
         );
     }
 
-    /// `T20.3`: a pipeline with no metric wiring refuses a gated `Application` instead of promoting
+    /// A pipeline with no metric wiring refuses a gated `Application` instead of promoting
     /// it without a sample (fail closed), and leaves an ungated one completely unaffected.
     #[tokio::test]
     async fn a_gated_application_needs_a_wired_metric_gate() {
@@ -10782,7 +10794,7 @@ spec:
         );
     }
 
-    /// `T10.2`: a two-wave bundle is applied one wave at a time, gated on health, and the whole
+    /// A two-wave bundle is applied one wave at a time, gated on health, and the whole
     /// rollout is recorded as an operation.
     #[tokio::test]
     async fn a_two_wave_bundle_is_applied_wave_by_wave() {
@@ -10899,7 +10911,7 @@ spec:
         );
     }
 
-    /// **Finding M3:** mid-rollout, the resources of a wave the operation has not dispatched yet do
+    /// Mid-rollout, the resources of a wave the operation has not dispatched yet do
     /// not exist *by design*, so they are reported `Progressing` (scheduled) — never `Missing`,
     /// which would describe a perfectly healthy rollout as broken between every pair of waves.
     #[tokio::test]
@@ -10971,7 +10983,7 @@ spec:
         );
     }
 
-    /// **Finding H1:** the persisted operation is on a wave the new commit no longer has. The pass
+    /// The persisted operation is on a wave the new commit no longer has. The pass
     /// must not trip `StepHealth::wave`'s debug assertion; it restarts the operation at `PreSync`
     /// for the new revision.
     #[tokio::test]
@@ -11026,7 +11038,7 @@ spec:
         );
     }
 
-    /// **Finding M4:** a wave pass that fails with a *retryable* API error must persist the hook
+    /// A wave pass that fails with a *retryable* API error must persist the hook
     /// records it created, or the retry creates a second `generateName` `Job` — a second migration.
     #[tokio::test]
     async fn a_retryable_wave_failure_persists_the_hook_records_it_created() {
@@ -11096,7 +11108,7 @@ spec:
         );
     }
 
-    /// **Finding H-NEW:** a hook step that fails on the *second* hook must still hand the hooks it
+    /// A hook step that fails on the *second* hook must still hand the hooks it
     /// already created to `apply_once` (`PartialSync.operation`), or the retry sees them untracked
     /// and creates a second `generateName` `Job` — a second database migration.
     #[tokio::test]
@@ -11165,7 +11177,7 @@ spec:
         );
     }
 
-    /// **Finding H-A:** a *terminal* hook-create failure (`422`) is a `SyncConflict`, and it must
+    /// A *terminal* hook-create failure (`422`) is a `SyncConflict`, and it must
     /// carry the operation state it reached — marked `Failed`. Dropping it made the next requeue
     /// restart the operation with an empty `activeHooks` list and create a second `seed-*` `Job`
     /// (a second migration). Persisting the `Failed` phase makes
@@ -11255,7 +11267,7 @@ spec:
         );
     }
 
-    /// **Finding H-A:** a discovery-refresh failure *after* a CRD wave (`T10.2`'s boundary guard)
+    /// A discovery-refresh failure *after* a CRD wave (boundary guard)
     /// must not drop what the pass reached: the wave that was just applied stays in the carried
     /// inventory and the hook records stay in the carried operation state.
     #[tokio::test]
@@ -11304,7 +11316,7 @@ spec:
         assert!(matches!(err, ReconcileError::PartialSync { .. }), "{err:?}");
 
         // The wave that was applied stays confirmed: a create that succeeded must never become an
-        // untracked orphan (finding C1) just because the refresh after it failed.
+        // untracked orphan just because the refresh after it failed.
         let (inventory, revision) = err
             .partial_status()
             .expect("a partial sync must report the inventory it already owns");
@@ -11332,7 +11344,7 @@ spec:
         );
     }
 
-    /// **Finding M5:** a `Failed` operation is not restarted by a plain requeue — that would
+    /// A `Failed` operation is not restarted by a plain requeue — that would
     /// re-run `PreSync`/`SyncFail` hooks (and, for a `generateName` hook, start a second migration).
     /// Only a new revision or an explicit manual operation starts a new operation.
     #[tokio::test]
@@ -11525,7 +11537,7 @@ spec:
         );
     }
 
-    /// `T10.2` trap guard: a wave that carries a `CustomResourceDefinition` refreshes discovery
+    /// A wave that carries a `CustomResourceDefinition` refreshes discovery
     /// before the next wave, so the custom resource of wave 0 resolves in the same operation.
     #[tokio::test]
     async fn a_crd_in_a_wave_refreshes_discovery_before_the_next_wave() {
@@ -11545,12 +11557,12 @@ spec:
         let state = first.operation_state.clone().expect("state");
         assert_eq!(state.current_wave, -1);
         // Four refreshes in the pass that applies the CRD wave, each with a different job:
-        //   1. rendering      — the Phase 11 pipeline needs a fresh `kube_version` before it
-        //                       renders (T11.1/T11.4);
+        //   1. rendering      — the render pipeline needs a fresh `kube_version` before it
+        //                       renders;
         //   2. `prepare`      — the bundle declares a CRD, so the snapshot is refreshed up front;
         //   3. the executor   — a CRD applied *inside* a wave must serve its kind immediately
-        //                       (`T08.3`, trap T6), so the CR of the same wave can be resolved;
-        //   4. the wave runner — the boundary guard (`T10.2`), which is what makes the *next* wave
+        //                       , so the CR of the same wave can be resolved;
+        //   4. the wave runner — the boundary guard, which is what makes the *next* wave
         //                       resolvable and is the one this test names.
         // Removing (4) makes this number 3.
         assert_eq!(
@@ -11588,7 +11600,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // T10.5 — bounded history and GitOps-safe rollback
+    // Bounded history and GitOps-safe rollback
     // ---------------------------------------------------------------------
 
     /// Runs `count` successful single-pass syncs, each on a fresh commit, and returns
@@ -11616,7 +11628,7 @@ spec:
         (app, shas)
     }
 
-    /// `T10.5`: a rollback re-deploys the historical commit, disables automation, warns the
+    /// A rollback re-deploys the historical commit, disables automation, warns the
     /// operator, consumes the request, and then **stays** on the pinned commit across requeues.
     #[tokio::test]
     async fn a_rollback_pins_the_historical_commit_and_disables_automation() {
@@ -11754,7 +11766,7 @@ spec:
         );
     }
 
-    /// Re-enabling automation clears the warning and lets `HEAD` win again (finding M-4).
+    /// Re-enabling automation clears the warning and lets `HEAD` win again.
     #[tokio::test]
     async fn re_enabling_automation_clears_the_rollback_warning() {
         let mut status = ApplicationStatus::default();
@@ -11854,7 +11866,7 @@ spec:
     }
 
     /// `{"sync":{...}}` (and any other non-rollback operation) stays a manual sync request — and a
-    /// settled one consumes its own annotation, never touching `spec` (finding `P14-C1`).
+    /// settled one consumes its own annotation, never touching `spec`.
     #[tokio::test]
     async fn a_non_rollback_operation_annotation_is_a_manual_sync() {
         let fixture = fixture(FakeCluster::default().with_namespace("payments"));
@@ -11881,7 +11893,7 @@ spec:
         );
     }
 
-    /// **Finding `P14-C1`:** a settled manual sync clears its own `ferriscd.io/operation`, so the
+    /// A settled manual sync clears its own `ferriscd.io/operation`, so the
     /// manual escape hatch cannot stay switched on. The next pass therefore obeys `automated: None`
     /// again — `Skip(AutomatedDisabled)` — and a later sync/rollback request is not a conflict.
     ///
@@ -12049,7 +12061,7 @@ spec:
         );
     }
 
-    /// **Finding H2(a):** the cascade deletes as the `Application`'s own ServiceAccount, not as
+    /// The cascade deletes as the `Application`'s own ServiceAccount, not as
     /// the controller. Reverting the cleanup path to the controller identity empties
     /// [`Fixture::identities`] and fails the last assertion.
     #[tokio::test]
@@ -12083,7 +12095,7 @@ spec:
             fixture.identities(),
             vec!["system:serviceaccount:payments:deployer".to_owned()],
             "the cascade must resolve the tenant's ServiceAccount: deleting with the controller's \
-             identity is exactly the privilege escalation finding H1/H2(a) is about"
+             identity would be a privilege escalation"
         );
     }
 
@@ -12132,7 +12144,7 @@ spec:
         assert!(fixture.cluster.deletes().is_empty());
     }
 
-    /// **Finding H1 + H2(b):** a tenant can retarget `spec.serviceAccountName` and then delete the
+    /// A tenant can retarget `spec.serviceAccountName` and then delete the
     /// `Application`. The cascade must refuse an identity the project does not allow — *before*
     /// resolving (and therefore before building) that impersonated client — and retain the
     /// finalizer, with `ferriscd.io/force-delete` as the documented escape hatch.
@@ -12175,7 +12187,7 @@ spec:
             crate::reconcile::failure_reason(&err),
             crate::reconcile::REASON_POLICY_VIOLATION
         );
-        // Ordering is policy → identity (finding H2b): no access bundle, no client, no delete.
+        // Ordering is policy → identity: no access bundle, no client, no delete.
         assert!(
             fixture.identities().is_empty(),
             "an unauthorized ServiceAccount must be rejected before any impersonated access is \
@@ -12223,7 +12235,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // `T20.2`: the pre-sync policy gate
+    // The pre-sync policy gate
     // ---------------------------------------------------------------------
 
     #[test]
@@ -12335,7 +12347,7 @@ spec:
         )
     }
 
-    /// Scripted `ConfigMap/ferriscd-policies-cm` store (the `T20.2` cluster-wide rule seam).
+    /// Scripted `ConfigMap/ferriscd-policies-cm` store (the cluster-wide rule seam).
     #[derive(Default)]
     struct FakePolicyRuleSource {
         rules: StdMutex<Vec<PolicyRule>>,
@@ -12361,7 +12373,7 @@ spec:
         }
     }
 
-    /// Returns `fixture` with the cluster-wide policy rule seam wired in (`T20.2`).
+    /// Returns `fixture` with the cluster-wide policy rule seam wired in.
     fn with_policy_rules(fixture: Fixture, source: Arc<FakePolicyRuleSource>) -> Fixture {
         Fixture {
             pipeline: fixture.pipeline.with_policy_rule_source(source),
@@ -12622,7 +12634,7 @@ spec:
 
     #[tokio::test]
     async fn a_policy_message_never_carries_a_secret_payload() {
-        // Trap guard: raw `Secret` data never reaches the evaluator, so a violation message cannot
+        // Raw `Secret` data never reaches the evaluator, so a violation message cannot
         // quote it — neither the plaintext nor its base64 form.
         let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, "hunter2");
         let secret_manifest = format!(
@@ -12675,7 +12687,7 @@ spec:
         project_with_policy_rules("payments", &rules)
     }
 
-    /// **`T20.2` finding H1:** the rule budget is one limit over the **union** of
+    /// The rule budget is one limit over the **union** of
     /// `AppProject.spec.policyRules[]` and `ConfigMap/ferriscd-policies-cm`. 33 rules must refuse
     /// the pass — with a synthesized blocking `<rule-budget>` finding, zero mutating calls and zero
     /// prunes — instead of silently evaluating the first 32 and dropping the rest.
@@ -12792,7 +12804,7 @@ spec:
         assert!(!preview.would_sync);
     }
 
-    /// **`T20.2` finding M6:** a rollback whose historical manifests violate a policy must leave
+    /// A rollback whose historical manifests violate a policy must leave
     /// `spec` exactly as the operator wrote it. The `spec.syncPolicy.automated` patch is deferred
     /// until after the gate, so a refused rollback applies nothing *and* changes nothing.
     #[tokio::test]
@@ -12850,7 +12862,7 @@ spec:
         assert!(fixture.cluster.deletes().is_empty(), "and prunes nothing");
     }
 
-    /// **`T20.2` finding M7:** the refusal path writes the `PolicyAdvisory` condition too, so a
+    /// The refusal path writes the `PolicyAdvisory` condition too, so a
     /// stale one cannot survive a refusal and the advisories of the refused bundle are visible.
     #[tokio::test]
     async fn a_policy_refusal_refreshes_and_clears_the_advisory_condition() {
@@ -12977,7 +12989,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Phase 07 diff gate (T07.5)
+    // Diff gate
     // ---------------------------------------------------------------------
 
     /// `/status` writer that records patches instead of calling the API server.
@@ -13050,7 +13062,7 @@ spec:
         )])
     }
 
-    /// Manual-operation detection is one pure helper (T07.4's `manual_op` input).
+    /// Manual-operation detection is one pure helper (`manual_op` input).
     #[test]
     fn manual_operations_are_detected_from_the_operation_annotation() {
         let mut app = application("https://example.com/repo.git", ".", "payments");
@@ -13085,7 +13097,7 @@ spec:
         assert!(manual_operation(&app));
     }
 
-    /// The headline T07.5 invariant: an already-synced `Application` performs **zero** mutating
+    /// The headline invariant: an already-synced `Application` performs **zero** mutating
     /// `Patch` calls, while the diff still dry-runs every present resource.
     #[tokio::test]
     async fn a_second_reconcile_of_a_synced_application_performs_zero_applies() {
@@ -13264,10 +13276,10 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Findings H1/H2: what `/status` says about ignored pointers and orphans
+    // Status reporting for ignored pointers and retained orphans
     // ---------------------------------------------------------------------
 
-    /// Finding H1: an `ignoreDifferences` pointer that is not valid RFC 6901 is never applied
+    /// An `ignoreDifferences` pointer that is not valid RFC 6901 is never applied
     /// (a typo must not fail a reconcile), so it must be *visible* in `Application.status` —
     /// otherwise the operator believes a field is ignored while it keeps reporting drift.
     #[tokio::test]
@@ -13333,7 +13345,7 @@ spec:
         );
     }
 
-    /// Finding H2 (a): a `Skip` pass with `prune: false` must reach the same verdict as the
+    /// A `Skip` pass with `prune: false` must reach the same verdict as the
     /// executing pass before it — `Synced` — while still naming the retained orphan. Otherwise
     /// removing a resource from Git with pruning disabled pins `OutOfSync` forever (T06 contract).
     #[tokio::test]
@@ -13392,7 +13404,7 @@ spec:
         );
     }
 
-    /// Finding H2 (b): with pruning **enabled** the engine reading stands — the orphan is a prune
+    /// With pruning **enabled** the engine reading stands — the orphan is a prune
     /// that is still due, so the skip pass reports `OutOfSync`. It still deletes nothing: only an
     /// executing pass prunes (M1).
     #[tokio::test]
@@ -13446,7 +13458,7 @@ spec:
         );
     }
 
-    /// Finding H2 (c): the existing T06 contract on an executing pass — `prune: false` plus a
+    /// The existing T06 contract on an executing pass — `prune: false` plus a
     /// live orphan reports `Synced` *and* names the retained orphan.
     #[tokio::test]
     async fn an_executing_pass_with_prune_disabled_reports_retained_orphans_as_synced() {
@@ -13554,7 +13566,7 @@ spec:
         );
     }
 
-    /// Finding H7: a `spec.source.git.path` edit produces no new commit, so `selfHeal: false`
+    /// A `spec.source.git.path` edit produces no new commit, so `selfHeal: false`
     /// must key off `lastSyncedSpecHash` and sync anyway.
     #[tokio::test]
     async fn a_spec_path_edit_with_an_unchanged_revision_executes_a_sync() {
@@ -13714,7 +13726,7 @@ spec:
         assert_eq!(sync_state(&status).status, SyncStatus::Synced);
     }
 
-    /// Trap T10 / finding M4: an ownership conflict applies nothing, reports `OutOfSync`, and is
+    /// An ownership conflict applies nothing, reports `OutOfSync`, and is
     /// terminal so it can never become a self-heal loop.
     #[tokio::test]
     async fn an_ownership_conflict_applies_nothing_and_reports_out_of_sync() {
@@ -13871,7 +13883,7 @@ spec:
         assert_eq!(
             sync.last_synced_spec_hash.as_deref(),
             Some(HASH),
-            "finding H7: a successful sync persists the spec hash with the revision"
+            "a successful sync persists the spec hash with the revision"
         );
         assert!(sync.last_synced_at.is_some());
         assert!(complete.message.contains("0123456"), "{}", complete.message);
@@ -14001,7 +14013,7 @@ spec:
         assert!(sync.last_synced_revision.is_none());
     }
 
-    /// Finding H2: the controller's orphan-free status mapping, with the engine semantic intact.
+    /// The controller's orphan-free status mapping, with the engine semantic intact.
     #[test]
     fn the_orphan_free_status_mapping_only_drops_orphans() {
         let orphan_only = DiffSummary {
@@ -14051,7 +14063,7 @@ spec:
         }
     }
 
-    /// Findings H1/H2: the `Ready` message carries the counts a log line cannot.
+    /// The `Ready` message carries the ignored-pointer and orphan counts a log line cannot.
     #[test]
     fn retained_orphans_and_invalid_pointers_reach_the_ready_message() {
         let mut app = application("https://example.com/repo.git", ".", "payments");
@@ -14190,7 +14202,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Phase 09: health assessment (T09.5)
+    // Health assessment
     // ---------------------------------------------------------------------
 
     /// A live `Deployment` that diffs `Synced` against `DEPLOYMENT` and carries a chosen status.
@@ -14231,7 +14243,7 @@ spec:
         }
     }
 
-    /// `T09.5` trap guard: `Synced` and `Healthy` are different questions.
+    /// `Synced` and `Healthy` are different questions.
     ///
     /// The Deployment's `spec` is exactly what Git says (`Synced`, the gate skips, zero applies)
     /// while the rollout it describes is still in flight (`Progressing`).
@@ -14403,7 +14415,7 @@ spec:
         );
     }
 
-    /// The adaptive requeue table (`T09.5`).
+    /// The adaptive requeue table.
     #[test]
     fn plan_requeue_polls_fast_only_while_converging() {
         let mut app = application("https://example.com/repo.git", ".", "payments");
@@ -14448,7 +14460,7 @@ spec:
             "a pending dependency outranks the health interval"
         );
 
-        // `T17.4`: a blocking sync window is the tightest bound, whatever the other inputs say.
+        // A blocking sync window is the tightest bound, whatever the other inputs say.
         app.spec.requeue_after_seconds = 180;
         let boundary = Some(Duration::from_secs(45));
         assert_eq!(
@@ -14508,7 +14520,7 @@ spec:
         app.spec.requeue_after_seconds = 3;
     }
 
-    /// The steady-state interval is the only path that spreads its delay (`AUD-020`).
+    /// The steady-state interval is the only path that spreads its delay.
     #[test]
     fn plan_requeue_jitters_only_the_steady_state_interval() {
         use crate::controller::REQUEUE_JITTER;
@@ -14612,7 +14624,7 @@ spec:
             "an applied resource must not be reported Missing"
         );
 
-        // Finding M3: a resource a *later* wave of the running operation owns has deliberately not
+        // A resource a *later* wave of the running operation owns has deliberately not
         // been created yet, so it is scheduled (`Progressing`), never `Missing` — and the explicit
         // "applied this pass" observation still wins over it.
         let scheduled: BTreeSet<ResourceKey> = BTreeSet::from([missing.clone()]);
@@ -14661,7 +14673,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Phase 11: rendering through the Application CR (`T11.1`)
+    // Rendering through the Application CR
     // ---------------------------------------------------------------------
 
     /// A committed kustomization is *not* a raw manifest: the pre-Phase-11 controller tried to
@@ -14727,7 +14739,7 @@ spec:
         assert!(stats.hits >= 1, "{stats:?}");
     }
 
-    /// **`T15.1` verification:** a real pass records the Git fetch duration and bridges the render
+    /// **Verification:** a real pass records the Git fetch duration and bridges the render
     /// cache's own `hits`/`misses` into `ferriscd_render_cache_total{outcome=...}` — the metric is
     /// the engine's counter, not a second bookkeeping copy.
     #[cfg(unix)]
@@ -14797,7 +14809,7 @@ spec:
             "2",
             "one Git resolve/checkout per pass:\n{body}"
         );
-        // Finding H1, at the call site: `record_git_fetch` already forwards to the labelled family,
+        // , at the call site: `record_git_fetch` already forwards to the labelled family,
         // so a pass must advance `source_kind="git"` exactly once. Recording both here read `4`.
         assert_eq!(
             crate::metrics::exposition::value_of(
@@ -14864,7 +14876,7 @@ spec:
             "the rendered object must reach the applier"
         );
 
-        // Finding H2/M3: the render argv carries the *discovered* cluster version, so
+        // /M3: the render argv carries the *discovered* cluster version, so
         // `.Capabilities.KubeVersion` reflects the destination cluster instead of helm's default.
         let args = fake.recorded_args();
         assert!(
@@ -14880,7 +14892,7 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Phase 12: `AppProject` policy (`T12.1`) and the namespace scope (`T12.2`)
+    // `AppProject` policy and the namespace scope
     // ---------------------------------------------------------------------
 
     /// A manifest set that the permissive `default` project accepts.
@@ -14918,7 +14930,7 @@ rules:
     verbs: ["*"]
 "#;
 
-    /// An `Application` in a tenant namespace, with an optional ServiceAccount (`T12.2`).
+    /// An `Application` in a tenant namespace, with an optional ServiceAccount.
     fn tenant_application(
         fixture: &Fixture,
         namespace: &str,
@@ -14964,7 +14976,7 @@ spec:
       kind: "*"
   allowedServiceAccounts:
     # A ServiceAccount always resolves in the *destination* namespace, never in the tenant's own
-    # namespace (ADR-007 / MASTER_PLAN §5).
+    # namespace.
     - payments/deployer
 "#,
         )
@@ -15006,7 +15018,7 @@ spec:
         assert!(fixture.cluster.applies().is_empty());
     }
 
-    /// **`T18.4`.** A pipeline with no registry client must refuse an OCI source *terminally and
+    /// A pipeline with no registry client must refuse an OCI source *terminally and
     /// before any fetch*: never fall through to a Git clone of an empty URL, never render an empty
     /// bundle. (The production controller always wires one; this is the honest failure of a build or
     /// a wiring that does not.)
@@ -15035,7 +15047,7 @@ spec:
         assert!(fixture.cluster.applies().is_empty());
     }
 
-    /// **`T18.4` end-to-end, offline.** An OCI artifact renders through the *same* pipeline as a
+    /// **End-to-end, offline.** An OCI artifact renders through the *same* pipeline as a
     /// Git checkout, records its `sha256:<64-hex>` digest as the revision, and lands in
     /// `status.history` with a redacted `oci://` source summary — with no registry, no Git and no
     /// renderer subprocess.
@@ -15086,7 +15098,7 @@ spec:
         assert_eq!(digest.len(), "sha256:".len() + 64);
     }
 
-    /// **Trap guard (`T18.4`).** `AppProjectPolicy::check_application` runs *before* the registry
+    /// **Security invariant:** `AppProjectPolicy::check_application` runs *before* the registry
     /// client is consulted, so an unauthorized `oci://` URL cannot become an SSRF probe against an
     /// internal registry — and no credential is resolved for it either.
     #[tokio::test]
@@ -15194,7 +15206,7 @@ spec:
         );
     }
 
-    /// **`T18.4` non-functional criterion.** A digest that is already rendered costs **zero**
+    /// **Non-functional criterion.** A digest that is already rendered costs **zero**
     /// registry requests and **zero** renderer runs on the next pass.
     #[tokio::test]
     async fn a_cached_oci_digest_costs_no_registry_fetch_and_no_render() {
@@ -15266,7 +15278,7 @@ spec:
         );
     }
 
-    /// **Finding M2.** A tag *and* a digest on a cold cache: the tag is resolved first, so a moved
+    /// A tag *and* a digest on a cold cache: the tag is resolved first, so a moved
     /// tag is the terminal `OciDigestMismatch` the CRD documents — and the artifact is never
     /// downloaded against a pin the registry has already contradicted.
     #[tokio::test]
@@ -15320,7 +15332,7 @@ spec:
         assert!(fixture.cluster.applies().is_empty());
     }
 
-    /// **Finding M2 (the warm half).** A matching tag + digest costs **one** resolution on the cold
+    /// **(the warm half).** A matching tag + digest costs **one** resolution on the cold
     /// cache, and the requeue after that is served from the render cache with no registry round trip
     /// at all — so the added confirmation does not make an unchanged digest cost anything.
     #[tokio::test]
@@ -15428,7 +15440,7 @@ spec:
         );
     }
 
-    /// **`T18.4` acceptance criterion.** Rolling back to a prior history entry redeploys that
+    /// **Acceptance criterion.** Rolling back to a prior history entry redeploys that
     /// entry's **digest**, not the current tag — and the pass is pinned, so it does not re-resolve
     /// the moved tag.
     #[tokio::test]
@@ -15721,7 +15733,7 @@ spec:
             "expected ServiceAccountNotAllowed, got {err:?}"
         );
         assert!(fixture.cluster.applies().is_empty());
-        // Finding H2(b): the ordering is policy → identity. An unauthorized ServiceAccount is
+        // The ordering is policy → identity. An unauthorized ServiceAccount is
         // rejected before any impersonated client is built.
         assert!(
             fixture.identities().is_empty(),
@@ -15787,11 +15799,11 @@ spec:
     }
 
     // ---------------------------------------------------------------------
-    // Phase 12: `T12.3` pooled ServiceAccount impersonation
+    // pooled ServiceAccount impersonation
     // ---------------------------------------------------------------------
 
     /// No `serviceAccountName` ⇒ the controller's own identity, and the impersonation seam is
-    /// never consulted (the pre-`T12.3` behaviour, bit for bit).
+    /// never consulted (the default behaviour, bit for bit).
     #[tokio::test]
     async fn an_application_without_a_service_account_keeps_the_controller_identity() {
         let fixture = fixture(FakeCluster::default().with_namespace("payments"));
@@ -15869,7 +15881,7 @@ spec:
         );
     }
 
-    /// **Trap T12:** an `Application` that asks for a `ServiceAccount` when the pipeline has no pool
+    /// An `Application` that asks for a `ServiceAccount` when the pipeline has no pool
     /// is refused. Falling back to the controller's identity would hand the tenant the
     /// controller's privileges.
     #[tokio::test]
@@ -16184,7 +16196,7 @@ spec:
         );
         fixture.commit(&[("configmap.yaml", POLICY_CONFIGMAP)]);
         // The project *does* authorize `team-a`; only the watch scope does not, which proves the
-        // two layers are independent (finding C8).
+        // two layers are independent.
         let app = tenant_application(&fixture, "team-a", Some("deployer"));
 
         let err = fixture
@@ -16255,12 +16267,12 @@ spec:
     }
 
     // -----------------------------------------------------------------
-    // `T14.1`: the read-only diff preview the control-plane API serves
+    // The read-only diff preview the control-plane API serves
     // -----------------------------------------------------------------
 
-    /// **`T14.1` trap guard:** a preview renders, reads live state and classifies the diff — and
+    /// A preview renders, reads live state and classifies the diff — and
     /// writes **nothing**. No apply, no prune, no `Application` patch, and the zero-mutation counter
-    /// (T07.5) stays at zero, so `GET .../diff` can never change the cluster it reports on.
+    /// stays at zero, so `GET .../diff` can never change the cluster it reports on.
     #[tokio::test]
     async fn a_diff_preview_is_read_only_and_reports_what_a_pass_would_see() {
         let fixture = fixture(FakeCluster::default().with_namespace("payments"));
@@ -16369,7 +16381,7 @@ spec:
     }
 
     /// A preview refuses exactly what a sync refuses, so the API cannot report a diff for an
-    /// application the controller would reject (finding C9's other half).
+    /// application the controller would reject ('s other half).
     #[tokio::test]
     async fn a_preview_refuses_the_same_applications_a_sync_refuses() {
         let fixture = fixture(FakeCluster::default().with_namespace("payments"));
@@ -16402,7 +16414,7 @@ spec:
         assert!(fixture.cluster.applies().is_empty());
     }
 
-    /// **`T15.2` end-to-end:** wired `InventorySyncPipeline` + `apply_once_with_events` emits
+    /// **End-to-end:** wired `InventorySyncPipeline` + `apply_once_with_events` emits
     /// `Normal SyncSucceeded`, `Normal ResourcePruned`, and rate-limited `Warning SyncFailed`
     /// without spamming on no-op `SyncSkipped` passes or failing when event publishing fails.
     #[tokio::test]
@@ -16536,7 +16548,7 @@ data:
             .expect("sync must succeed even when event publishing fails");
     }
 
-    /// **`T17.2`:** `InventorySyncPipeline::with_audit` emits `controller.impersonation` audit
+    /// `InventorySyncPipeline::with_audit` emits `controller.impersonation` audit
     /// events across `Allowed` (valid ServiceAccount), `Denied` (invalid ServiceAccount name),
     /// `Failed` (`NotWired`), and `Failed` (`ImpersonationSource` error).
     #[tokio::test]
@@ -16661,7 +16673,7 @@ spec:
         assert!(!serialized.contains("qsecret"), "{serialized}");
     }
     // ---------------------------------------------------------------------
-    // `T20.1`: multi-source (`spec.sources`) composition
+    // Multi-source (`spec.sources`) composition
     // ---------------------------------------------------------------------
 
     /// A chart/values fixture: the chart lives on its own `charts` branch, the values live on a
@@ -16847,7 +16859,7 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: pay
         assert_eq!(entry.revision.as_deref(), Some(composite.as_str()));
     }
 
-    /// **Trap guard.** A single-source `Application` must not gain a `status.sync.revisions` field,
+    /// **Backwards-compatibility invariant:** A single-source `Application` must not gain a `status.sync.revisions` field,
     /// and its `status.sync.revision` stays the plain commit SHA it always was.
     #[tokio::test]
     async fn a_single_source_application_keeps_its_plain_revision() {
@@ -17028,7 +17040,7 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: pay
         );
     }
 
-    /// **`T20.1` finding H2 (acceptance).** A rollback of a two-source `Application` re-pins **both**
+    /// **(acceptance).** A rollback of a two-source `Application` re-pins **both**
     /// revisions from the history entry, re-renders the pinned values, and settles `Synced` — and the
     /// composite identity is never handed to a Git resolver as if it were a commit.
     #[cfg(unix)]
@@ -17207,7 +17219,7 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: pay
         );
     }
 
-    /// **`T20.1` finding H2.** A pin that no history entry decomposes into per-source revisions is a
+    /// A pin that no history entry decomposes into per-source revisions is a
     /// **terminal** refusal: nothing is resolved, rendered, applied or pruned — instead of pinning the
     /// composite digest as a Git revision and failing opaquely on every retry.
     #[cfg(unix)]
@@ -17215,7 +17227,7 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: pay
     async fn a_composite_rollback_pin_without_recorded_revisions_is_refused_before_any_fetch() {
         let multi = multi_source_fixture();
         // A history entry carrying the composite identity but **no** per-source list: the shape a
-        // pre-`T20.1` entry (or a hand-written `/status`) has.
+        // legacy single-source entry (or a hand-written `/status`) has.
         let composite =
             SourceRevisions::new(vec!["chart-sha".to_owned(), "values-sha".to_owned()]).composite();
         let mut app = multi_source_app(&multi, Some(self_heal_policy()));
@@ -17250,7 +17262,7 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: pay
             message.contains("history") || message.contains("source"),
             "the message must name the missing per-source record: {message}"
         );
-        // `T20.1` finding N3: the refusal states the *fact* — no history entry decomposes this
+        // The refusal states the *fact* — no history entry decomposes this
         // digest. It must not diagnose the cause, because an OCI manifest digest has exactly the
         // same `sha256:<64-hex>` spelling as a FerrisCD composite, so "that is a composite
         // multi-source deployment identity" is a claim the shape cannot support.
@@ -17273,7 +17285,7 @@ printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: %s\n  namespace: pay
         assert!(multi.fixture.cluster.deletes().is_empty());
     }
 
-    /// **`T20.1` acceptance (trap guard, mirroring the OCI test).** An unauthorized **second** source
+    /// **Acceptance (mirroring the OCI test).** An unauthorized **second** source
     /// is refused by `AppProject` before any clone: the values repository is never dialled, so a
     /// tenant cannot use the values-only source to probe a repository its project does not grant.
     #[cfg(unix)]

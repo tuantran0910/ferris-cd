@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! RFC 6901 `ignoreDifferences`: the user-configurable escape hatch for fields FerrisCD must
 //! not report as drift.
 //!
@@ -19,7 +33,7 @@
 //! Rule matching follows Argo CD's semantics: `kind` is required and exact, `group`/`name`/
 //! `namespace` are optional narrowers where an **omitted** field means "any" (`group: ""`
 //! explicitly means the core group). `managedFieldsManagers` is accepted in the CRD but not
-//! consulted here: only JSON pointers are implemented in Phase 07.
+//! consulted here: only RFC 6901 JSON pointers are evaluated.
 
 use ferriscd_crd::IgnoreDifference;
 use jsonptr::PointerBuf;
@@ -127,7 +141,7 @@ impl IgnoreRule {
 
     /// Pointers that were not valid RFC 6901 and are therefore not applied.
     ///
-    /// Surfaced for observability (`T07.5` can log them); a bad pointer never fails a sync.
+    /// Surfaced for observability (can log them); a bad pointer never fails a sync.
     #[must_use]
     pub fn invalid_pointers(&self) -> &[String] {
         &self.invalid_pointers

@@ -1,4 +1,18 @@
-//! `ferriscd controller` — run the Kubernetes controller (Phase 06 `v0.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd controller` — run the Kubernetes controller.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -9,7 +23,7 @@ use clap::Args;
 /// Arguments for `ferriscd controller`.
 ///
 /// `Debug` is implemented manually so `--audit-webhook-url` never prints query-string tokens or
-/// embedded credentials into startup logs or panic messages (`T17.2`).
+/// embedded credentials into startup logs or panic messages.
 #[derive(Args)]
 pub struct ControllerArgs {
     /// Namespace whose `Application` objects this controller owns.
@@ -43,7 +57,7 @@ pub struct ControllerArgs {
     /// With `*` the `applications` verbs must be cluster-wide. `system:masters` is never
     /// impersonated. See `deploy/README.md` for the full matrix.
     ///
-    /// Git credentials (`T12.4`) additionally need `secrets` access, but only inside the
+    /// Git credentials additionally need `secrets` access, but only inside the
     /// control-plane namespace — a namespaced Role, never a ClusterRole rule:
     ///
     ///   - apiGroups: [""] resources: ["secrets"] verbs: ["get", "list", "watch"]  (namespace: ferriscd-system via a Role/RoleBinding)
@@ -99,7 +113,7 @@ pub struct ControllerArgs {
 
     /// Stamp `ferriscd.io/managed-by` and `ferriscd.io/app-hash` labels on managed resources.
     ///
-    /// Off by default. This is the label half of the opt-in drift watcher (`T18.1`/`T18.2`): an
+    /// Off by default. This is the label half of the opt-in drift watcher: an
     /// annotation cannot be used in a Kubernetes watch label selector, so these two bounded labels
     /// are what let the controller filter `ferriscd.io/managed-by=ferriscd` **server-side** instead
     /// of receiving every object in the cluster. The values are always 16 lowercase hex characters
@@ -119,7 +133,7 @@ pub struct ControllerArgs {
     )]
     pub enable_drift_watcher: bool,
 
-    /// Run the opt-in `ApplicationSet` controller (`T19.3`): generate `Application`s from
+    /// Run the opt-in `ApplicationSet` controller: generate `Application`s from
     /// `ApplicationSet` generators.
     ///
     /// Off by default. When enabled, this controller watches `ApplicationSet` objects
@@ -224,7 +238,7 @@ pub struct ControllerArgs {
     )]
     pub leader_election_renew_interval_seconds: u64,
 
-    /// Deterministic sharding (`T13.3`): this replica's zero-based shard index.
+    /// Deterministic sharding: this replica's zero-based shard index.
     ///
     /// Sharding splits the `Application`s between replicas instead of keeping all but one idle:
     /// `shard = sha256(namespace, name) % --total-shards`, computed locally from the object's own
@@ -255,7 +269,7 @@ pub struct ControllerArgs {
     )]
     pub shard_id: Option<u32>,
 
-    /// Deterministic sharding (`T13.3`): how many shards `--shard-id` is one of (`>= 1`).
+    /// Deterministic sharding: how many shards `--shard-id` is one of (`>= 1`).
     ///
     /// `--total-shards 1` is legal and means "one shard holds everything" (the same work partition
     /// as no sharding at all, still with its own `Lease`).
@@ -269,7 +283,7 @@ pub struct ControllerArgs {
     )]
     pub total_shards: Option<u32>,
 
-    /// Address of the **dedicated internal Prometheus metrics listener** (`T15.1`).
+    /// Address of the **dedicated internal Prometheus metrics listener**.
     ///
     /// `GET /metrics` is served here and nowhere else: the REST API port (`--api-addr`) carries the
     /// bearer-protected `/api/v1/*` routes and the unauthenticated `/healthz`/`/readyz` probes, and
@@ -294,7 +308,7 @@ pub struct ControllerArgs {
     )]
     pub metrics_addr: String,
 
-    /// Optional append-only JSONL compliance audit log file path (`T17.2`).
+    /// Optional append-only JSONL compliance audit log file path.
     ///
     /// Structured JSON audit events are always emitted to stdout (`ferriscd::audit` target); this
     /// adds a non-blocking local JSONL file sink. The sink keeps the file handle for the process
@@ -307,7 +321,7 @@ pub struct ControllerArgs {
     )]
     pub audit_log_path: Option<PathBuf>,
 
-    /// Optional async batched HTTPS compliance audit webhook URL (`T17.2`).
+    /// Optional async batched HTTPS compliance audit webhook URL.
     ///
     /// Must use `https://` with no embedded credentials; loopback and link-local/IMDS targets are
     /// refused by the built-in SSRF guard.
@@ -319,7 +333,7 @@ pub struct ControllerArgs {
     )]
     pub audit_webhook_url: Option<String>,
 
-    /// Enable event-driven notifications (`T19.4`).
+    /// Enable event-driven notifications.
     ///
     /// Off by default. When enabled, the `/status` writer is decorated with a notification observer,
     /// and `Application`s opt in **exclusively** through annotations:
@@ -345,7 +359,7 @@ pub struct ControllerArgs {
     /// attempt. Failures increment `ferriscd_notifications_total{service, outcome}`.
     ///
     /// The controller therefore needs `get`/`list` on `configmaps` and `secrets` in the control-plane
-    /// namespace (the same namespaced grants `T12.4`/`T13.1` already require).
+    /// namespace (the same namespaced grants / already require).
     #[arg(long = "enable-notifications", env = "FERRISCD_ENABLE_NOTIFICATIONS")]
     pub enable_notifications: bool,
 
@@ -369,7 +383,7 @@ pub struct ControllerArgs {
     /// annotations, which is the default. Because a channel `Secret` lives in the control-plane
     /// namespace, an `Application` in *any* namespace could otherwise name another team's channel
     /// and page them; this flag is the tenancy boundary: an `Application` outside the list is
-    /// ignored before any edge, deduplication, rate-limit or delivery decision (finding R1-M6). At most
+    /// ignored before any edge, deduplication, rate-limit or delivery decision. At most
     /// 256 namespaces, and an empty entry is refused at startup rather than ignored.
     /// Falls back to `FERRISCD_NOTIFICATIONS_ALLOWED_NAMESPACES`.
     #[arg(
@@ -457,7 +471,7 @@ pub async fn run(args: ControllerArgs) -> Result<()> {
 /// Maps the parsed flags onto the controller's `RunOptions`.
 ///
 /// Split out of [`run`] so the flag → controller mapping is testable without a cluster — including
-/// the `T13.3` decision never to forward the single-leader `Lease` name to a sharded replica.
+/// the decision never to forward the single-leader `Lease` name to a sharded replica.
 pub(crate) fn run_options(args: ControllerArgs) -> ferriscd_controller::RunOptions {
     let leader_election =
         args.leader_election
@@ -465,7 +479,7 @@ pub(crate) fn run_options(args: ControllerArgs) -> ferriscd_controller::RunOptio
                 // The single-leader default is never forwarded: it is what the controller applies
                 // when no name is given, and a sharded replica must never claim it (its per-shard
                 // `ferriscd-leader-shard-<id>` name is derived by the controller, which also refuses
-                // any other name — `T13.3`). Passing `--leader-election-lease-name` *explicitly* with
+                // any other name). Passing `--leader-election-lease-name` *explicitly* with
                 // its default value is therefore the same as omitting it, which is exactly the
                 // documented meaning of a default.
                 lease_name: (args.leader_election_lease_name
@@ -486,28 +500,28 @@ pub(crate) fn run_options(args: ControllerArgs) -> ferriscd_controller::RunOptio
         outbound_allow_private_cidrs: args.outbound_allow_private_cidrs,
         work_root: args.work_root,
         allow_insecure_clusters: args.allow_insecure_cluster_tls,
-        // `T18.4` (finding M5): the named exceptions to "a registry's token service is on the
+        // The named exceptions to "a registry's token service is on the
         // registry's own authority". Empty by default; never widened implicitly.
         oci_token_service_hosts: args.oci_token_service_hosts,
-        // `T18.1`: `--enable-drift-watcher` / `FERRISCD_ENABLE_DRIFT_WATCHER`. Off means the apply
+        // `--enable-drift-watcher` / `FERRISCD_ENABLE_DRIFT_WATCHER`. Off means the apply
         // body keeps only the `ferriscd.io/tracking-id` annotation, exactly as before `v1.2`.
         enable_drift_watcher: args.enable_drift_watcher,
-        // `T19.3`: the `ApplicationSet` controller is opt-in, like every other writer.
+        // The `ApplicationSet` controller is opt-in, like every other writer.
         enable_applicationsets: args.enable_applicationsets,
-        // `T18.2`: the optional kind allow-list. Parsed by the controller (a malformed value is a
+        // The optional kind allow-list. Parsed by the controller (a malformed value is a
         // startup error, never a silent "watch everything").
         drift_watcher_kinds: args.drift_watcher_kinds,
         leader_election,
-        // `T13.3`: the raw flag pair; the controller validates it and refuses sharding without
+        // The raw flag pair; the controller validates it and refuses sharding without
         // `--leader-election` (or with a lease name other than the per-shard one). Both unset — the
         // default — leaves the single-replica behaviour untouched.
         shard: ferriscd_controller::ShardOptions::new(args.shard_id, args.total_shards),
-        // `T15.1`: the CLI always serves `/metrics`; the library default (`None`) keeps tests and
+        // The CLI always serves `/metrics`; the library default (`None`) keeps tests and
         // other embedders off a socket. The controller parses and binds this before any client.
         metrics_addr: Some(args.metrics_addr),
         audit_log_path: args.audit_log_path,
         audit_webhook_url: args.audit_webhook_url,
-        // `T19.4`: notifications stay off unless `--enable-notifications` is given; the CIDR
+        // Notifications stay off unless `--enable-notifications` is given; the CIDR
         // allowlist and the tenant allowlist are only meaningful with them on, and both are
         // validated by the controller at startup (a malformed entry must fail loudly, never
         // silently default).
@@ -545,7 +559,7 @@ mod tests {
         }
     }
 
-    /// **`T19.3`:** the `ApplicationSet` controller stays off unless an operator opts in, and the
+    /// The `ApplicationSet` controller stays off unless an operator opts in, and the
     /// flag reaches `RunOptions` verbatim.
     #[test]
     fn applicationsets_are_opt_in_and_reach_run_options() {
@@ -630,7 +644,7 @@ mod tests {
                 .expect("the defaults must be valid")
                 .is_some()
         );
-        // `T15.1`: the CLI always serves `/metrics`, on the dedicated metrics port only.
+        // The CLI always serves `/metrics`, on the dedicated metrics port only.
         assert_eq!(args.metrics_addr, ferriscd_controller::DEFAULT_METRICS_ADDR);
         let options = run_options(parse(&["ferriscd", "controller"]));
         assert_eq!(
@@ -643,7 +657,7 @@ mod tests {
             ferriscd_controller::DEFAULT_METRICS_ADDR.ends_with(":9090"),
             "the metrics listener has its own documented port"
         );
-        // `T13.3`: no shard flags means no sharding, i.e. the pre-Phase-13 work partition.
+        // No shard flags means no sharding, i.e. the pre-Phase-13 work partition.
         assert_eq!(args.shard_id, None);
         assert_eq!(args.total_shards, None);
         let plan = ferriscd_controller::RunOptions::default()
@@ -674,7 +688,7 @@ mod tests {
         assert!(args.allow_insecure_cluster_tls);
     }
 
-    /// **`T13.3`:** the sharding flags parse, and a sharded replica gets its **own** per-shard
+    /// The sharding flags parse, and a sharded replica gets its **own** per-shard
     /// `Lease` — never the single-leader default, which is what `run_options` decides.
     #[test]
     fn controller_parses_the_sharding_flags_and_derives_the_per_shard_lease() {
@@ -736,7 +750,7 @@ mod tests {
         );
     }
 
-    /// **`T13.3` trap guard:** no flag combination can produce "sharding plus one shared leader" or
+    /// No flag combination can produce "sharding plus one shared leader" or
     /// "sharding with no election at all" — the two shapes that either starve every shard but one or
     /// double-apply a shard.
     #[test]
@@ -847,7 +861,7 @@ mod tests {
         assert_eq!(args.work_root, Some(PathBuf::from("/var/run/ferriscd")));
     }
 
-    /// `T18.4` (finding M5): the token-service allow-list is opt-in, empty by default, and accepts
+    /// The token-service allow-list is opt-in, empty by default, and accepts
     /// either spelling (repeated flag or comma-separated list) — with nothing being widened
     /// implicitly.
     #[test]
@@ -904,7 +918,7 @@ mod tests {
         assert_eq!(malformed.application_namespaces.as_deref(), Some("Team-A"));
     }
 
-    /// **`T15.1`:** the metrics flag parses, reaches the controller's `RunOptions`, and declares its
+    /// The metrics flag parses, reaches the controller's `RunOptions`, and declares its
     /// environment fallback. The listener is on its own port, so `--metrics-addr` is independent of
     /// `--api-addr` (`ferriscd server` refuses a value that collides with it).
     #[test]
@@ -950,7 +964,7 @@ mod tests {
         assert_eq!(unusable.metrics_addr.as_deref(), Some("9090"));
     }
 
-    /// **`T19.4`:** notifications are opt-in, the allowlist reaches the controller untouched, and the
+    /// Notifications are opt-in, the allowlist reaches the controller untouched, and the
     /// flag help documents the annotation contract, the `Secret` label, the metrics family and the
     /// RBAC an operator must grant.
     #[test]
@@ -1035,12 +1049,12 @@ mod tests {
         }
     }
 
-    /// **`T19.4` findings R1-M6 + P19-H1:** the tenancy allowlist and the private-CA bundle reach the
+    /// The tenancy allowlist and the private-CA bundle reach the
     /// controller untouched, both have an environment fallback, and the help states why there is no
     /// "skip TLS verification" escape hatch.
     #[test]
     fn controller_parses_the_notification_scope_and_ca_flags() {
-        // Finding R1-M6: the tenant allowlist is forwarded verbatim and normalised by the controller.
+        // The tenant allowlist is forwarded verbatim and normalised by the controller.
         let options = run_options(parse(&[
             "ferriscd",
             "controller",
@@ -1084,7 +1098,7 @@ mod tests {
             "an empty entry must be refused at startup"
         );
 
-        // Finding P19-H1: the CA path is forwarded untouched; the controller reads and parses it at
+        // The CA path is forwarded untouched; the controller reads and parses it at
         // startup (a typo must fail then, not on the first alert).
         let options = run_options(parse(&[
             "ferriscd",
@@ -1156,7 +1170,7 @@ mod tests {
         }
     }
 
-    /// **`T18.1`:** `--enable-drift-watcher` is off by default, reaches `RunOptions`, and declares
+    /// `--enable-drift-watcher` is off by default, reaches `RunOptions`, and declares
     /// its environment fallback. It is the only switch that adds the ownership label pair to every
     /// applied object, so a mistaken default would rewrite the whole fleet's metadata.
     #[test]
@@ -1199,7 +1213,7 @@ mod tests {
             0,
             "a bool flag with no default is `false`: the labels are additive and opt-in"
         );
-        // **Finding M2:** the action is what pins the env semantics. `SetTrue` (not `Set`/`Count`)
+        // The action is what pins the env semantics. `SetTrue` (not `Set`/`Count`)
         // is why a value is optional on the command line yet each env/default value is parsed as a
         // bool, so `FERRISCD_ENABLE_DRIFT_WATCHER=false` really means *off* and a non-`true`/`false`
         // value is a usage error instead of a truthiness guess. (`ArgAction` is `Clone + Debug` only,
@@ -1211,7 +1225,7 @@ mod tests {
         );
     }
 
-    /// **Finding T12-M1:** the RBAC an operator has to grant for multi-tenancy is in the flag help,
+    /// The RBAC an operator has to grant for multi-tenancy is in the flag help,
     /// not only in a doc file nobody reads before turning the flag on.
     #[test]
     fn the_application_namespaces_help_documents_the_required_rbac() {
@@ -1224,7 +1238,7 @@ mod tests {
 
         for expected in [
             "--application-namespaces",
-            // `T13.1`/`T13.2`: the cluster-registry and Lease grants must be in `--help` too.
+            // The cluster-registry and Lease grants must be in `--help` too.
             "--leader-election",
             "coordination.k8s.io",
             "leases",
@@ -1238,19 +1252,19 @@ mod tests {
             "applications/finalizers",
             "system:masters",
             "deploy/README.md",
-            // `T12.4`: the repository credential `Secret` grant must be visible in `--help` too,
+            // The repository credential `Secret` grant must be visible in `--help` too,
             // and it must say "namespaced", so nobody adds a cluster-wide `secrets` rule.
             "secrets",
             "ferriscd.io/secret-type=repository",
             "Role/RoleBinding",
-            // `T13.3`: the sharding flags, the per-shard lease naming and the environment
+            // The sharding flags, the per-shard lease naming and the environment
             // fallbacks an operator needs for a `StatefulSet`.
             "--shard-id",
             "--total-shards",
             "ferriscd-leader-shard-",
             "FERRISCD_SHARD_ID",
             "FERRISCD_TOTAL_SHARDS",
-            // `T15.1`: the metrics listener is on its own port, with an env fallback, and the help
+            // The metrics listener is on its own port, with an env fallback, and the help
             // states the cardinality contract so nobody adds a `commit_sha` label.
             "--metrics-addr",
             "FERRISCD_METRICS_ADDR",
@@ -1264,12 +1278,12 @@ mod tests {
             "ferriscd_render_cache_total",
             "ferriscd_active_reconciles",
             "commit_sha",
-            // `T18.1`: the ownership-label opt-in and its env fallback.
+            // The ownership-label opt-in and its env fallback.
             "--enable-drift-watcher",
             "FERRISCD_ENABLE_DRIFT_WATCHER",
             "ferriscd.io/managed-by",
             "ferriscd.io/app-hash",
-            // `T19.3` (finding H1): the `ApplicationSet` grants must be the ones the code actually
+            // The `ApplicationSet` grants must be the ones the code actually
             // uses — `patch` on `applicationsets` (a merge patch sets the finalizer), Server-Side
             // Apply on `applications` (so `patch` **and** `create`), and never the finalizers
             // subresource. The reserved `in-cluster` exclusion and the stuck-finalizer caveat are

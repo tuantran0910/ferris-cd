@@ -15,17 +15,17 @@ Two structural decisions shape FerrisCD's codebase and deployment topology:
 
 FerrisCD is organized as a **single-binary modular monolith** growing cleanly from **4 crates to 5 crates**, with strict feature isolation:
 
-1. **Phases 01–13 (4 Crates):**
-   - `ferriscd-crd` — `Application` and `AppProject` CRDs, status/conditions, compact GKNN inventory types, and canonical control annotations.
-   - `ferriscd-engine` — Pure GitOps engine & mockable traits (`repo`, `manifest`, `inventory`, `diff`, `graph`, `sync`, `health`, `policy`).
+1. **Core Crates (4 Crates):**
+   - `ferriscd-crd` — `Application`, `AppProject`, and `ApplicationSet` CRDs, status/conditions, compact GKNN inventory types, and canonical control annotations.
+   - `ferriscd-engine` — Pure GitOps engine & mockable traits (`repo`, `manifest`, `inventory`, `diff`, `graph`, `sync`, `health`, `policy`, `applicationset`).
    - `ferriscd-controller` — `kube-rs` controller runtime, composite watch predicates, `DiscoveryCache`, `ClusterManager`, `ServiceAccount` impersonation layer, finalizers, and native `Lease` HA.
    - `ferriscd-cli` — The `ferriscd` binary hosting standalone `apply`, `crd generate`, `controller`/`server` runner, and the full REST API CLI.
-2. **Phase 14 (5th Crate Embedded In-Process):**
-   - `ferriscd-server` — `axum` REST API, `utoipa` OpenAPI 3.1 schema generation, GitHub/GitLab webhooks, `TokenReview`/RBAC, and Prometheus/OTel observability.
+2. **Embedded REST API Crate (5th Crate In-Process):**
+   - `ferriscd-server` — `axum` REST API, `utoipa` OpenAPI 3.1 schema generation, GitHub/GitLab webhooks, `TokenReview`/OIDC/RBAC, and Prometheus/OTel observability.
    - Embedded alongside `ferriscd-controller` inside the single `ferriscd` process so `ferriscd-server` shares `RepoCache`, `ClusterManager`, `DiscoveryCache`, and `DiffEngine` directly in memory.
 3. **`k8s-openapi` Feature Hygiene:**
    - Pin `kube = "5.1"`, `k8s-openapi = { version = "0.29", features = ["schemars"] }`, and `schemars = "1"` at the workspace root.
-   - Enable the `k8s-openapi` version feature (`v1_35`) **only** in binary crates (`ferriscd-cli`, `ferriscd-controller` binary) and integration-test crates (`tests/integration`), **never** in library crates (`ferriscd-crd`, `ferriscd-engine`).
+   - Enable the `k8s-openapi` version feature (`v1_35`) **only** in the binary crate (`ferriscd-cli`) and `[dev-dependencies]` / integration-test crates, **never** in library crates (`ferriscd-crd`, `ferriscd-engine`, `ferriscd-controller`, `ferriscd-server`).
 4. **Enforced Quality Boundaries:**
    - Keep `ferriscd-crd` and `ferriscd-engine` independent of `kube-rs` runtime loops and concrete `gix` types in public traits (`GitClient`, `Renderer`, `PolicyEvaluator`).
    - Deny `unwrap_used` and `expect_used` in library and controller runtime code (allowed in tests).
@@ -38,11 +38,10 @@ FerrisCD is organized as a **single-binary modular monolith** growing cleanly fr
 - Library crates (`ferriscd-crd`, `ferriscd-engine`) remain cleanly reusable across the CLI, controller, server, and integration test suite without `k8s-openapi` version lock-in.
 
 ### Trade-offs & Mitigations
-- **Coupled horizontal scaling:** Controller and REST API scale together inside one binary in `v1.0`. *Mitigation:* Phase 13 adds native `coordination.k8s.io/v1` Lease-based HA and opt-in deterministic sharding, while internal Rust crate/trait boundaries allow extracting `ferriscd-server` into a separate process post-`v1.0` if needed.
+- **Coupled horizontal scaling:** Controller and REST API scale together inside one binary. *Mitigation:* Native `coordination.k8s.io/v1` Lease-based HA and opt-in deterministic sharding handle multi-replica scale, while internal Rust crate/trait boundaries allow extracting `ferriscd-server` into a separate process if ever needed.
 - **Shared blast radius in one process:** Untrusted repository rendering or YAML parsing shares memory with the controller. *Mitigation:* Enforce `serde-saphyr` parser budgets, worktree-wide symlink sanitization, cleared subprocess environments for `helm`/`kustomize`, SSRF remote-base blocking, and strict Secret redaction.
 
 ## References
 
-- [MASTER_PLAN.md](../MASTER_PLAN.md) — Sections 1.3, 3 (ADR-002), 4.1–4.2, and 6
-- [REVIEW_LOG.md](../REVIEW_LOG.md) — Findings P1-03, C9, and H4
+- [ARCHITECTURE.md](../ARCHITECTURE.md) — Workspace Layout, Crate Boundaries, and Technology Stack
 - [ADR-0001: Hybrid SSA Architecture](./0001-hybrid-ssa-architecture.md)

@@ -1,4 +1,18 @@
-//! `ferriscd login` tests (`T14.5`, `T19.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd login` tests.
 //!
 //! The SSO half drives the **real** flow against a mock IdP served from an `axum` router on an
 //! ephemeral loopback port: no external network, and no sleeps — the flow's `on_authorize_url` hook
@@ -574,7 +588,7 @@ fn assert_mode_0600(_path: &Path) {}
 // The loopback listener: a forged callback does not end the sign-in
 // ---------------------------------------------------------------------------
 
-/// **`T19.2` review finding: the first callback with the wrong `state` aborted the whole login.**
+/// The first callback with the wrong `state` aborted the whole login.
 ///
 /// The loopback listener is reachable by anything on the machine, so a forged (or stale, or
 /// cross-site) `GET /callback?state=…` used to kill a sign-in that was about to succeed. It is now
@@ -715,7 +729,7 @@ async fn malformed_loopback_requests_are_answered_with_their_own_status_and_do_n
         .expect("the login completes");
 }
 
-/// **`T19.2` round-3 finding: an oversized loopback request aborted the whole sign-in.**
+/// An oversized loopback request aborted the whole sign-in.
 ///
 /// The listener reads one bounded request head (`MAX_CALLBACK_BYTES`). A head past that ceiling is
 /// unparseable — not a verdict about the sign-in — so it is now answered `431` and the flow keeps
@@ -844,7 +858,7 @@ async fn start_loopback_flow() -> (String, String, tokio::task::JoinHandle<Resul
     (parameter("redirect_uri"), parameter("state"), flow)
 }
 
-/// **`T19.2` final-round finding: one forged `GET /callback?error=…` aborted the whole sign-in.**
+/// **Regression test:** one forged `GET /callback?error=…` must not abort the sign-in.
 ///
 /// An `error` is the IdP's answer only when it echoes the `state` this process issued (RFC 6749
 /// §4.1.2.1). A request without a `state`, or with somebody else's, is answered `400` and the listener
@@ -908,7 +922,7 @@ async fn an_idp_error_with_the_issued_state_ends_the_sign_in() {
     assert!(rendered.contains("access_denied"), "{rendered}");
 }
 
-/// **`T19.2` final-round finding: the decoded `error` value was interpolated into the terminal.**
+/// **Regression test:** a decoded `error` value must be sanitized before terminal output.
 ///
 /// The query is percent-decoded, so an `error` can carry newlines, ANSI escapes or a forged
 /// "stored the credential" line. Only a plain `[A-Za-z0-9_-.]` code of at most
@@ -1003,7 +1017,7 @@ async fn start_silent_server() -> SocketAddr {
     address
 }
 
-/// **`T19.2` review finding: the login's HTTP calls had no timeouts.**
+/// The login's HTTP calls had no timeouts.
 ///
 /// A discovery endpoint that accepts the connection and then says nothing used to hang
 /// `ferriscd login --oidc` until the operator gave up. The client now carries a total and a connect
@@ -1027,7 +1041,7 @@ async fn a_discovery_endpoint_that_never_answers_times_out() {
     );
 }
 
-/// **`T19.2` review finding: the login's HTTP calls read unbounded bodies.**
+/// The login's HTTP calls read unbounded bodies.
 ///
 /// A discovery document (or token response) larger than [`MAX_HTTP_BODY_BYTES`] is refused instead of
 /// being buffered into memory — the ceiling is checked against the declared length *and* while the

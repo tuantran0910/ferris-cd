@@ -1,7 +1,21 @@
-//! `AppProject` policy enforcement (`T12.1`, finding C8 / finding M6).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `AppProject` policy enforcement.
 //!
-//! This module replaces the Phase 05–11 `PermissivePolicy` stub (which allowed everything) with the
-//! real multi-tenancy boundary. It answers two different questions, and both matter:
+//! Multi-tenancy boundary for `Application` reconciliation. It answers two different questions,
+//! and both matter:
 //!
 //! * **Before rendering** ([`AppProjectPolicy::check_application`]): may this `Application`
 //!   exist here at all? Its namespace, its repository, its destination, and the ServiceAccount it
@@ -274,7 +288,7 @@ pub struct AppProjectPolicy {
     name: String,
     spec: AppProjectSpec,
     /// Whether the fetched project's `/status` currently records a
-    /// `Ready=False/SyncWindowInvalid` condition (finding `H-A`).
+    /// `Ready=False/SyncWindowInvalid` condition.
     ///
     /// The snapshot has to remember this because the *spec* cannot: once an operator empties
     /// `spec.syncWindows`, `has_sync_windows()` is `false` and nothing in the spec says a report was
@@ -310,7 +324,7 @@ impl AppProjectPolicy {
     }
 
     /// Whether the fetched project's `/status` records the `Ready=False/SyncWindowInvalid`
-    /// condition (finding `H-A`).
+    /// condition.
     ///
     /// `true` means a report was written for this project and has not been cleared yet — including
     /// after the operator emptied `spec.syncWindows`, which is exactly when the clearing write
@@ -335,7 +349,7 @@ impl AppProjectPolicy {
     /// Whether `namespace` is listed by `spec.sourceNamespaces`.
     ///
     /// An **empty** list authorizes no namespace: like every other allow-list in a project, "not
-    /// listed" is a denial, never "any" (finding M2). An *omitted* `sourceNamespaces` is a
+    /// listed" is a denial, never "any". An *omitted* `sourceNamespaces` is a
     /// different thing — the CRD's schema default fills in the control-plane namespace.
     #[must_use]
     pub fn allows_source_namespace(&self, namespace: &str) -> bool {
@@ -368,7 +382,7 @@ impl AppProjectPolicy {
 
     /// Whether `(cluster, namespace)` is permitted by `spec.destinations`.
     ///
-    /// An **empty** `destinations` list permits no destination at all (finding M2): an
+    /// An **empty** `destinations` list permits no destination at all: an
     /// `Application` that names no allowed `(cluster, namespace)` cannot be synced, and no rendered
     /// resource may target one.
     #[must_use]
@@ -387,7 +401,7 @@ impl AppProjectPolicy {
     /// (`payments/*`). An entry without a namespace separator permits nothing: the ServiceAccount
     /// always resolves inside the destination namespace, so a bare name would be ambiguous and is
     /// therefore denied (fail closed). An **empty** list permits no impersonation at all
-    /// (finding M2), which is the safe default for a project nobody has curated.
+    /// , which is the safe default for a project nobody has curated.
     #[must_use]
     pub fn allows_service_account(&self, namespace: &str, service_account: &str) -> bool {
         let namespace = namespace.trim();
@@ -444,7 +458,7 @@ impl AppProjectPolicy {
                 .any(|allowed| group_kind_matches(allowed, group, kind))
     }
 
-    /// Runs the pre-render checks for one `Application` (`T12.1` and the `T12.2` tenant guard).
+    /// Runs the pre-render checks for one `Application` (and the tenant guard).
     ///
     /// Order matters: the namespace-scope guard runs first (the controller must not reconcile an
     /// `Application` it does not watch, and a tenant `Application` must name its ServiceAccount),
@@ -469,8 +483,8 @@ impl AppProjectPolicy {
             .map(str::trim)
             .unwrap_or_default();
 
-        // `T12.2`: only a namespace this controller watches may host the `Application`, and a
-        // tenant `Application` must never fall back to the controller's own identity (finding C8).
+        // Only a namespace this controller watches may host the `Application`, and a
+        // tenant `Application` must never fall back to the controller's own identity.
         if !scope.allows(app_namespace) {
             return Err(PolicyError::ApplicationNamespaceNotAllowed {
                 application,
@@ -492,15 +506,15 @@ impl AppProjectPolicy {
                 project: self.name.clone(),
             });
         }
-        // `T18.3`/`T20.1`: **every** source the `Application` declares — a Git remote or an
+        // **every** source the `Application` declares — a Git remote or an
         // `oci://` reference, in `spec.source` or in any `spec.sources` entry — is matched against
         // `spec.sourceRepos`. An OCI reference therefore has to be granted explicitly (e.g.
         // `oci://ghcr.io/payments/*`); it is never implied by a Git glob, so evolving the schema
         // cannot widen an existing project's tenancy. A multi-source `Application` cannot smuggle an
         // unauthorized second repository past the policy by making it the values-only source: the
-        // check runs over the declared list, before anything is fetched (trap guard `T20.1`).
+        // check runs over the declared list, before anything is fetched.
         for source in crate::manifest::declared_sources(&app.spec) {
-            // Finding M4: the URL is redacted before it reaches `Application.status`/Events/logs.
+            // The URL is redacted before it reaches `Application.status`/Events/logs.
             let repo_url = source.spec.repo_url();
             let redacted = if source.spec.oci_source().is_some() {
                 crate::repo::redact_oci_url_credentials(repo_url)
@@ -788,7 +802,7 @@ spec:
         ApplicationScope::default()
     }
 
-    /// **Finding H-A:** the policy snapshot carries the project's recorded
+    /// The policy snapshot carries the project's recorded
     /// `Ready=False/SyncWindowInvalid` condition, because the spec alone cannot say whether the sync
     /// pipeline still owes the project a clearing write.
     #[test]
@@ -972,7 +986,7 @@ spec: {}
         );
     }
 
-    /// **Trap guard (`T18.3`).** An `oci://` source is matched against `spec.sourceRepos` too, so
+    /// **Security invariant:** An `oci://` source is matched against `spec.sourceRepos` too, so
     /// evolving the schema cannot let a registry artifact bypass the tenancy boundary: a project
     /// that lists only Git repositories denies an OCI source, and one that lists `oci://…` allows
     /// exactly that registry.
@@ -1077,7 +1091,7 @@ spec:
         );
     }
 
-    /// A split chart + values `Application` (`T20.1`): the chart repository is the one
+    /// A split chart + values `Application`: the chart repository is the one
     /// `PAYMENTS_PROJECT` lists, the values repository is anything the project has **not** granted.
     const MULTI_SOURCE_APPLICATION: &str = r#"
 apiVersion: ferriscd.io/v1alpha1
@@ -1106,7 +1120,7 @@ spec:
     namespace: payments
 "#;
 
-    /// **`T20.1` trap guard.** `check_application` authorizes **every** declared source, so a
+    /// **Security invariant:** `check_application` authorizes **every** declared source, so a
     /// multi-source `Application` cannot smuggle an unauthorized second repository past the project
     /// by making it the values-only source — and the refusal carries the redacted URL, because it
     /// reaches `Application.status` and Events.
@@ -1255,7 +1269,7 @@ spec:
     fn a_manifest_hardcoding_an_unlisted_namespace_is_rejected() {
         // The classic bypass: `spec.destination.namespace` is `payments`, but the manifest itself
         // hardcodes `metadata.namespace: kube-system`. Scope normalization *preserves* an explicit
-        // namespace, so this is exactly the case the post-render check has to catch (finding M6).
+        // namespace, so this is exactly the case the post-render check has to catch.
         let policy = payments_project();
         let resources = [desired("apps/v1", "Deployment", Some("kube-system"), "api")];
         let err = policy
@@ -1604,7 +1618,7 @@ spec:
         assert!(message.contains("payments"), "{message}");
     }
 
-    /// **Finding M2:** an empty allow-list permits **nothing** — an unset project list must never
+    /// An empty allow-list permits **nothing** — an unset project list must never
     /// read as "any".
     ///
     /// The distinction the operator has to see: `sourceNamespaces` *omitted* takes the schema

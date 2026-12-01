@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { Box, FolderGit2, GitBranch, Layers, Server } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { ApplicationSummary } from "../../../api/types";
@@ -57,13 +71,13 @@ export function ApplicationCard({ app, listState, index = 0 }: ApplicationCardPr
           </span>
         </div>
 
-        {/* Trap Guard T16.2: Always render separate Sync & Health badges */}
+        {/* Always render separate Sync & Health badges */}
         <div className="mt-3 flex flex-wrap gap-2">
           <SyncStatusBadge status={app.sync?.status} />
           <HealthStatusBadge status={app.health?.status} />
         </div>
 
-        {/* `T19.3`: a generated Application says which ApplicationSet owns it, so an operator can
+        {/* A generated Application says which ApplicationSet owns it, so an operator can
             tell a fleet member from a hand-authored Application at a glance. A plain `<span>`
             badge inside the card link: never a nested control, and the text carries the meaning
             (the tone only reinforces it). */}

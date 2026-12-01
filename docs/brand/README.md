@@ -9,6 +9,8 @@ via an internal `prefers-color-scheme` rule (`#DC4A2B` light, `#FF7657` dark).
 | [`ferriscd-logo.svg`](ferriscd-logo.svg) | 240×64 | README/docs headers, GitHub social preview, slides. Includes the wordmark; needs a light or dark background that matches the media query. |
 | `ferriscd-mark.png` | 512×512 | Raster fallback (GitHub repo avatar upload, Helm chart icon). Transparent background. |
 | `ferriscd-social.png` | 1280×640 | GitHub "Social preview" image (Settings → General → Social preview). |
+| `dashboard-detail-dark.png` | 1440×1200 | README dark-mode Web Dashboard preview (Application detail & React Flow resource graph). |
+| `dashboard-detail-light.png` | 1440×1200 | README light-mode Web Dashboard preview (Application detail & React Flow resource graph). |
 
 ## Where they are used
 

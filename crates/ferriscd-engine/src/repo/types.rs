@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! Domain types, credential redaction, and input validation for Git repositories.
 
 use std::fmt;
@@ -468,7 +482,7 @@ fn validate_scp_ssh_url(raw_url: &str, user: &str, after_at: &str) -> Result<(),
 ///
 /// A **scheme-less** `user@host` is kept as written: `git@github.com:org/repo.git` is the
 /// SCP-style SSH spelling, where `git` is a login name and not a credential. The scheme-less rule
-/// therefore only redacts userinfo that carries a `:` (finding M-A pins the registry counterpart,
+/// therefore only redacts userinfo that carries a `:` (pins the registry counterpart,
 /// [`redact_oci_url_credentials`], which cannot rely on that).
 pub(super) fn redact_url_credentials(url: &str) -> String {
     redact_userinfo(url, SCP_STYLE_USER_IS_KEPT)
@@ -480,7 +494,7 @@ pub(super) fn redact_url_credentials(url: &str) -> String {
 /// The difference is not cosmetic: a reference that forgot its `oci://` reaches the "must be
 /// absolute" rejection as `token@ghcr.io/org/chart`, and the Git rule would keep it intact because
 /// there is no `:`. A registry reference has no SCP-style spelling — every `@` before the end of
-/// the authority is a credential (finding M-A).
+/// the authority is a credential.
 pub(crate) fn redact_oci_url_credentials(url: &str) -> String {
     redact_userinfo(url, false)
 }

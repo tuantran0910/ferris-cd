@@ -1,4 +1,4 @@
-# Supply-chain & dependency governance policy for FerrisCD (`T17.5`).
+# Supply-chain & dependency governance policy for FerrisCD.
 #
 # Validated in CI on every PR (`.github/workflows/ci.yml`) and weekly via
 # `.github/workflows/security-audit.yml` using `cargo deny check`.
@@ -32,7 +32,7 @@ ignore = [
 
 [licenses]
 version = 2
-# Enterprise-compatible permissive + weak-copyleft allowlist (`T17.5`).
+# Enterprise-compatible permissive + weak-copyleft allowlist.
 allow = [
     "Apache-2.0",
     # LLVM exception: rustix/linux-raw-sys/ar_archive_writer/wasi.

@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { FerrisApiClient } from "../api/client";
 import { PolicyEnforcement } from "../api/types";
 import type {
@@ -13,7 +27,7 @@ import type {
   SyncWindowGateView,
 } from "../api/types";
 
-/** A project whose window blocks a manual sync with no override (`T17.4`). */
+/** A project whose window blocks a manual sync with no override. */
 export const blockedSyncWindow: SyncWindowGateView = {
   blocked: true,
   reason: "denyWindowActive",
@@ -23,7 +37,7 @@ export const blockedSyncWindow: SyncWindowGateView = {
   nextTransition: "2026-11-25T22:00:00Z",
 };
 
-/** The same block, on a window that opted into `manualSync: true` (`T17.4`). */
+/** The same block, on a window that opted into `manualSync: true`. */
 export const overridableSyncWindow: SyncWindowGateView = {
   blocked: true,
   reason: "denyWindowActive",
@@ -141,7 +155,7 @@ export const sampleApps: ApplicationSummary[] = [
 ];
 
 /**
- * An OCI-sourced `Application` (`T18.4`): `sourceType: "oci"` with a tag to
+ * An OCI-sourced `Application`: `sourceType: "oci"` with a tag to
  * resolve *and* the digest the operator pinned, which are the two facts the
  * source panel has to render separately.
  */
@@ -181,7 +195,7 @@ export const sampleOciApp: ApplicationSummary = {
 };
 
 /**
- * A split OCI chart + Git values `Application` (`T20.1`): the panel has to name
+ * A split OCI chart + Git values `Application`: the panel has to name
  * every declared source, which one renders, and the revision each one resolved
  * to — the composite `sync.revision` alone cannot say whether the values
  * repository moved.
@@ -593,7 +607,7 @@ export const sampleDiffPayload: DiffPayload = {
 };
 
 /**
- * A `DiffView` the policy gate refused (`T20.2`): the manifests are exactly what Git says, but one
+ * A `DiffView` the policy gate refused: the manifests are exactly what Git says, but one
  * `Enforce` rule rejects them, so `wouldSync` is `false`. Nothing here may carry a `Secret` value —
  * the server scrubs violation messages before they leave the process.
  */
@@ -627,7 +641,7 @@ export const sampleProjects: ProjectListView = {
       sourceNamespaces: ["ferriscd-system"],
       destinations: ["prod-us-east/payments", "in-cluster/payments"],
       allowedServiceAccounts: ["payments-deployer"],
-      // `T17.4`: a change freeze that is open right now, and a Saturday release window.
+      // A change freeze that is open right now, and a Saturday release window.
       syncWindows: [
         {
           kind: "deny",

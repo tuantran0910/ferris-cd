@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,7 +33,7 @@ import { expectNoA11yViolations } from "./a11y";
 import { createMockApiClient, make15NodeResourceGraph, sampleAppDetail } from "./fixtures";
 
 /**
- * Automated WCAG 2.2 AA regression suite (`T17.3`).
+ * Automated WCAG 2.2 AA regression suite.
  *
  * Every surface the task adds — the two new pages, the events tab, the command palette — plus the
  * two modals that already had a focus trap are scanned with axe-core. The criterion is the roadmap's:
@@ -44,7 +58,7 @@ function renderWithProviders(ui: React.ReactNode, initialEntry = "/") {
   );
 }
 
-describe("WCAG 2.2 AA automated checks (T17.3)", () => {
+describe("WCAG 2.2 AA automated checks", () => {
   beforeEach(() => {
     resetTokenMemoryCache();
     window.sessionStorage.clear();
@@ -68,13 +82,13 @@ describe("WCAG 2.2 AA automated checks (T17.3)", () => {
     }
   });
 
-  it("FleetOverviewPage (T20.5)", async () => {
+  it("FleetOverviewPage", async () => {
     const { container } = renderWithProviders(<FleetOverviewPage />, "/overview");
     await screen.findByTestId("overview-kpi-total");
     await expectNoA11yViolations(container);
   });
 
-  it("FleetOverviewPage in light mode (T20.5)", async () => {
+  it("FleetOverviewPage in light mode", async () => {
     document.documentElement.dataset.theme = "light";
     try {
       const { container } = renderWithProviders(<FleetOverviewPage />, "/overview");

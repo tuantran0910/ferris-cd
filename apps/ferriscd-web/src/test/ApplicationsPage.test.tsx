@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -35,7 +49,7 @@ function renderApplicationsPage(
   );
 }
 
-describe("ApplicationsPage (T16.2 & Trap Guard T16.2)", () => {
+describe("ApplicationsPage", () => {
   beforeEach(() => {
     resetTokenMemoryCache();
     window.sessionStorage.clear();
@@ -147,14 +161,14 @@ describe("ApplicationsPage (T16.2 & Trap Guard T16.2)", () => {
     expect(screen.queryByText("payments-api")).not.toBeInTheDocument();
   });
 
-  it("filters by cluster exactly, never by substring (T20.5)", async () => {
+  it("filters by cluster exactly, never by substring", async () => {
     renderApplicationsPage({}, "/?cluster=prod-us-east");
     expect(await screen.findByText("payments-api")).toBeInTheDocument();
     // `payments-api` is the only prod-us-east application; `checkout-web` is in-cluster.
     expect(screen.queryByText("checkout-web")).not.toBeInTheDocument();
   });
 
-  it("exposes the cluster filter and can clear a linked-but-empty cluster (T20.5)", async () => {
+  it("exposes the cluster filter and can clear a linked-but-empty cluster", async () => {
     const user = userEvent.setup();
     renderApplicationsPage({}, "/?cluster=decommissioned");
 
@@ -174,7 +188,7 @@ describe("ApplicationsPage (T16.2 & Trap Guard T16.2)", () => {
     );
   });
 
-  it("does not match a cluster by substring (T20.5)", async () => {
+  it("does not match a cluster by substring", async () => {
     // No application is on a cluster named exactly `prod`; a substring filter would
     // wrongly match every `prod-us-east` application.
     renderApplicationsPage({}, "/?cluster=prod");

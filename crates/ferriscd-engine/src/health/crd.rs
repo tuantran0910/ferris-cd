@@ -1,4 +1,18 @@
-//! Generic custom-resource health (`T09.4`): the `status.conditions` heuristic.
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Generic custom-resource health: the `status.conditions` heuristic.
 //!
 //! A real cluster runs dozens of third-party CRDs (`Certificate`, `Database`, `VirtualService`,
 //! `Cluster`), each from a different vendor, and none of them share a Go type. Almost all of them do
@@ -13,7 +27,7 @@
 //! preferred because it is the type the Kubernetes ecosystem standardized on; `Available`/`Healthy`
 //! cover controllers that predate it, and `Synced` is the weakest signal (a resource can be
 //! perfectly synced with its provider and still unusable, which is exactly the
-//! `Synced != Healthy` distinction `T09.5` guards).
+//! `Synced != Healthy` distinction guards).
 //!
 //! # Stale generations
 //!
@@ -41,7 +55,7 @@ use kube::core::DynamicObject;
 use super::values;
 use super::{HealthConfig, MSG_WAITING_FOR_OBSERVATION, NoConditionPolicy, ResourceHealth};
 
-/// Condition types consulted for an unrecognized kind, in priority order (`T09.4`).
+/// Condition types consulted for an unrecognized kind, in priority order.
 pub const CONDITION_PRIORITY: [&str; 4] = ["Ready", "Available", "Healthy", "Synced"];
 
 /// Reasons that mean "not finished yet" rather than "failed".
@@ -295,7 +309,7 @@ mod tests {
         );
     }
 
-    /// Trap guard: a stale `Ready=True` must not mask an edit the controller has not observed.
+    /// A stale `Ready=True` must not mask an edit the controller has not observed.
     #[test]
     fn a_stale_generation_beats_a_ready_true_condition() {
         let stale_status = object(json!({

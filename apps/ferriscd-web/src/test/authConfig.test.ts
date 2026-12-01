@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { describe, expect, it } from "vitest";
 import type { AuthConfigView } from "../api/types";
 import {
@@ -20,7 +34,7 @@ const oidc = config({
   scopes: ["openid"],
 });
 
-describe("auth config interpretation (T19.2)", () => {
+describe("auth config interpretation", () => {
   it("falls back to token sign-in when discovery failed", () => {
     expect(normalizeAuthMode(FALLBACK_AUTH_CONFIG.authMode)).toBe("token-review");
     expect(supportsSso(FALLBACK_AUTH_CONFIG)).toBe(false);

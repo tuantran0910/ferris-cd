@@ -1,4 +1,18 @@
-//! Live `v0.5` HA tests: remote-cluster delivery (`T13.1`) and `Lease` leader election (`T13.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Live `v0.5` HA tests: remote-cluster delivery and `Lease` leader election.
 //!
 //! # Safety gate
 //!
@@ -9,7 +23,7 @@
 //!
 //! ```text
 //! make kind-up
-//! kind create cluster --name ferriscd-workload     # the remote cluster T13.1 delivers into
+//! kind create cluster --name ferriscd-workload # the remote cluster delivers into
 //! kubectl config use-context kind-ferriscd-dev
 //! cargo test -p ferriscd-controller --test v0_5_ha -- --ignored --test-threads=1
 //! ```
@@ -21,7 +35,7 @@
 //!    produces a client that really talks to *that* API server: the `Application` is reconciled from
 //!    the control plane, the `ConfigMap` lands on the workload cluster, nothing lands on the control
 //!    plane, and a prune removes it from the workload cluster again. Deleting the `Secret` then
-//!    revokes the registration (finding M6).
+//!    revokes the registration.
 //! 2. **Single leader.** Two `LeaseElector`s over the same real `Lease` (one per simulated
 //!    replica, in one process — see the note in the test) cannot both lead; the standby takes over
 //!    once the leader stops renewing (the `SIGKILL` case), and a graceful release hands the lease
@@ -79,7 +93,7 @@ const REMOTE_CONTEXT: &str = "kind-ferriscd-workload";
 const CONFIGMAP_NAME: &str = "ha-settings";
 
 // ---------------------------------------------------------------------------
-// T13.1 — remote cluster delivery
+// Remote cluster delivery
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -105,7 +119,7 @@ async fn an_application_lands_on_a_secret_registered_remote_cluster_and_is_prune
     // The registry: a real in-cluster handle plus a registration built from the workload
     // cluster's own kubeconfig (server, CA and credentials), exactly as an operator would.
     let mut fixture = Fixture::new().await;
-    // `T13.1` finding M6: the registry is driven by the **production** watch — not by a direct
+    // The registry is driven by the **production** watch — not by a direct
     // `seed` — so this test exercises the namespaced `SecretClusterSource` and the invalidation it
     // owns, not a convenience path production never takes.
     fixture.start_registry();
@@ -162,7 +176,7 @@ async fn an_application_lands_on_a_secret_registered_remote_cluster_and_is_prune
     // --- revocation -------------------------------------------------------------
     // Deleting the registration `Secret` must unregister the cluster: a revoked credential can
     // never stay addressable, and the next pass for that destination is a terminal
-    // `NotFound` (finding `C5`'s escape hatch, wired to a real `Delete` event here).
+    // `NotFound` ('s escape hatch, wired to a real `Delete` event here).
     let _ = kubectl(&[
         "-n",
         CONTROL_NAMESPACE,
@@ -182,14 +196,14 @@ async fn an_application_lands_on_a_secret_registered_remote_cluster_and_is_prune
 }
 
 // ---------------------------------------------------------------------------
-// T13.2 — leader election
+// Leader election
 // ---------------------------------------------------------------------------
 
 /// Two electors, one `Lease`, one leader.
 ///
-/// # Deviation from the roadmap (recorded, finding M7)
+/// # Deviation from the roadmap (recorded)
 ///
-/// `T13.2`'s verification says "kill the leader (`SIGKILL`)". This test instead keeps **both
+/// Live HA verification can kill the leader (`SIGKILL`); this test instead keeps **both
 /// replicas in one process** and aborts the leader's renewing task, because the properties the
 /// failover depends on are all *client-side*: (a) the optimistic-concurrency write, (b) the
 /// `renewTime` expiry, and (c) the release path. Each is exercised here against the **real** API
@@ -281,7 +295,7 @@ async fn only_one_replica_leads_and_the_standby_takes_over() {
     // API server. The standby then waits out the lease.
     hold.abort();
     let _ = hold.await;
-    // Measured against the roadmap's criterion: `lease_duration + 2s` (finding M7).
+    // Measured against the roadmap's criterion: `lease_duration + 2s`.
     let killed_at = tokio::time::Instant::now();
     let takeover = tokio::time::timeout(Duration::from_secs(12), second.campaign(&stop))
         .await

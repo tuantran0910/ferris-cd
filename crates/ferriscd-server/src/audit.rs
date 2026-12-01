@@ -1,5 +1,19 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! HTTP audit middleware, request correlation (`X-Request-Id`), and API/webhook audit helpers
-//! (`T17.2`).
+//! .
 //!
 //! Re-exports the versioned [`AuditEvent`] schema and [`AuditSink`] primitives from
 //! `ferriscd-controller` so the REST API and controller share one schema, one sink pipeline, and
@@ -25,7 +39,7 @@ pub use ferriscd_controller::audit::{
 use crate::auth::AuthenticatedIdentity;
 use crate::rbac::Action;
 
-/// Correlation header propagated on every HTTP request and mirrored on the response (`T17.2`).
+/// Correlation header propagated on every HTTP request and mirrored on the response.
 pub const REQUEST_ID_HEADER: HeaderName = HeaderName::from_static("x-request-id");
 
 /// Request extension holding the validated `X-Request-Id` for the current HTTP request.
@@ -114,7 +128,7 @@ pub fn record_auth_denied(
 /// Emits an `api.authz_denied` audit event for an RBAC denial (`403 Forbidden` or existence-hiding
 /// `404 Not Found` when the caller has zero grants on the `Application`'s project).
 ///
-/// **Trap guard:** the HTTP response remains `404` when the caller has no grant on the project;
+/// The HTTP response remains `404` when the caller has no grant on the project;
 /// only the internal audit trail records the underlying project/action denial.
 #[allow(clippy::too_many_arguments)]
 pub fn record_rbac_denied(

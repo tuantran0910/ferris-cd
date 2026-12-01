@@ -1,4 +1,18 @@
-//! `ferriscd app …` — list, inspect, diff, sync, roll back (`T14.5`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `ferriscd app …` — list, inspect, diff, sync, roll back.
 //!
 //! Every command is a thin call into [`crate::client`] plus a renderer. Two properties matter and are
 //! tested:
@@ -6,7 +20,7 @@
 //! * **Exit codes are scriptable.** `0` is success (a diff that found nothing, a sync that was
 //!   accepted), `1` is an error (a refusal, a transport failure, a missing application), `2` is "the
 //!   application is out of sync" — the `git diff --exit-code` convention a CI job branches on — and
-//!   `3` is "an `Enforce` policy rule refused this bundle" (`T20.2`).
+//!   `3` is "an `Enforce` policy rule refused this bundle".
 //! * **Nothing re-derives a secret.** `app diff` renders the `DiffView` the server sent, whose values
 //!   the engine already replaced with `***REDACTED(...)***`. The CLI has no code path that reads a
 //!   `Secret`, decodes base64, or fetches an object: the payload *is* the redaction.
@@ -31,7 +45,7 @@ pub const EXIT_OK: u8 = 0;
 pub const EXIT_ERROR: u8 = 1;
 /// Exit code for "there is drift" (`app diff`), so CI can gate on it.
 pub const EXIT_OUT_OF_SYNC: u8 = 2;
-/// Exit code for "an `Enforce` policy rule refused the bundle" (`T20.2`), so CI can gate on policy.
+/// Exit code for "an `Enforce` policy rule refused the bundle", so CI can gate on policy.
 ///
 /// Distinct from [`EXIT_OUT_OF_SYNC`] on purpose: a policy refusal is not drift — the manifests are
 /// exactly what Git says, they are just not allowed — and a CI job may need to tell the two apart.
@@ -58,8 +72,8 @@ pub struct ConnectionArgs {
 impl ConnectionArgs {
     /// Builds the client from the flags, the environment, or the stored configuration.
     ///
-    /// Async since `T19.2`: the stored credential is read on the blocking pool instead of on an
-    /// executor thread (the `docs/REVIEW_LOG.md` §`v1.0` follow-up).
+    /// Async: the stored credential is read on the blocking pool instead of on an
+    /// Runs on the blocking pool rather than an async executor thread.
     async fn client(&self) -> Result<Client> {
         Client::connect_async(self.server_url.as_deref(), self.token.as_deref())
             .await
@@ -327,7 +341,7 @@ pub enum Settle {
     Failed(String),
 }
 
-/// Classifies one poll of an `Application` (`T14.5` `--watch`).
+/// Classifies one poll of an `Application` (`--watch`).
 ///
 /// Pure so the state machine is testable without a clock: an operation in a terminal phase decides
 /// the outcome, and a completed operation with a `Synced` status is also success (the controller
@@ -453,7 +467,7 @@ pub fn detail_table(detail: &ApplicationDetailView) -> String {
     let mut rendered = String::new();
     rendered.push_str(&format!("Application   {}/{}\n", app.namespace, app.name));
     rendered.push_str(&format!("Project       {}\n", app.project));
-    // `T18.4`: an OCI source names its kind and, when pinned, the immutable digest — the two facts
+    // An OCI source names its kind and, when pinned, the immutable digest — the two facts
     // an operator needs to answer "which artifact is deployed?" without reading the CR.
     rendered.push_str(&format!(
         "Source        {} ({}, {}) [{}]\n",
@@ -465,7 +479,7 @@ pub fn detail_table(detail: &ApplicationDetailView) -> String {
     if let Some(digest) = app.source.digest.as_deref() {
         rendered.push_str(&format!("OCI digest    {digest}\n"));
     }
-    // `T20.1`: a split chart + values layout names every declared source, the alias a sibling
+    // A split chart + values layout names every declared source, the alias a sibling
     // addresses it by, and whether it contributes manifests — the "which repository produced these
     // values?" question a single `Source` row cannot answer.
     for (index, source) in app.source.sources.iter().enumerate() {
@@ -505,7 +519,7 @@ pub fn detail_table(detail: &ApplicationDetailView) -> String {
     {
         rendered.push_str(&format!("Revision      {revision}\n"));
     }
-    // `T20.1`: the per-source revisions, one line each so a moved values repository is obvious.
+    // The per-source revisions, one line each so a moved values repository is obvious.
     if let Some(sync) = app.sync.as_ref() {
         for (index, revision) in sync.revisions.iter().enumerate() {
             rendered.push_str(&format!("Revisions[{index}]  {revision}\n"));
@@ -651,7 +665,7 @@ pub fn render_diff(namespace: &str, name: &str, diff: &DiffView, color: bool) ->
     rendered
 }
 
-/// The `T20.2` policy-violation banner.
+/// The policy-violation banner.
 ///
 /// Printed *above* the resource table because it explains the verdict, not a resource: an `Enforce`
 /// violation means the next sync is refused, and a `Warn` one is an advisory the operator should
@@ -714,7 +728,7 @@ fn verdict(summary: &DiffSummaryView, color: bool) -> String {
 
 /// The `app diff` exit code.
 ///
-/// `3` when a policy rule blocks the bundle (`T20.2`: `git diff --exit-code`-style CI gating on
+/// `3` when a policy rule blocks the bundle (`git diff --exit-code`-style CI gating on
 /// policy), then `2` when there is drift or the set would sync right now, else `0`. A policy
 /// refusal wins: the bundle is refused no matter how much drift it has.
 #[must_use]
@@ -977,7 +991,7 @@ mod tests {
         assert!(empty.contains("<no applications>"), "{empty}");
     }
 
-    /// `T20.1`: a two-source `Application` names every declared source (position, role, alias) and
+    /// A two-source `Application` names every declared source (position, role, alias) and
     /// prints one revision per source, so `ferriscd app get` answers "did the values repository
     /// move?" — a question the composite `Revision` row alone cannot answer.
     #[test]
@@ -1200,7 +1214,7 @@ mod tests {
         }
     }
 
-    /// `T20.2`: an `Enforce` violation must be a distinct exit code (`3`) so CI can gate on policy
+    /// An `Enforce` violation must be a distinct exit code (`3`) so CI can gate on policy
     /// separately from drift (`2`), and a `Warn` violation must not change the verdict at all.
     #[test]
     fn an_enforce_policy_violation_exits_three_and_a_warn_one_does_not() {
@@ -1248,7 +1262,7 @@ mod tests {
         );
     }
 
-    /// **`T20.2` finding C1, seen from CI:** the engine's violation list is bounded, and the wire
+    /// **Output bounding:** the engine's violation list is bounded, and the wire
     /// payload of a bundle with 32 advisories *plus* one `Enforce` violation must still exit `3`.
     /// Truncation is the engine's business — but the CLI must never be the place where a blocking
     /// verdict gets lost, so this asserts the exit code over a full advisory list.

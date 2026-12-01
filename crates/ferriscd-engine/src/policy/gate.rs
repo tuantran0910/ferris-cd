@@ -1,4 +1,18 @@
-//! Pre-sync **policy-as-code gate** (`T20.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Pre-sync **policy-as-code gate**.
 //!
 //! [`AppProjectPolicy`](super::AppProjectPolicy) answers "may this `Application` deploy *that
 //! kind* into *that namespace*". This module answers the finer question a security team actually
@@ -38,7 +52,7 @@
 //! | expression evaluates to `false` | violation with the rule's own `enforcement` |
 //! | expression evaluates to `true` | no violation |
 //!
-//! The first four rows are the trap guard: a rule that cannot be understood or cannot finish can
+//! The first four rows enforce fail-closed behavior: a rule that cannot be understood or cannot finish can
 //! never silently degrade into "allow". Turning a compile error into an advisory would be exactly
 //! the fail-open the roadmap forbids, so it is refused even for a `Warn` rule.
 //!
@@ -114,7 +128,7 @@ pub const MAX_POLICY_RESOURCES: usize = 2_000;
 
 /// Maximum number of violations reported for one pass.
 ///
-/// Violations reach `Application.status`, which must stay small (trap T9).
+/// Violations reach `Application.status`, which must stay small.
 pub const MAX_POLICY_VIOLATIONS: usize = 32;
 
 /// Maximum length of one violation message.
@@ -122,7 +136,7 @@ pub const MAX_POLICY_MESSAGE_CHARS: usize = 512;
 
 /// Maximum number of advisories spelled out in the `PolicyAdvisory` condition message.
 ///
-/// The condition shares `Application.status`'s budget with every other condition (trap T9), so its
+/// The condition shares `Application.status`'s budget with every other condition, so its
 /// message is built from a capped list — five advisories, then a `(+N more)` count — instead of
 /// joining every retained violation and truncating the result afterwards.
 pub const MAX_CONDITION_ADVISORIES: usize = 5;
@@ -134,7 +148,7 @@ pub const MAX_CACHED_PROGRAMS: usize = 256;
 /// resource in the bundle.
 ///
 /// Deterministic: it caps the CPU one pass can spend on policy no matter how the operator wrote the
-/// rules, which is the "strict per-expression step/fuel limit" requirement of `T20.2`. It is not a
+/// rules, enforcing the strict per-expression step/fuel limit. It is not a
 /// per-evaluation allowance — [`CelBudget::steps`] is — so `rules × resources` cannot multiply it.
 pub const DEFAULT_TOTAL_STEPS: u64 = 2_000_000;
 
@@ -639,7 +653,7 @@ impl PolicyGateOutcome {
 /// ([`PolicyGateOutcome::advisories_omitted`]): the message reports the **total** found, so a
 /// truncated list never reads like a complete one. At most [`MAX_CONDITION_ADVISORIES`] entries are
 /// spelled out — the condition shares `Application.status`'s budget with everything else on the
-/// object (trap T9), so it is capped **before** the string is built rather than truncated after.
+/// object, so it is capped **before** the string is built rather than truncated after.
 #[must_use]
 pub fn policy_advisory_condition(
     violations: &[PolicyViolation],
@@ -811,7 +825,7 @@ impl PolicyGateConfig {
 
 /// An injected OPA/Rego evaluator (`opa-policy`).
 ///
-/// The gate itself does not depend on a Rego crate: `T17.5` governs which crates may enter the
+/// The gate itself does not depend on a Rego crate: governs which crates may enter the
 /// build, and an evaluator that can reach the network or the filesystem would reopen exactly the
 /// SSRF and exfiltration vectors this gate exists to close. The embedded `regorus` engine behind the
 /// feature (module `rego`, compiled only with `--features opa-policy`) is the audited implementation
@@ -976,7 +990,7 @@ impl PolicyGate {
     /// Wires an OPA/Rego evaluator (`opa-policy`).
     ///
     /// Without the feature no host can wire one, so a `Rego` rule is always a compile error (fail
-    /// closed) in a default build. The crate itself is deliberately **not** linked here: `T17.5`
+    /// closed) in a default build. The crate itself is deliberately **not** linked here:
     /// governs which crates may enter the build, and the audit for a Rego engine is a separate
     /// deliverable — this method is the integration point it plugs into.
     #[cfg(feature = "opa-policy")]
@@ -1080,11 +1094,11 @@ impl PolicyGate {
             views.push(Some(view));
         }
         // The `app` facts are built once and borrowed by both engines: nothing below clones a
-        // resource document per `(rule, resource)` any more (`T20.2`, finding M3).
+        // resource document per `(rule, resource)` any more.
         let app_root = app_facts(input.app);
         let mut roots_base = BTreeMap::new();
         roots_base.insert(cel::APP_ROOT.to_owned(), app_root.clone());
-        // One budget for this pass, owned by this call and dropped with it (`T20.2`, finding H2):
+        // One budget for this pass, owned by this call and dropped with it:
         // two `Application`s reconciling at the same time each get their own allowance, so neither
         // can reset or drain the other's.
         let rego_pass = self.rego.as_ref().map(|rego| rego.begin_pass());
@@ -1183,7 +1197,7 @@ impl PolicyGate {
                                     ))
                                 }
                                 Err(failure) => {
-                                    // Charge what the failure really spent (finding M1): an
+                                    // Charge what the failure really spent: an
                                     // always-erroring rule must not escape the pass budget.
                                     steps = steps.saturating_add(failure.steps);
                                     Err(format!(
@@ -1309,7 +1323,7 @@ impl PolicyGate {
 
     /// Records one violation, **never** at the cost of a blocking finding.
     ///
-    /// `Application.status` is bounded (trap T9), so the list is bounded too — but truncation must
+    /// `Application.status` is bounded, so the list is bounded too — but truncation must
     /// not be able to change the verdict. An advisory is therefore the only finding it may cost:
     ///
     /// * free slot → append;
@@ -1320,7 +1334,7 @@ impl PolicyGate {
     ///   [`PolicyGateOutcome::blocking_truncated`], which keeps [`PolicyGateOutcome::allowed`] at
     ///   `false` and makes [`PolicyGateOutcome::summary`] say a blocking violation is unlisted.
     ///
-    /// That invariant is what the finding C1 fix rests on: a full advisory list can no longer hide
+    /// That invariant is what the fix rests on: a full advisory list can no longer hide
     /// the `Enforce` violation (or the compile error, rule-budget, node-budget and step-budget
     /// findings, which are all blocking) that decides whether the controller applies and prunes.
     fn push_violation(&self, outcome: &mut PolicyGateOutcome, violation: &PolicyViolation) {
@@ -1357,7 +1371,7 @@ impl PolicyGate {
 ///
 /// Every message the gate emits goes through this with the **configured** limit
 /// (`PolicyGateConfig::max_message_chars`), never with a second hard-coded one: a violation reaches
-/// `Application.status`, whose budget is shared by the whole object (trap T9), and a host that
+/// `Application.status`, whose budget is shared by the whole object, and a host that
 /// narrows or widens the bound must see it applied everywhere.
 fn bounded(message: impl Into<String>, limit: usize) -> String {
     let message = message.into();
@@ -1456,7 +1470,7 @@ fn collect_secret(secrets: &mut Vec<String>, payload: &str) {
 
 /// Replaces every `Secret` payload a message quotes with [`REDACTED_SECRET_VALUE`].
 ///
-/// This is the trap guard's second line of defense: the evaluator already receives a redacted
+/// Second line of defense for Secret redaction: the evaluator already receives a redacted
 /// document, and this scrubs the one string that leaves the gate anyway (a violation message, which
 /// may be assembled from an operator-supplied template or a CEL diagnostic).
 #[must_use]
@@ -1680,7 +1694,7 @@ spec:
 
     #[test]
     fn an_invalid_expression_fails_closed_even_when_the_rule_only_warns() {
-        // The trap guard: "never fail open when a policy rule fails to compile". A `Warn` rule that
+        // Fail-closed invariant: "never fail open when a policy rule fails to compile". A `Warn` rule that
         // cannot be compiled blocks, because silently dropping it would be indistinguishable from
         // the policy never having been written.
         for enforcement in [PolicyEnforcement::Enforce, PolicyEnforcement::Warn] {
@@ -1984,13 +1998,13 @@ spec:
 
     #[test]
     fn a_hundred_resources_stay_inside_a_documented_deterministic_cost_budget() {
-        // `T20.2` asks for "< 25 ms over 100 rendered resources". A wall-clock assertion would be
+        // asks for "< 25 ms over 100 rendered resources". A wall-clock assertion would be
         // machine dependent and flaky, so the contract is asserted where it is decidable: the number
         // of deterministic steps the whole evaluation charges. The step budget is what bounds the
         // wall clock, and it cannot regress silently.
         //
         // The evaluator borrows each rendered document instead of cloning it per `(rule, resource)`
-        // (finding M3), so this is also the regression guard for that: the cost per pair stays
+        // , so this is also the regression guard for that: the cost per pair stays
         // proportional to the expression, not to the size of the resource.
         let resources: Vec<DesiredResource> = (0..100)
             .map(|index| deployment(&format!("web-{index}"), false, "ghcr.io/example/app:1"))
@@ -2032,7 +2046,7 @@ spec:
         );
     }
 
-    /// **`T20.2` finding C1:** a full advisory list must never be able to hide an `Enforce`
+    /// A full advisory list must never be able to hide an `Enforce`
     /// violation. Before the fix the violation list was cut at [`MAX_POLICY_VIOLATIONS`] in
     /// evaluation order and `allowed()` ignored the truncation, so a `Warn` rule over many resources
     /// could push the blocking finding off the end and the controller would apply **and prune** a
@@ -2122,7 +2136,7 @@ spec:
         assert_eq!(full.advisories().count(), 40, "{full:?}");
     }
 
-    /// **`T20.2` finding C1, second half:** when *every* retained finding is blocking, one is
+    /// **Priority retention:** when *every* retained finding is blocking, one is
     /// dropped — and that must still refuse the bundle and say so. A synthetic finding (a compile
     /// error, the rule budget, the node budget, the step budget) goes through exactly this path, so
     /// it can never be silently lost either.
@@ -2230,7 +2244,7 @@ spec:
         assert!(!outcome.allowed(), "{outcome:?}");
     }
 
-    /// **`T20.2` finding M2:** the input document is checked against the JSON node budget **before**
+    /// The input document is checked against the JSON node budget **before**
     /// evaluation, and an over-budget resource is refused instead of skipped. Skipping it would be a
     /// policy bypass that a large (or hostile) manifest could trigger at will.
     #[test]
@@ -2282,7 +2296,7 @@ spec:
         );
     }
 
-    /// **`T20.2` finding M5:** `matchKinds` written in `apiVersion` shape (`v1/Secret`,
+    /// `matchKinds` written in `apiVersion` shape (`v1/Secret`,
     /// `apps/v1/Deployment`) is normalized to GroupKind. Matching nothing would be the worst
     /// outcome available: a rule that matches nothing allows everything.
     #[test]
@@ -2414,7 +2428,7 @@ spec:
         );
     }
 
-    /// **`T20.2` finding H2:** a [`RegoPassBudget`] is owned by the pass that created it.
+    /// A [`RegoPassBudget`] is owned by the pass that created it.
     ///
     /// Two budgets share no state, so charging one can never refuse (or un-refuse) the other — which
     /// is exactly what the previous process-global counter inside the evaluator did, and the reason
@@ -2533,7 +2547,7 @@ spec:
         assert!(!outcome.allowed(), "{outcome:?}");
     }
 
-    /// **`T20.2` finding H2 at the gate seam:** every pass gets its **own** budget object, and a
+    /// **At the gate seam:** every pass gets its **own** budget object, and a
     /// second pass starting can never reset an in-flight one — the previous design reset a
     /// process-global counter inside the evaluator on every `begin_pass`, so two `Application`s
     /// reconciling at once could hand each other a fresh allowance (fail-open) or spend each
@@ -2768,7 +2782,7 @@ spec:
         )
     }
 
-    /// **`T20.2` finding H1, at the pass level:** the pass budget bounds *work*, so a bundle whose
+    /// **Pass-level budget:** the pass budget bounds *work*, so a bundle whose
     /// documents are large costs proportionally more fuel and is refused by a budget that a small
     /// bundle fits inside.
     ///
@@ -2828,9 +2842,9 @@ spec:
         );
     }
 
-    /// **`T20.2` finding M7:** every message honors `PolicyGateConfig::max_message_chars`.
+    /// Every message honors `PolicyGateConfig::max_message_chars`.
     ///
-    /// `Application.status` is bounded (trap T9), and a host that narrows the bound must see it
+    /// `Application.status` is bounded, and a host that narrows the bound must see it
     /// applied to the policy violation itself *and* to the synthesized budget findings — the
     /// previous code always used the compile-time constant.
     #[test]
@@ -2873,7 +2887,7 @@ spec:
         );
     }
 
-    /// **`T20.2` finding M8:** the rule and resource bounds are configurable, and the gate refuses
+    /// The rule and resource bounds are configurable, and the gate refuses
     /// at whichever bound it was built with.
     #[test]
     fn the_rule_and_resource_bounds_follow_the_configuration() {
@@ -2991,7 +3005,7 @@ spec:
         assert!(message.contains("no-plain-secrets"), "{message}");
     }
 
-    /// **`T20.2` findings M9 & M10:** the `PolicyAdvisory` condition lists a bounded number of
+    /// **Advisory bounding:** the `PolicyAdvisory` condition lists a bounded number of
     /// advisories, reports the **total** it found (including the ones the violation budget dropped),
     /// and stays inside `Application.status`'s budget.
     #[test]
@@ -3045,7 +3059,7 @@ spec:
             capped.message.chars().count()
         );
 
-        // Advisories the **violation budget** dropped (finding M10) are counted too: the condition
+        // Advisories the **violation budget** dropped are counted too: the condition
         // of a refused pass must not present a truncated list as the whole story.
         let omitted = policy_advisory_condition(&listed, 3, 40, Some(4), timestamp.clone());
         assert!(
@@ -3070,7 +3084,7 @@ spec:
         );
     }
 
-    /// **`T20.2` finding M10:** an advisory evicted by a blocking finding is *counted* as omitted,
+    /// An advisory evicted by a blocking finding is *counted* as omitted,
     /// so [`PolicyGateOutcome::advisory_count`] reports what the pass really found.
     #[test]
     fn a_pass_reports_how_many_advisories_it_could_not_list() {
@@ -3127,7 +3141,7 @@ spec:
         );
     }
 
-    /// **`T20.2` NIT:** a payload shorter than four bytes is not collected for message scrubbing
+    /// **NIT:** a payload shorter than four bytes is not collected for message scrubbing
     /// (the documented trade-off), but the *view* the evaluator sees is still redacted.
     #[test]
     fn a_short_secret_payload_is_redacted_even_though_it_is_not_scrubbed() {
@@ -3169,7 +3183,7 @@ spec:
         );
     }
 
-    /// **`T20.2` finding M5:** the gate's number comparisons are the CEL module's, so a policy
+    /// The gate's number comparisons are the CEL module's, so a policy
     /// guarding a large value is exact.
     #[test]
     fn large_integer_facts_are_compared_exactly() {
@@ -3198,7 +3212,7 @@ spec:
     #[test]
     fn an_application_with_no_rules_is_a_no_op() {
         // The additive guarantee: a project (and a cluster) with no policy rules behaves exactly as
-        // before `T20.2` — zero evaluations, zero violations, allowed.
+        // before — zero evaluations, zero violations, allowed.
         let gate = PolicyGate::new();
         let outcome = evaluate(&gate, &[], &[deployment("web", true, "anything:1")]);
         assert!(outcome.allowed());

@@ -1,6 +1,20 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! The Server-Side Apply sync executor: runs a [`SyncPlan`] in order, waits for
 //! `CustomResourceDefinition` establishment, refreshes discovery between a CRD and its custom
-//! resources, and reports exactly what was confirmed (T08.3).
+//! resources, and reports exactly what was confirmed.
 //!
 //! ```text
 //! SyncPlan { pre_create_namespace, steps }
@@ -8,9 +22,9 @@
 //!    ├─ pre_create_namespace ──► SSA apply a bare Namespace (NO tracking-id: never prunable)
 //!    │
 //!    └─ for each step, in order
-//!          Apply   ──► SSA apply (force=false; a 409 may escalate to one forced retry, T08.4)
-//!          Replace ──► delete → wait 404 → SSA apply (T08.4)
-//!          Prune   ──► ownership-verified delete (T08.5)
+//!          Apply ──► SSA apply (force=false; a 409 may escalate to one forced retry)
+//!          Replace ──► delete → wait 404 → SSA apply
+//!          Prune ──► ownership-verified delete
 //!          Skip    ──► nothing (already synced / deferred / gated / retained)
 //!          FailConflict ──► terminal, actionable failure (never adopts a foreign object)
 //!
@@ -40,7 +54,7 @@
 //! against a not-yet-served kind answers `404 NoMatchesForKind`. Waiting inside the reconcile is
 //! bounded ([`DEFAULT_CRD_ESTABLISH_TIMEOUT`]); when the window closes the pass reports
 //! [`ExecutionReport::pending`] and the controller requeues on the short pending interval, so a
-//! slow `kind` cluster converges instead of failing (finding C3, trap T6).
+//! slow `kind` cluster converges instead of failing.
 //!
 //! # Cancel safety and idempotency
 //!
@@ -52,7 +66,7 @@
 //!
 //! A controller killed mid-pass therefore leaves a cluster the next pass can converge from, and
 //! [`ExecutionReport`] is the crash-safe input to `status.inventory`:
-//! `next_inventory = (prev \ pruned_ok) ∪ applied_ok` (finding C1).
+//! `next_inventory = (prev \ pruned_ok) ∪ applied_ok`.
 //!
 //! # Async hygiene
 //!
@@ -94,7 +108,7 @@ pub const ESTABLISHED_CONDITION: &str = "Established";
 /// The CRD condition type that means "the API server accepted the names and versions".
 ///
 /// `NamesAccepted=False` is the one CRD condition that is terminal: the definition is invalid, so
-/// waiting longer cannot help (finding H5).
+/// waiting longer cannot help.
 pub const NAMES_ACCEPTED_CONDITION: &str = "NamesAccepted";
 
 /// A resolved Kubernetes target: the discovered resource plus its scope.
@@ -133,7 +147,7 @@ pub async fn resolve_desired_target(
 /// Resolves a version-agnostic key, preferring the recorded version hint.
 ///
 /// Used for deletes and replacements, where only `status.inventory`/the manifest hint is
-/// available and identity must survive an API upgrade (finding C2). `Ok(None)` means the cluster
+/// available and identity must survive an API upgrade. `Ok(None)` means the cluster
 /// serves no resource for that group + kind — the object went with its CRD.
 ///
 /// # Errors
@@ -284,7 +298,7 @@ pub fn is_established(object: &DynamicObject) -> bool {
     })
 }
 
-/// Classifies a `CustomResourceDefinition` object (finding H5).
+/// Classifies a `CustomResourceDefinition` object.
 ///
 /// `NamesAccepted=False` is **terminal**: the API server rejected the names/versions, so polling
 /// cannot help. Everything else (no `status` yet, `Established=False`, `NamesAccepted=Unknown`) is
@@ -398,7 +412,7 @@ pub struct ExecutionReport {
     /// Keys the diff verified are already in place **and** owned by this `Application`.
     ///
     /// Recorded from the plan without a mutating call, so a wiped `status.inventory` is repaired
-    /// from live state instead of by re-applying everything (finding C1). [`Self::synced_keys`] is
+    /// from live state instead of by re-applying everything. [`Self::synced_keys`] is
     /// the accessor: the caller must not have to rebuild this from the plan itself.
     pub synced_ok: Inventory,
     /// Deletes this pass confirmed (`404`/`410` counts) — the `pruned_ok` half.
@@ -440,7 +454,7 @@ impl ExecutionReport {
     /// The desired keys the diff verified are already in place and owned by this `Application`.
     ///
     /// Part of `next_inventory = (prev \ pruned_ok) ∪ (applied_ok ∪ synced_keys)`: a plan that
-    /// only re-confirms live state still has to keep those entries tracked (finding C1).
+    /// only re-confirms live state still has to keep those entries tracked.
     #[must_use]
     pub fn synced_keys(&self) -> &Inventory {
         &self.synced_ok
@@ -491,11 +505,11 @@ pub struct SyncExecutor<'a> {
     crd_status: &'a dyn CrdStatusReader,
     owner: &'a TrackingOwner,
     policy: &'a ExecutionPolicy,
-    /// `T18.2`: where every confirmed write is recorded so the opt-in drift watcher can tell
+    /// Where every confirmed write is recorded so the opt-in drift watcher can tell
     /// FerrisCD's own echo apart from an out-of-band edit. `None` (the default, and the state of a
     /// deployment that did not pass `--enable-drift-watcher`) records nothing.
     echo: Option<Arc<crate::drift_watcher::SelfEchoCache>>,
-    /// `T18.2` (finding M-1): the destination cluster (`spec.destination.cluster`) every record is
+    /// The destination cluster (`spec.destination.cluster`) every record is
     /// keyed by, so a write in one cluster can never suppress an event from another. Empty when
     /// `echo` is `None`.
     echo_cluster: String,
@@ -535,7 +549,7 @@ impl<'a> SyncExecutor<'a> {
         }
     }
 
-    /// Records every confirmed write into `echo` so the opt-in drift watcher (`T18.2`) can suppress
+    /// Records every confirmed write into `echo` so the opt-in drift watcher can suppress
     /// the watch event FerrisCD's own apply/prune produces.
     ///
     /// Without this, a generation-less kind (`ConfigMap`, `Secret`) would enter the classic
@@ -543,7 +557,7 @@ impl<'a> SyncExecutor<'a> {
     ///
     /// `cluster` is the destination cluster the write goes to (`spec.destination.cluster`): it is
     /// part of the echo identity, so a record made against cluster A never suppresses an event from
-    /// cluster B (finding M-1).
+    /// cluster B.
     #[must_use]
     pub fn with_self_echo(
         mut self,
@@ -585,11 +599,11 @@ impl<'a> SyncExecutor<'a> {
     /// This and `ReplaceRecovery` are the **complete** set of desired-state deletes FerrisCD issues
     /// (`Applier::delete` has no other caller). A lifecycle-hook delete is the one exception and
     /// needs no marker: hooks are never stamped with `ferriscd.io/managed-by` /
-    /// `ferriscd.io/app-hash` (`T18.1`), so the label-scoped watch never sees them.
+    /// `ferriscd.io/app-hash`, so the label-scoped watch never sees them.
     ///
     /// `PruneResult::Pruned` covers a delete the API server answered with `404`/`410`
     /// (`AlreadyGone`) as well as `200`/`202`: FerrisCD did issue that delete, so a marker is
-    /// recorded for it too — the same rule `ReplaceRecovery` follows (finding N-5).
+    /// recorded for it too — the same rule `ReplaceRecovery` follows.
     fn record_prune_echo(&self, key: &ResourceKey) {
         if let Some(echo) = self.echo.as_ref() {
             echo.record_prune(&self.echo_cluster, key, std::time::Instant::now());
@@ -599,7 +613,7 @@ impl<'a> SyncExecutor<'a> {
     /// Executes `plan` against the cluster and reports what was confirmed.
     ///
     /// Never returns `Err`: a failure is reported in [`ExecutionReport::failed`] so the caller can
-    /// persist the confirmed inventory **and** the error (finding C1). Only the first failure is
+    /// persist the confirmed inventory **and** the error. Only the first failure is
     /// recorded — execution stops there, exactly like a half-applied sync must.
     pub async fn execute(
         &self,
@@ -613,7 +627,7 @@ impl<'a> SyncExecutor<'a> {
             .map(|resource| (&resource.key, resource))
             .collect();
 
-        // A `Synced` key is already live and ours: track it without an apply (finding C1).
+        // A `Synced` key is already live and ours: track it without an apply.
         for key in plan.synced_keys() {
             let version = by_key
                 .get(&key)
@@ -622,7 +636,7 @@ impl<'a> SyncExecutor<'a> {
             report.synced_ok.insert(key, InventoryEntry::new(version));
         }
 
-        // --- T08.3: the destination namespace, before anything else ---------------------
+        // ---: the destination namespace, before anything else ---------------------
         if let Some(namespace) = plan.pre_create_namespace() {
             let key = ResourceKey::new("", "Namespace", None, namespace);
             if let Err(error) = self.ensure_namespace(namespace, &mut report).await {
@@ -650,7 +664,7 @@ impl<'a> SyncExecutor<'a> {
                         //
                         // A custom resource whose kind a CRD in this bundle defines is *not* here:
                         // it is planned `Apply` at tier 11 and the CRD step above establishes the
-                        // definition and refreshes discovery before it (T08.3, trap T6).
+                        // definition and refreshes discovery before it.
                         report.pending.insert(key.clone());
                         continue;
                     }
@@ -676,7 +690,7 @@ impl<'a> SyncExecutor<'a> {
                         });
                     match self.pruner.prune(key, hint).await {
                         Ok(PruneResult::Pruned) => {
-                            // `T18.2`: the delete is ours, so the watcher must not treat its
+                            // The delete is ours, so the watcher must not treat its
                             // `Delete` event as drift.
                             self.record_prune_echo(key);
                             report.pruned_ok.push(key.clone());
@@ -804,7 +818,7 @@ impl<'a> SyncExecutor<'a> {
         match mode {
             ApplyMode::Replace => {
                 report.apply_calls += 1;
-                // `T18.2` (finding C1): `Replace=true` deletes before it re-applies, and that delete
+                // `Replace=true` deletes before it re-applies, and that delete
                 // is FerrisCD's own. The recovery records the prune marker the moment the API server
                 // accepts the delete (so the watcher does not mistake its `Delete` event for drift),
                 // and the returned object is the write the watcher will see echoed back.
@@ -837,7 +851,7 @@ impl<'a> SyncExecutor<'a> {
                     .await
                 {
                     Ok(applied) => {
-                        // `T18.2`: the applied object's `metadata.resourceVersion` (and
+                        // The applied object's `metadata.resourceVersion` (and
                         // `uid`/`generation`) is exactly what the watcher will see echoed back.
                         self.record_apply_echo(key, &applied);
                     }
@@ -890,7 +904,7 @@ impl<'a> SyncExecutor<'a> {
         }
         match self.await_established(&key.name).await? {
             CrdReadiness::Established => {
-                // Trap T6: the CRD is served now, but the cached discovery document is not:
+                // The CRD is served now, but the cached discovery document is not:
                 // without this refresh the custom resource would be resolved against a snapshot
                 // that predates the CRD.
                 self.discovery.invalidate_and_refresh().await?;
@@ -905,7 +919,7 @@ impl<'a> SyncExecutor<'a> {
                 );
                 Ok(StepOutcome::RequeuePending)
             }
-            // Finding H5: an invalid definition never establishes, so a requeue loop would hide a
+            // An invalid definition never establishes, so a requeue loop would hide a
             // permanent error behind a `PendingDependencies` condition forever.
             CrdReadiness::Rejected { message } => Err(ReconcileError::Invalid {
                 message: format!(
@@ -920,7 +934,7 @@ impl<'a> SyncExecutor<'a> {
 
     /// Polls the CRD for at most [`ExecutionPolicy::crd_timeout`].
     ///
-    /// Stops early on a terminal `NamesAccepted=False` (finding H5): only a genuinely pending
+    /// Stops early on a terminal `NamesAccepted=False`: only a genuinely pending
     /// definition is worth waiting for.
     async fn await_established(&self, name: &str) -> Result<CrdReadiness, ReconcileError> {
         let deadline = std::time::Instant::now() + self.policy.crd_timeout;
@@ -1043,7 +1057,7 @@ mod tests {
 
     const NAMESPACE: &str = "payments";
 
-    /// The destination cluster the executor fixtures record into (`T18.2` finding M-1: the echo
+    /// The destination cluster the executor fixtures record into (the echo
     /// key is `(cluster, ResourceKey)`; the cross-cluster cases live in `sync.rs`/`drift_watcher.rs`).
     const CLUSTER: &str = "in-cluster";
 
@@ -1559,7 +1573,7 @@ mod tests {
         assert!(fixture.pruner.pruned.lock().unwrap().is_empty());
     }
 
-    /// `T18.2` **echo recording:** every confirmed apply records the metadata the API server
+    /// **echo recording:** every confirmed apply records the metadata the API server
     /// returned (`uid`, `generation`, `resourceVersion`), and every confirmed prune records its
     /// marker — that is what lets the opt-in drift watcher drop its own echo instead of entering the
     /// apply → watch → apply loop on a generation-less `ConfigMap`/`Secret`.
@@ -1648,7 +1662,7 @@ mod tests {
             None,
             "an out-of-band write must still trigger"
         );
-        // **Finding C1 (inverted):** an apply is not a prune. A `Delete` event repeats the object's
+        // An apply is not a prune. A `Delete` event repeats the object's
         // last written resource version, so a delete of the object we just wrote is *not*
         // recognisably ours — suppressing it would hide an out-of-band `kubectl delete` forever.
         assert_eq!(
@@ -1774,7 +1788,7 @@ mod tests {
         );
     }
 
-    /// **Finding M-1 (wiring):** the executor keys every record by the destination cluster it was
+    /// The executor keys every record by the destination cluster it was
     /// wired with, so a write it made in cluster A never suppresses an event from cluster B.
     ///
     /// The wiring seam is `with_self_echo(echo, cluster)` → `SyncExecutor::echo_cluster` →
@@ -1932,10 +1946,10 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // CRD establishment + discovery refresh (trap T6 / finding C3)
+    // CRD establishment + discovery refresh
     // ------------------------------------------------------------------
 
-    /// **Verification (trap T6):** after a CRD applies, it is polled for `Established` and
+    /// **Verification:** after a CRD applies, it is polled for `Established` and
     /// discovery is refreshed *before* the custom resource is resolved and applied.
     #[tokio::test]
     async fn a_crd_triggers_an_established_wait_and_a_discovery_refresh_before_its_cr() {
@@ -1973,7 +1987,7 @@ mod tests {
         );
         assert!(
             fixture.cache.generation() > fetches_before,
-            "an applied CRD must force a discovery refresh (trap T6)"
+            "an applied CRD must force a discovery refresh"
         );
         assert_eq!(report.discovery_refreshes, 1);
         assert!(
@@ -1988,7 +2002,7 @@ mod tests {
         )));
     }
 
-    /// **Trap guard (finding C3):** an unestablished CRD requeues; the dependent custom resource
+    /// An unestablished CRD requeues; the dependent custom resource
     /// is never applied against a kind the API server does not serve.
     #[tokio::test]
     async fn an_unestablished_crd_requeues_instead_of_failing() {
@@ -2054,7 +2068,7 @@ mod tests {
         );
     }
 
-    /// **Trap guard (finding H5):** a CRD the API server rejects is terminal and actionable.
+    /// A CRD the API server rejects is terminal and actionable.
     #[test]
     fn crd_readiness_classifies_rejection_terminal_and_pending() {
         let rejected: DynamicObject = serde_json::from_value(json!({
@@ -2097,7 +2111,7 @@ mod tests {
         assert_eq!(crd_readiness(&established), CrdReadiness::Established);
     }
 
-    /// **Trap guard (finding H5):** waiting on a rejected definition fails the pass instead of
+    /// Waiting on a rejected definition fails the pass instead of
     /// requeueing forever, and the custom resource behind it is never applied.
     #[tokio::test]
     async fn a_rejected_crd_fails_the_pass_actionably() {
@@ -2221,7 +2235,7 @@ mod tests {
     // Deferred plan steps (always one extra pass)
     // ------------------------------------------------------------------
 
-    /// **Verification (T08.3):** a `Skip(Deferred)` step is never resolved in-pass — not even when
+    /// **Verification:** a `Skip(Deferred)` step is never resolved in-pass — not even when
     /// the pass itself applied a CRD and refreshed discovery right before it. It is always reported
     /// pending, so the documented cost of a deferral is exactly one extra pass, unconditionally.
     #[tokio::test]
@@ -2345,7 +2359,7 @@ mod tests {
     // The inventory halves
     // ------------------------------------------------------------------
 
-    /// **Finding C1:** the keys the plan reports as `AlreadySynced` are exposed by the report, so
+    /// The keys the plan reports as `AlreadySynced` are exposed by the report, so
     /// the caller records them without a second pass over the plan.
     #[tokio::test]
     async fn synced_keys_are_reported_without_an_apply() {
@@ -2473,7 +2487,7 @@ mod tests {
     }
 
     // ------------------------------------------------------------------
-    // Recovery (T08.4 hooks)
+    // Recovery (hooks)
     // ------------------------------------------------------------------
 
     /// A `409` whose managers are all opted in is retried once with `force: true`.
@@ -2529,7 +2543,7 @@ mod tests {
         assert!(report.applied_ok.contains_key(&desired[0].key));
     }
 
-    /// **Trap guard (T5):** an unlisted manager is never forced, and the failure names it.
+    /// An unlisted manager is never forced, and the failure names it.
     #[tokio::test]
     async fn an_unlisted_manager_fails_without_forcing() {
         let target = key("apps", "Deployment", Some(NAMESPACE), "api");
@@ -2623,7 +2637,7 @@ mod tests {
         );
         assert!(
             report.applied_ok.is_empty(),
-            "a failed apply must never be tracked as applied (finding C1)"
+            "a failed apply must never be tracked as applied"
         );
     }
 
@@ -2668,7 +2682,7 @@ mod tests {
         assert!(report.applied_ok.contains_key(&desired[0].key));
     }
 
-    /// **`T18.2` finding C1 (the `Replace=` path):** the executor wires the self-echo cache into the
+    /// **(the `Replace=` path):** the executor wires the self-echo cache into the
     /// replacement, so the delete a `Replace=true` issues is recorded as FerrisCD's own.
     ///
     /// The apply is made to fail on purpose: the recovery records the marker right after the delete,
@@ -2814,7 +2828,7 @@ mod tests {
         assert!(report.pruned_ok.is_empty());
     }
 
-    /// **Finding C1:** a failure stops execution but keeps everything already confirmed.
+    /// A failure stops execution but keeps everything already confirmed.
     #[tokio::test]
     async fn a_failure_stops_execution_and_keeps_the_confirmed_applies() {
         // Plan order is tier order: ConfigMap (6) -> Service (8) -> Deployment (9). Failing the
@@ -2854,7 +2868,7 @@ mod tests {
         );
         assert!(
             report.applied_ok.contains_key(&desired[0].key),
-            "the ConfigMap applied before the failure must stay confirmed (finding C1)"
+            "the ConfigMap applied before the failure must stay confirmed"
         );
         assert!(
             !report.applied_ok.contains_key(&desired[1].key),

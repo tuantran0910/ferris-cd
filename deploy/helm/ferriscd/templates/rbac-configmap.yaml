@@ -1,5 +1,5 @@
 {{- if .Values.rbacPolicy.create }}
-# Project-scoped REST API RBAC ConfigMap (`T14.4`).
+# Project-scoped REST API RBAC ConfigMap.
 # The ConfigMap name (`ferriscd-rbac-cm`) and key (`policy.yaml`) are read at startup by
 # `ferriscd server`. Default-deny: an empty `rules: []` refuses every authenticated caller.
 apiVersion: v1

@@ -1,5 +1,20 @@
 #!/usr/bin/env bash
-# FerrisCD Phase 15 (T15.3) — 50-Application / 500-Resource Scale & Memory Soak Harness.
+
+# Copyright 2026 FerrisCD Contributors
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# FerrisCD 50-Application / 500-Resource Scale & Memory Soak Harness.
 #
 # Modes:
 #   --dry-run    Offline manifest generation & validation (zero cluster calls).
@@ -337,7 +352,7 @@ metadata:
     app.kubernetes.io/part-of: ferriscd-scale-benchmark
     ${BENCHMARK_LABEL_KEY}: ${BENCHMARK_LABEL_VAL}
 spec:
-  description: "Dedicated FerrisCD v1.0 scale & soak benchmark project (T15.3)"
+  description: "Dedicated FerrisCD scale & soak benchmark project"
   sourceRepos:
     - "${repo_url}"
   sourceNamespaces:
@@ -1687,7 +1702,7 @@ main() {
   esac
 }
 
-# `T20.5`: the 250-app / 3-shard harness (`benchmarks/scale_250_sharded.sh`) **sources** this file to
+# The 250-app / 3-shard harness (`benchmarks/scale_250_sharded.sh`) **sources** this file to
 # reuse the `kind` safety guard, the manifest generator/validator, the Prometheus histogram-quantile
 # math and the RSS/FD flatness evaluator instead of forking them. Sourcing must therefore define the
 # helpers without running the CLI: this guard is the only change the sharded harness needed here, and

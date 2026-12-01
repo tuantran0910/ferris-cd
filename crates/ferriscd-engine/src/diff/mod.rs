@@ -1,18 +1,32 @@
-//! Phase 07 diff engine: SSA dry-run comparison, `ignoreDifferences`, `Secret` redaction, and
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Diff engine: SSA dry-run comparison, `ignoreDifferences`, `Secret` redaction, and
 //! the sync decision gate.
 //!
 //! The engine owns every *pure* part of drift detection; the controller owns the single
 //! impure part (issuing `Patch::Apply` with `dryRun=All`):
 //!
 //! ```text
-//! controller (T07.1)                       engine (T07.1-T07.4)
+//! controller engine
 //! ------------------                       --------------------
 //! LiveStateMap  --classify-->              DiffStatus::Missing / OwnershipConflict
 //! Api::patch(dry_run) --predicted-->  +--> compare.rs  (canonicalize, ignore, diff)
 //!             409 Conflict --causes-->  +--> FieldConflict
-//!                                          redact.rs   (Secret values, trap T4)
+//!                                          redact.rs (Secret values)
 //!                                          types.rs    (ResourceDiff, DiffSummary)
-//!                                          decision.rs (should_sync, finding H7)
+//!                                          decision.rs (should_sync)
 //! ```
 //!
 //! Everything here is deterministic and I/O-free (no `gix`, no `kube` client, no disk), and
@@ -31,10 +45,10 @@
 //!   can only be assembled by that constructor (its parts are crate-private), so no diff preview,
 //!   log line, or API response can carry a raw secret value.
 //! * **The whole document is compared.** `metadata.labels`/annotations are drift; only the
-//!   documented volatile fields and `.status` are stripped (finding C1).
+//!   documented volatile fields and `.status` are stripped.
 //! * **Bounded.** At most [`MAX_FIELD_CHANGES`] field changes per resource, and a
 //!   [`DiffSummary`] is counts only, so a pathological bundle can never bloat
-//!   `Application.status` (trap T9).
+//!   `Application.status`.
 
 pub mod compare;
 pub mod decision;

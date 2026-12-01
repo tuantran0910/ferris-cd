@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   Boxes,
   Command as CommandIcon,
@@ -55,7 +69,7 @@ function searchFor(params: Record<string, string>): string {
 }
 
 /**
- * Registers the global `Cmd+K` / `Ctrl+K` shortcut (`T17.3`).
+ * Registers the global `Cmd+K` / `Ctrl+K` shortcut.
  *
  * The listener is on `document` rather than on a container so the palette is reachable from every
  * page — including while the operator is scrolled to the bottom of a long diff — and it
@@ -90,7 +104,7 @@ export function useCommandPaletteShortcut(onToggle: () => void) {
 }
 
 /**
- * Accessible command palette (`Cmd+K` / `Ctrl+K`, `T17.3`).
+ * Accessible command palette (`Cmd+K` / `Ctrl+K`).
  *
  * # Why a palette
  *
@@ -385,7 +399,7 @@ function buildGroups({
       icon: <Boxes className="h-3.5 w-3.5" />,
       to: { pathname: "/" },
     },
-    // `T20.5`: the fleet-wide rollup, reachable without hunting for the nav item.
+    // The fleet-wide rollup, reachable without hunting for the nav item.
     {
       id: "view-overview",
       label: "Fleet overview",

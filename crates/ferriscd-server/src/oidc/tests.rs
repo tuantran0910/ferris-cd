@@ -1,4 +1,18 @@
-//! Tests for `T19.1`: OIDC/JWKS verification, the JWKS cache, the composite authenticator, and the
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Tests for OIDC/JWKS verification, the JWKS cache, the composite authenticator, and the
 //! `GET /api/v1/auth/config` route.
 //!
 //! Everything here is hermetic: the keys are generated in-process (`ring`), the JWKS is a table
@@ -385,10 +399,10 @@ async fn rejection_of(auth: &OidcTokenAuthenticator, token: &str) -> Option<Reje
 }
 
 // ---------------------------------------------------------------------------
-// Configuration (the trap guards: startup refuses, not the request)
+// Configuration (fail-fast invariants: startup refuses invalid config before serving requests)
 // ---------------------------------------------------------------------------
 
-/// **Trap guard:** an empty username/groups prefix, a plain-`http` issuer without the local-dev flag,
+/// An empty username/groups prefix, a plain-`http` issuer without the local-dev flag,
 /// an over-large clock skew and an empty scope list are all *startup* failures — a deployment cannot
 /// boot into a configuration that would let an IdP claim impersonate a Kubernetes identity.
 #[test]
@@ -495,7 +509,7 @@ fn an_unusable_configuration_is_refused_at_startup() {
     );
 }
 
-/// **Trap guard:** the authenticator re-validates, so an embedder cannot bypass the startup checks by
+/// The authenticator re-validates, so an embedder cannot bypass the startup checks by
 /// constructing the type directly.
 #[test]
 fn the_authenticator_refuses_an_invalid_configuration() {
@@ -518,7 +532,7 @@ fn the_authenticator_refuses_an_invalid_configuration() {
     );
 }
 
-/// **`T19.1` finding `N5`:** the trap guard ("at most one outbound JWKS fetch per 60 s") lives in the
+/// **Rate-limit invariant:** "at most one outbound JWKS fetch per 60 s" lives in the
 /// cache, so the cache itself refuses a zero interval. `OidcConfig::validate` already rejects one at
 /// startup, but the constructor is public and an embedder that never calls `validate` would otherwise
 /// be able to disable the guard — the very thing that keeps a burst of 100 tokens with 100 random
@@ -630,7 +644,7 @@ rules:
             "{}: and nothing else",
             key.algorithm.as_str()
         );
-        // The audit actor is attributed as `oidc:<sub>` (`T17.2` dependency).
+        // The audit actor is attributed as `oidc:<sub>` (dependency).
         let actor = crate::audit::actor_from_identity(&credential.identity, None);
         assert_eq!(actor.username.as_deref(), Some("oidc:alice-123"));
         assert_eq!(actor.groups, credential.identity.groups);
@@ -881,7 +895,7 @@ async fn a_missing_subject_or_an_unknown_critical_header_is_refused() {
 // The JWKS cache: rotation, the 60 s rate limit, and a broken IdP
 // ---------------------------------------------------------------------------
 
-/// **Verification bullet 3 (the trap guard):** 100 requests carrying an unknown `kid` trigger **at most
+/// **Verification bullet 3:** 100 requests carrying an unknown `kid` trigger **at most
 /// one** JWKS fetch inside the 60 s window, and a rotated key becomes usable as soon as the window
 /// allows exactly one more fetch.
 #[tokio::test(start_paused = true)]
@@ -945,7 +959,7 @@ async fn an_unknown_kid_refetches_at_most_once_per_minute() {
 /// A broken IdP fails **closed** (the token is refused, never silently accepted) and the failure is
 /// still rate limited, so a hanging IdP is polled at the same bounded rate as a healthy one.
 ///
-/// `T19.1` finding `M2`: the seam reports that as an `Err` (a backend failure), not as `Ok(None)` (a
+/// The seam reports that as an `Err` (a backend failure), not as `Ok(None)` (a
 /// rejected credential), so an outage is distinguishable from an attacker's token.
 #[tokio::test(start_paused = true)]
 async fn a_broken_key_source_refuses_tokens_and_is_retried_at_the_bounded_rate() {
@@ -1018,12 +1032,12 @@ async fn a_cancelled_refresh_does_not_wedge_the_cache() {
     assert_eq!(source.fetches(), 2);
 }
 
-/// **`T19.1` finding `M1` (single-flight):** callers that arrive while a refresh is already in
+/// **(single-flight):** callers that arrive while a refresh is already in
 /// flight wait for **that** refresh — one outbound fetch, one answer for everybody — instead of
 /// being told "rate limited" and refusing a token that is perfectly valid.
 ///
 /// Without the flight, seven of these eight callers would receive `RefreshRateLimited` and turn into
-/// `UnknownKeyId` → `401`: the `T19.1` trap guard ("at most one fetch per 60 s") would have been
+/// `UnknownKeyId` → `401`: the rate-limit invariant ("at most one fetch per 60 s") would have been
 /// satisfied by breaking authentication for everyone but the leader.
 #[tokio::test]
 async fn concurrent_callers_await_one_in_flight_refresh() {
@@ -1104,7 +1118,7 @@ async fn concurrent_callers_share_one_failed_refresh() {
     }
 }
 
-/// **`T19.1` finding `M2`:** an IdP outage and an attacker's token are *different answers*.
+/// An IdP outage and an attacker's token are *different answers*.
 ///
 /// A token this server judged and refused is `Ok(None)` — the ordinary `401`, which tells an
 /// attacker nothing and is exactly what a forged signature earns. A key set that could not be
@@ -1157,7 +1171,7 @@ async fn an_idp_outage_is_a_backend_error_while_a_forged_token_is_a_refusal() {
 // Claim screening (`M3`)
 // ---------------------------------------------------------------------------
 
-/// **`T19.1` finding `M3`:** a `sub` or a group carrying a control character is refused, exactly
+/// A `sub` or a group carrying a control character is refused, exactly
 /// like a bearer token is (`BearerToken::parse`).
 ///
 /// The identity these claims produce is rendered into log lines, `Application.status` messages and
@@ -1221,7 +1235,7 @@ async fn a_claim_carrying_a_control_character_is_refused() {
         Some(Rejection::MalformedClaims)
     );
 
-    // Finding `N1`: the single-string shape enforces the **same length budget** as the array shape.
+    // The single-string shape enforces the **same length budget** as the array shape.
     // The boundary length is an ordinary group; one character more is filtered to "no groups" (like
     // an over-long array element) rather than truncated into a group that silently lost its tail.
     let at_limit = "g".repeat(MAX_GROUP_CHARS);
@@ -1261,10 +1275,10 @@ async fn a_claim_carrying_a_control_character_is_refused() {
     );
 }
 
-/// **`T19.1` findings `N1a`/`N1b`:** the two group budgets are enforced on the claim and the
+/// The two group budgets are enforced on the claim and the
 /// result is bounded — never silently larger, and never silently smaller than the claim allows.
 ///
-/// An over-long group is dropped (findings `N1`, `N1a`; the drop is counted in a debug log) while
+/// An over-long group is dropped (the drop is counted in a debug log) while
 /// its ordinary siblings survive, and a claim carrying more groups than [`MAX_CLAIMED_GROUPS`] is
 /// truncated to exactly that many. Both bounds are asserted here because both are what an
 /// authorization decision is made against: a token cannot widen its own reach by padding its group
@@ -1356,7 +1370,7 @@ impl TokenAuthenticator for FakeTokenReview {
     }
 }
 
-/// **Verification bullet 5 and the `T19.1` risk note:** the composite accepts both a valid OIDC JWT and
+/// **Verification bullet 5 and the risk note:** the composite accepts both a valid OIDC JWT and
 /// a valid `TokenReview` token, consults OIDC first, and **never** forwards a token that claims to be
 /// ours to the API server — so malformed OIDC tokens cannot be turned into etcd writes.
 #[tokio::test]
@@ -1453,7 +1467,7 @@ async fn the_composite_preserves_the_credential_ttl() {
 // The JWKS document and the discovery document
 // ---------------------------------------------------------------------------
 
-/// **Trap guard (key material):** symmetric keys, encryption keys, keys pinned to an algorithm this
+/// Symmetric keys, encryption keys, keys pinned to an algorithm this
 /// server refuses and malformed coordinates never enter the key set — a document with nothing usable
 /// is an error, not an empty cache that rejects everybody silently.
 #[test]
@@ -1500,7 +1514,7 @@ fn the_key_set_is_filtered_to_usable_asymmetric_signing_keys() {
     ));
 }
 
-/// **Finding (nit):** the key budget is spent on **usable** keys, not on raw document entries.
+/// The key budget is spent on **usable** keys, not on raw document entries.
 ///
 /// A JWKS legitimately carries encryption keys and symmetric secrets, and an IdP is free to publish
 /// them first. Taking the first `MAX_JWKS_KEYS` entries verbatim would let a document with 64
@@ -1546,7 +1560,7 @@ fn the_key_budget_counts_usable_keys_not_raw_entries() {
     );
 }
 
-/// **Trap guard (discovery):** the document must describe *our* issuer, and `jwks_uri` must be HTTPS,
+/// The document must describe *our* issuer, and `jwks_uri` must be HTTPS,
 /// credential-free and fragment-free — otherwise a hostile (or compromised) discovery document would
 /// redirect key fetching to an attacker's host.
 #[test]
@@ -1819,7 +1833,7 @@ async fn a_valid_oidc_token_reaches_the_handler_and_every_rejection_is_a_401() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["items"], json!([]), "{body}");
 
-    // `T19.1` verification bullet 2: every bad token is a `401` with the standard challenge, and the
+    // Every bad token returns `401` with the standard challenge, and the
     // refusal never carries the credential.
     let mut expired = claims();
     expired["exp"] = json!(NOW - 3600);
@@ -1892,7 +1906,10 @@ async fn the_auth_config_endpoint_is_public_and_carries_no_secret() {
     assert_eq!(body["issuer"], ISSUER);
     assert_eq!(body["clientId"], CLIENT_ID);
     assert_eq!(body["scopes"], json!(["openid", "profile", "email"]));
-    assert_eq!(body["bffEnabled"], false, "the BFF flow lands in T19.2");
+    assert_eq!(
+        body["bffEnabled"], false,
+        "BFF flow is disabled when no client secret is configured"
+    );
 
     // A bogus token changes nothing: the endpoint is not behind the auth layer.
     let (status, same) = get(
@@ -1911,7 +1928,7 @@ async fn the_auth_config_endpoint_is_public_and_carries_no_secret() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["authMode"], "token-review");
     assert_eq!(body["bffEnabled"], false);
-    // Finding `N4`: the contract says `issuer`/`clientId` are **absent** when OIDC is off (never
+    // The contract says `issuer`/`clientId` are **absent** when OIDC is off (never
     // `null`, which is what the published schema used to promise) while `scopes` is **always**
     // present — required in the schema, and published as `[]` rather than omitted here.
     assert!(
@@ -1937,7 +1954,7 @@ async fn the_auth_config_endpoint_is_public_and_carries_no_secret() {
     }
 }
 
-/// **`T19.1` finding `N4a`:** an OIDC policy and the public OIDC facts are one decision, so a
+/// An OIDC policy and the public OIDC facts are one decision, so a
 /// half-built `AppState` is detectable instead of publishing a sign-in mode that cannot work.
 ///
 /// The binary refuses to start without `--oidc-issuer`/`--oidc-client-id`, so only a library

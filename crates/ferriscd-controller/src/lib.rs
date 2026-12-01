@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 //! FerrisCD Kubernetes controller runtime: reconciliation loop, watch predicates,
 //! dynamic discovery cache, finalizer lifecycle, and graceful shutdown.
 
@@ -184,14 +198,14 @@ pub use waves::{BundleWaves, merge_hook_records, step_health};
 /// Environment variable selecting the log format (`json` or `pretty`).
 pub const LOG_FORMAT_ENV: &str = "FERRISCD_LOG_FORMAT";
 
-/// Environment variable enabling the opt-in drift watcher and its ownership labels (`T18.1`).
+/// Environment variable enabling the opt-in drift watcher and its ownership labels.
 ///
 /// The `--enable-drift-watcher` flag defaults to it, so a Deployment can opt in without changing
 /// argv (a flag is world-readable in `ps`, an environment variable is at least scoped to the pod
 /// spec). Default `false`: nothing about the `v1.0` apply body changes until an operator opts in.
 pub const DRIFT_WATCHER_ENV: &str = "FERRISCD_ENABLE_DRIFT_WATCHER";
 
-/// Environment variable enabling the opt-in `ApplicationSet` controller (`T19.3`).
+/// Environment variable enabling the opt-in `ApplicationSet` controller.
 ///
 /// Default `false`: without it no `ApplicationSet` is read, generated from, or written back, so an
 /// upgrade never starts creating `Application`s an operator did not ask for. The env fallback
@@ -207,7 +221,7 @@ pub fn controller_name() -> &'static str {
 /// Runtime options for [`run_with`].
 ///
 /// `Debug` is implemented manually so `audit_webhook_url` never prints embedded credentials or
-/// query-string tokens into logs or panic messages (`T17.2`).
+/// query-string tokens into logs or panic messages.
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct RunOptions {
     /// Namespace whose `Application` objects this controller owns.
@@ -215,7 +229,7 @@ pub struct RunOptions {
     /// `None` falls back to `FERRISCD_NAMESPACE`, then `ferriscd-system`.
     pub namespace: Option<String>,
 
-    /// Namespaces allowed to host `Application` objects (`T12.2`).
+    /// Namespaces allowed to host `Application` objects.
     ///
     /// `None` falls back to `FERRISCD_APPLICATION_NAMESPACES`, then to the control-plane
     /// namespace only (the safe default). Accepts a comma-separated list or `*` for every
@@ -244,14 +258,14 @@ pub struct RunOptions {
     /// `emptyDir` mounted by the Deployment.
     pub work_root: Option<std::path::PathBuf>,
 
-    /// Accept `insecureSkipTLSVerify` / plaintext `http://` cluster registrations (`T13.1`).
+    /// Accept `insecureSkipTLSVerify` / plaintext `http://` cluster registrations.
     ///
     /// Off by default: a remote cluster's manifests and credentials would otherwise cross an
     /// unverified connection, where anything on the path can read and rewrite them.
     pub allow_insecure_clusters: bool,
 
     /// Extra hosts (as `host` or `host:port`) allowed to act as an OCI registry's **token service**
-    /// (`T18.4`, finding M5).
+    /// .
     ///
     /// Empty by default, which means "the registry's own authority only". A `401` challenge names
     /// the token endpoint (`WWW-Authenticate: Bearer realm=…`), and answering it is the one place a
@@ -261,31 +275,31 @@ pub struct RunOptions {
     /// with an external token service) has to be named by the operator.
     pub oci_token_service_hosts: Vec<String>,
 
-    /// Stamp the `ferriscd.io/managed-by` / `ferriscd.io/app-hash` ownership labels (`T18.1`).
+    /// Stamp the `ferriscd.io/managed-by` / `ferriscd.io/app-hash` ownership labels.
     ///
     /// Off by default. Enabling it (`--enable-drift-watcher`, `FERRISCD_ENABLE_DRIFT_WATCHER`) is
     /// what makes every managed resource selectable by a Kubernetes **watch label selector**, which
-    /// the opt-in `DriftWatcher` (`T18.2`) needs in order to watch metadata only. The label pair is
+    /// the opt-in `DriftWatcher` needs in order to watch metadata only. The label pair is
     /// additive and idempotent: turning the flag off removes nothing from the desired body, and the
     /// next sync's Server-Side Apply converges the two labels away (they are fields FerrisCD owns),
     /// so toggling the flag costs exactly one no-op diff per resource — never a drift loop.
     pub enable_drift_watcher: bool,
 
-    /// Restrict the drift watcher to these kinds (`--drift-watcher-kinds`, `T18.2`).
+    /// Restrict the drift watcher to these kinds (`--drift-watcher-kinds`).
     ///
     /// A comma-separated list of `Kind` or `group/Kind`; `None` (the default) watches every kind the
     /// fleet reports in `status.inventory`. Only meaningful with [`Self::enable_drift_watcher`]: an
     /// allow-list without the watcher is ignored (and warned about), never an error.
     pub drift_watcher_kinds: Option<String>,
 
-    /// Run `coordination.k8s.io/v1` `Lease` leader election (`T13.2`).
+    /// Run `coordination.k8s.io/v1` `Lease` leader election.
     ///
     /// `None` (the default) keeps the pre-Phase-13 single-replica behaviour: exactly one controller
     /// replica may run. Setting it makes this replica an active/standby candidate, which is what
     /// allows `replicas: 2` without two reconcilers fighting over the same objects.
     pub leader_election: Option<LeaderElectionOptions>,
 
-    /// Run the opt-in `ApplicationSet` controller (`T19.3`).
+    /// Run the opt-in `ApplicationSet` controller.
     ///
     /// Off by default. When enabled, the controller watches `ApplicationSet` objects in the
     /// control-plane namespace, evaluates their generator (list / Git / clusters / matrix), and
@@ -295,15 +309,15 @@ pub struct RunOptions {
     /// explicitly `false`.
     pub enable_applicationsets: bool,
 
-    /// Deterministic `Application` sharding (`T13.3`).
+    /// Deterministic `Application` sharding.
     ///
     /// Both halves unset (the default) means "no sharding": this replica reconciles every
-    /// `Application` in its watched namespaces, exactly as before Phase 13. When both are set the
+    /// `Application` in its watched namespaces when single-replica. When both are set the
     /// replica reconciles only its shard, and it **must** also enable leader election — see
     /// [`RunOptions::shard_config`].
     pub shard: ShardOptions,
 
-    /// Address the dedicated internal `/metrics` listener binds to (`T15.1`).
+    /// Address the dedicated internal `/metrics` listener binds to.
     ///
     /// `None` (the library default, and what the hermetic and live tests use) opens **no socket**,
     /// so nothing can be scraped. The registry itself is still built and still records (the
@@ -315,13 +329,13 @@ pub struct RunOptions {
     /// is never the API/webhook port.
     pub metrics_addr: Option<String>,
 
-    /// Optional append-only JSONL audit log file path (`--audit-log-path`, `T17.2`).
+    /// Optional append-only JSONL audit log file path (`--audit-log-path`).
     pub audit_log_path: Option<std::path::PathBuf>,
 
-    /// Optional async batched HTTPS audit webhook URL (`--audit-webhook-url`, `T17.2`).
+    /// Optional async batched HTTPS audit webhook URL (`--audit-webhook-url`).
     pub audit_webhook_url: Option<String>,
 
-    /// Opt-in event-driven notifications (`--enable-notifications`, `T19.4`).
+    /// Opt-in event-driven notifications (`--enable-notifications`).
     ///
     /// Off by default: with it off, nothing in the process opens a socket to a notification
     /// destination and the `/status` writer chain is exactly the pre-Phase-19 one.
@@ -355,7 +369,7 @@ impl std::fmt::Debug for RunOptions {
     }
 }
 
-/// The `T19.4` knobs [`RunOptions::notifications`] carries.
+/// The knobs [`RunOptions::notifications`] carries.
 ///
 /// `Debug` is derived: neither field is a credential (the destinations live in `Secret`s that this
 /// struct never sees).
@@ -375,7 +389,7 @@ pub struct NotificationOptions {
     /// (`--notifications-allowed-namespaces team-a,team-b`).
     ///
     /// `None` (the default) keeps the historical behaviour: any namespace may subscribe through its
-    /// annotations. An explicit list is the tenancy boundary (finding **R1-M6**): a tenant outside it
+    /// annotations. An explicit list is the tenancy boundary: a tenant outside it
     /// cannot page another team's channel in the control-plane namespace, nor spend the controller's
     /// delivery budget and rate-limit tokens.
     pub allowed_namespaces: Option<String>,
@@ -413,7 +427,7 @@ impl NotificationOptions {
         notifications::parse_allowed_namespaces(self.allowed_namespaces.as_deref())
     }
 
-    /// The startup warning this configuration deserves, if any (finding **P19-M2**).
+    /// The startup warning this configuration deserves, if any.
     ///
     /// Notifications are on, no tenant allowlist was given, and the controller watches
     /// `Application`s beyond the control-plane namespace: every one of those tenants may page any
@@ -455,7 +469,7 @@ impl NotificationOptions {
     }
 }
 
-/// The `T13.2` knobs [`RunOptions::leader_election`] carries.
+/// The knobs [`RunOptions::leader_election`] carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeaderElectionOptions {
     /// `Lease` name (`ferriscd-controller-leader` by default).
@@ -468,7 +482,7 @@ pub struct LeaderElectionOptions {
     pub identity: Option<String>,
 }
 
-/// The validated `T13.2`/`T13.3` startup plan for this replica.
+/// The validated / startup plan for this replica.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HaPlan {
     /// The leader-election configuration, or `None` when election is disabled.
@@ -487,7 +501,7 @@ pub enum RunConfigError {
     #[error(transparent)]
     LeaderElection(#[from] LeaderElectionConfigError),
 
-    /// The sharding flags are unusable, or contradict the election mode (`T13.3`).
+    /// The sharding flags are unusable, or contradict the election mode.
     #[error(transparent)]
     Sharding(#[from] ShardingConfigError),
 }
@@ -495,7 +509,7 @@ pub enum RunConfigError {
 impl RunOptions {
     /// Validates and resolves leader election **and** sharding together.
     ///
-    /// They are resolved in one place because they constrain each other (`T13.3`): sharding requires
+    /// They are resolved in one place because they constrain each other: sharding requires
     /// election and *derives* the `Lease` name, so a plan that owns one without the other must be
     /// impossible to construct.
     ///
@@ -544,7 +558,7 @@ impl RunOptions {
         })
     }
 
-    /// Resolves this replica's shard (`T13.3`), or `None` when sharding is off.
+    /// Resolves this replica's shard, or `None` when sharding is off.
     ///
     /// Also refuses the two combinations that cannot be deployed safely:
     ///
@@ -617,16 +631,16 @@ pub async fn run_with(options: RunOptions) -> anyhow::Result<()> {
     let plane = prepare(options).await?;
     let audit = plane.audit_sink_handles();
     let result = plane.run().await;
-    // `T17.2`: the standalone controller has no API drain to wait for; close the external audit
+    // The standalone controller has no API drain to wait for; close the external audit
     // sinks only once the reconcile loop has stopped.
     audit.flush().await;
     result
 }
 
 /// Everything one `ferriscd` process builds **once**, shared by the controller loop and the
-/// in-process API server (`T14.1`, ADR-002).
+/// in-process API server (ADR-002).
 ///
-/// This is the answer to finding C9: `GET .../diff` renders, diffs and reads live state through
+/// Ensures `GET .../diff` renders, diffs, and reads live state through
 /// the *same* [`crate::sync::InventorySyncPipeline`] — and therefore the
 /// same `RepoCache`, renderer cache, `ClusterManager`, `DiscoveryCache` and `DryRunEvaluator` — that
 /// the next reconcile will use. Nothing is duplicated and nothing is persisted: a preview is
@@ -643,7 +657,7 @@ pub struct ControlPlane {
     pipeline: Arc<dyn SyncPipeline>,
     clusters: Arc<ClusterManager>,
     leader_election: Option<LeaderElectionConfig>,
-    /// `T15.1`: the process's metric registry (shared with the pipeline and the `/status` writer).
+    /// The process's metric registry (shared with the pipeline and the `/status` writer).
     metrics: metrics::Metrics,
     /// The already-bound metrics listener (`None` when `RunOptions::metrics_addr` is unset).
     ///
@@ -652,23 +666,23 @@ pub struct ControlPlane {
     metrics_listener: Option<tokio::net::TcpListener>,
     /// The address the metrics listener actually bound (`:0` resolves to the real port).
     metrics_addr: Option<std::net::SocketAddr>,
-    /// `T15.2`: owns the optional OpenTelemetry `SdkTracerProvider` so spans flush on shutdown.
+    /// Owns the optional OpenTelemetry `SdkTracerProvider` so spans flush on shutdown.
     telemetry: telemetry::TelemetryGuard,
-    /// `T17.1`: lock-free startup readiness barrier shared with `/readyz`.
+    /// Lock-free startup readiness barrier shared with `/readyz`.
     readiness: ControlPlaneReadiness,
-    /// `T19.3`: the opt-in `ApplicationSet` controller (`--enable-applicationsets`).
+    /// The opt-in `ApplicationSet` controller (`--enable-applicationsets`).
     ///
     /// `None` (the default) means no `ApplicationSet` object is watched or generated from.
     applicationsets: Option<Arc<applicationset_controller::ApplicationSetController>>,
-    /// `T17.2`: external audit sinks whose queued records are flushed on shutdown.
+    /// External audit sinks whose queued records are flushed on shutdown.
     audit_file: Option<Arc<audit::JsonlFileAuditSink>>,
     audit_webhook: Option<Arc<audit::WebhookAuditSink>>,
-    /// `T18.2`: the opt-in drift watcher's collaborators, or `None` when it is disabled.
+    /// The opt-in drift watcher's collaborators, or `None` when it is disabled.
     drift: Option<drift_watcher::DriftRuntime>,
     cluster_stop: tokio_util::sync::CancellationToken,
     cluster_watch: tokio::task::JoinHandle<()>,
     audit: audit::AuditLogger,
-    /// `T19.4`: the notification delivery worker (`None` when notifications are disabled).
+    /// The notification delivery worker (`None` when notifications are disabled).
     notifications: Option<notifications::NotificationWorkerHandle>,
 }
 
@@ -708,25 +722,25 @@ impl ControlPlane {
         &self.config.namespace
     }
 
-    /// Which namespaces may host `Application` objects (`T12.2`).
+    /// Which namespaces may host `Application` objects.
     #[must_use]
     pub fn application_scope(&self) -> ferriscd_engine::policy::ApplicationScope {
         self.config.application_scope()
     }
 
-    /// The diff/sync pipeline: the controller's, not a copy of it (`T14.1`).
+    /// The diff/sync pipeline: the controller's, not a copy of it.
     #[must_use]
     pub fn sync_pipeline(&self) -> Arc<dyn SyncPipeline> {
         self.pipeline.clone()
     }
 
-    /// The cluster registry (`T13.1`), including the control plane's own `in-cluster` handle.
+    /// The cluster registry, including the control plane's own `in-cluster` handle.
     #[must_use]
     pub fn clusters(&self) -> Arc<ClusterManager> {
         self.clusters.clone()
     }
 
-    /// The Prometheus registry (`T15.1`).
+    /// The Prometheus registry.
     ///
     /// Exposed so a caller can encode it directly (a test, or a diagnostics command); the shipped
     /// listener is already wired into [`Self::run_until`].
@@ -741,19 +755,19 @@ impl ControlPlane {
         self.metrics_addr
     }
 
-    /// The process-lifetime telemetry guard (`T15.2`: logging format + optional OTLP provider).
+    /// The process-lifetime telemetry guard (logging format + optional OTLP provider).
     #[must_use]
     pub fn telemetry(&self) -> &telemetry::TelemetryGuard {
         &self.telemetry
     }
 
-    /// Lock-free startup readiness barrier (`T17.1`) for `/readyz`.
+    /// Lock-free startup readiness barrier for `/readyz`.
     #[must_use]
     pub fn readiness(&self) -> ControlPlaneReadiness {
         self.readiness.clone()
     }
 
-    /// Shared compliance audit logger (`T17.2`) wired to stdout structured JSON (`ferriscd::audit`)
+    /// Shared compliance audit logger wired to stdout structured JSON (`ferriscd::audit`)
     /// plus any configured optional JSONL file or HTTPS webhook sinks.
     #[must_use]
     pub fn audit(&self) -> audit::AuditLogger {
@@ -783,7 +797,7 @@ impl ControlPlane {
         result
     }
 
-    /// Runs the controller loop until `stop` is cancelled (`T14.1`).
+    /// Runs the controller loop until `stop` is cancelled.
     ///
     /// This is what makes `ferriscd server` a **single** process with **one** shutdown: the CLI owns
     /// one signal listener, cancels this token, and both the reconcile loops and the API server drain
@@ -792,7 +806,7 @@ impl ControlPlane {
     ///
     /// # Shutdown
     ///
-    /// **Caller obligation (`T17.2`):** this method does not close the external audit sinks.
+    /// **Caller obligation:** this method does not close the external audit sinks.
     /// After every producer (including an in-process API server sharing the plane) has drained,
     /// call [`Self::audit_sink_handles`]`().flush().await`, or queued JSONL/webhook audit records
     /// are lost at exit.
@@ -806,7 +820,7 @@ impl ControlPlane {
     ) -> anyhow::Result<()> {
         use anyhow::Context as _;
 
-        // `T15.1`: the dedicated metrics listener joins the process's ONE shutdown decision. It is
+        // The dedicated metrics listener joins the process's ONE shutdown decision. It is
         // an independent task on its own port, so a slow or hung scrape can never delay a reconcile
         // (and a reconcile can never delay a scrape).
         let metrics_task = self.spawn_metrics_listener(stop.clone());
@@ -814,13 +828,13 @@ impl ControlPlane {
             // The non-leader path reuses the public per-term driver: it treats the token as its only
             // shutdown input, which is precisely the contract this method promises.
             None => {
-                // `T19.3`: the opt-in `ApplicationSet` loop runs beside the `Application` loop and
+                // The opt-in `ApplicationSet` loop runs beside the `Application` loop and
                 // shares the one shutdown token, so a stop drains both.
                 let applicationsets = self
                     .applicationsets
                     .clone()
                     .map(|controller| tokio::spawn(controller.run(stop.clone())));
-                // `T18.2`: the drift watcher, when configured, rides the same term and the same
+                // The drift watcher, when configured, rides the same term and the same
                 // token — so a lost lease or a `SIGTERM` stops the metadata watches with the pumps.
                 let result = controller::run_as_leader_with_readiness_and_drift(
                     self.client.clone(),
@@ -865,7 +879,7 @@ impl ControlPlane {
             }
             Err(_) => tracing::warn!("cluster registry watcher did not stop before the deadline"),
         }
-        // `T19.4`: stop the notification worker once the reconcile loops have drained. Shutdown
+        // Stop the notification worker once the reconcile loops have drained. Shutdown
         // cancels *before* it drains, so notifications still **queued** are dropped (and logged);
         // only a delivery already in flight gets the bounded grace period, which is what keeps a
         // hung receiver from holding shutdown open.
@@ -880,7 +894,7 @@ impl ControlPlane {
             None => Ok(()),
             Some(task) => task.await.context("the metrics listener task panicked")?,
         };
-        // `T15.2`: flush buffered OpenTelemetry spans off the async worker pool before returning.
+        // Flush buffered OpenTelemetry spans off the async worker pool before returning.
         if let Err(err) = self.telemetry.shutdown_async().await {
             tracing::warn!(
                 error = %err,
@@ -892,7 +906,7 @@ impl ControlPlane {
     }
 
     /// Clones the external audit-sink handles so a caller that also runs the API server can flush
-    /// them **after** both the controller and the API have drained (`T17.2`).
+    /// them **after** both the controller and the API have drained.
     #[must_use]
     pub fn audit_sink_handles(&self) -> AuditSinkHandles {
         AuditSinkHandles {
@@ -935,20 +949,20 @@ impl ControlPlane {
 pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     use anyhow::Context as _;
 
-    // `T12.3` prerequisite: two `rustls` providers are linked into this binary (`ring` via `kube`,
+    // prerequisite: two `rustls` providers are linked into this binary (`ring` via `kube`,
     // `aws-lc-rs` via `gix`'s `reqwest`), and `rustls` refuses to pick one. Pin it before the first
     // HTTPS client — the controller's own included — is built.
     impersonation::ensure_crypto_provider();
 
-    // `T15.2`: install structured logging plus optional OpenTelemetry OTLP export (disabled with
+    // Install structured logging plus optional OpenTelemetry OTLP export (disabled with
     // zero exporter overhead unless `OTEL_EXPORTER_OTLP_ENDPOINT` is configured).
     let telemetry = telemetry::init_telemetry()?;
     let log_format = telemetry.log_format();
-    // `T15.1`: the metrics registry is built (and its listener bound) before any client, so an
+    // The metrics registry is built (and its listener bound) before any client, so an
     // unusable `--metrics-addr` fails the startup instead of leaving a reconciling process that
     // cannot be scraped. `None` keeps the process metrics-free (hermetic/live tests, library use).
     let metrics = metrics::Metrics::with_fixed_series();
-    // `T17.2`: build the shared compliance audit logger (lossless stdout JSON on `ferriscd::audit`,
+    // Build the shared compliance audit logger (lossless stdout JSON on `ferriscd::audit`,
     // plus optional non-blocking JSONL file and HTTPS webhook sinks).
     let mut audit_sinks: Vec<Arc<dyn audit::AuditSink>> = vec![Arc::new(audit::TracingAuditSink)];
     let mut audit_file: Option<Arc<audit::JsonlFileAuditSink>> = None;
@@ -1018,14 +1032,14 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         Some(namespace) => Some(namespace.to_owned()),
         None => std::env::var(controller::NAMESPACE_ENV).ok(),
     };
-    // `T12.2`: the flag wins, then `FERRISCD_APPLICATION_NAMESPACES`, then the safe default
+    // The flag wins, then `FERRISCD_APPLICATION_NAMESPACES`, then the safe default
     // (`--namespace` only).
     let application_namespaces = match options.application_namespaces.as_deref() {
         Some(value) => ApplicationNamespaces::parse(Some(value))?,
         None => ControllerConfig::application_namespaces_from_env()?,
     };
     let namespace = controller::namespace_from_env_value(namespace_value.as_deref())?;
-    // `T13.2` finding M8 and `T13.3`: the lease/renewal combination **and** the shard assignment are
+    // Both the lease/renewal combination **and** the shard assignment are
     // validated together, before any client, pool or registry is built. A renewal interval that
     // cannot keep a healthy leader alive, or a shard that contradicts the election mode, must be a
     // startup failure — not a controller that acquires a lease and then oscillates, or one that
@@ -1033,7 +1047,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     let plan = options.ha_plan(&namespace)?;
     let leader_election = plan.leader_election;
     let shard = plan.shard;
-    // `T18.2`: the opt-in drift watcher. A malformed `--drift-watcher-kinds` value is a startup
+    // The opt-in drift watcher. A malformed `--drift-watcher-kinds` value is a startup
     // error, exactly like a malformed `--application-namespaces`: a typo must never silently watch
     // a different set of kinds than the operator asked for.
     let drift_kinds = drift_watcher::DriftKindFilter::parse(options.drift_watcher_kinds.as_deref())
@@ -1066,7 +1080,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
              every --shard-id must be unique"
         );
     }
-    // The `Config` is inferred once and shared: the controller's own client and the `T12.3`
+    // The `Config` is inferred once and shared: the controller's own client and the
     // impersonation pool are both built from it, so a tenant request authenticates with the same
     // credential material as the controller's.
     let kube_config = kube::Config::infer().await.context(
@@ -1094,7 +1108,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
 
     let apps_api = Api::<Application>::namespaced(client.clone(), &config.namespace);
     // Status patches and finalizer writes follow the object's own namespace, so a tenant
-    // `Application` is patched where it lives (`T12.2`).
+    // `Application` is patched where it lives.
     let status = Arc::new(ApiStatusWriter::new(apps_api.clone()).with_client(client.clone()));
 
     // Git: one scratch root backs both the gix worktrees and the repo cache, so publishing a
@@ -1113,7 +1127,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     } else {
         ferriscd_engine::repo::RepoUrlPolicy::Production
     };
-    // `T18.4`: one policy governs both source kinds. The flag is a *local-development* opt-in —
+    // One policy governs both source kinds. The flag is a *local-development* opt-in —
     // plaintext Git remotes and plaintext OCI registries — because that is what a `kind` demo needs
     // (`file://` fixtures and an in-cluster `registry:2`); in production both stay HTTPS-only, so
     // an `Application` can never make the controller dial a plaintext endpoint it does not own.
@@ -1139,7 +1153,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         Arc::new(git),
         repo_config.clone(),
     ));
-    // `T18.4`: the live registry transport. Built eagerly so a broken TLS configuration is a
+    // The live registry transport. Built eagerly so a broken TLS configuration is a
     // startup failure instead of an `Application` that fails forever, and bounded by the same work
     // root and budgets as the Git cache.
     let mut registry_config = ferriscd_engine::repo::RegistryOciClientConfig::new(&work_root)
@@ -1175,7 +1189,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         "OCI artifact sources (spec.source.oci): digest-pinned, HTTPS-only registry transport"
     );
 
-    // `T12.3`: ONE shared HTTP/TLS connector for every impersonated identity, built once from the
+    // ONE shared HTTP/TLS connector for every impersonated identity, built once from the
     // controller's own `kube::Config` (see `impersonation::ImpersonationPool`). It is created
     // eagerly — not lazily on the first tenant `Application` — so a broken TLS configuration is a
     // startup failure instead of a reconcile that fails forever.
@@ -1199,7 +1213,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         "repository credentials: reading labeled Secrets from the control-plane namespace only \
          (namespaced list, never cluster-wide; no match clones anonymously)"
     );
-    // `T13.1`: the cluster registry. The in-cluster handle reuses the controller's own client, its
+    // The cluster registry. The in-cluster handle reuses the controller's own client, its
     // own discovery cache and the pool built above — sharing the ONE connector — so answering
     // `in-cluster` allocates nothing new. Remote clusters come from
     // `ferriscd.io/secret-type=cluster` Secrets in the control-plane namespace, watched (never read
@@ -1256,7 +1270,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
     let impersonation_source: Arc<dyn impersonation::ImpersonationSource> =
         Arc::new(impersonation::ImpersonatingAccess::new(pool.clone()));
 
-    // `T19.3`: the opt-in `ApplicationSet` controller shares the ONE `RepoCache` (so a generator
+    // The opt-in `ApplicationSet` controller shares the ONE `RepoCache` (so a generator
     // checkout and a sync checkout of the same commit cost one fetch), the ONE `ClusterManager`
     // (so the `clusters` generator reads the lifecycle-tracked registry, never a `Secret`), the same
     // namespaced credential store, and the same `AppProject` policy/scope.
@@ -1300,9 +1314,9 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
                 )),
                 config.namespace.clone(),
             )
-            // `T19.3` (finding M3): react to cluster-registry changes and to generated
+            // React to cluster-registry changes and to generated
             // `Application` drift instead of only to the periodic requeue. Both sources are the ones
-            // the rest of the loop already trusts: the `T18.1` lifecycle broadcast and a plain
+            // the rest of the loop already trusts: the lifecycle broadcast and a plain
             // `ferriscd.io/applicationset`-labelled watch.
             .with_triggers(Arc::new(
                 applicationset_controller::ClusterApplicationSetTrigger::new(
@@ -1319,13 +1333,13 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         None
     };
 
-    // `T18.2`: the self-echo cache is created only when the drift watcher is enabled, and shared
+    // The self-echo cache is created only when the drift watcher is enabled, and shared
     // between the pipeline (which records every confirmed write) and the watcher (which suppresses
     // the resulting metadata event). Disabled means no cache and no recording at all.
     let self_echo = options
         .enable_drift_watcher
         .then(|| Arc::new(config.drift_watcher.echo_cache()));
-    // `T14.1`: the pipeline is held as `Arc<dyn SyncPipeline>` so the API server can compute a live
+    // The pipeline is held as `Arc<dyn SyncPipeline>` so the API server can compute a live
     // diff through the *same* object the controller reconciles with (`SyncPipeline::diff`).
     // Shared by the project source and the project status sink (see the wiring below).
     let project_cache;
@@ -1334,11 +1348,11 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         discovery,
         Arc::new(DynamicApiSource::new(client.clone())),
         Arc::new(DynamicApiApplier::new(client.clone())),
-        // The dry-run half of drift detection (T07.1): `dryRun=All` PATCHes per resource.
+        // The dry-run half of drift detection: `dryRun=All` PATCHes per resource.
         Arc::new(DynamicDryRunApi::new(client.clone())),
     )
     .with_url_policy(url_policy)
-    // `T12.1`: every `Application` is validated against its `AppProject`, which is read from
+    // Every `Application` is validated against its `AppProject`, which is read from
     // the control-plane namespace (never from the `Application`'s own namespace).
     .with_project_source({
         let source = ApiProjectSource::new(client.clone(), &config.namespace);
@@ -1347,12 +1361,12 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         project_cache = source.cache();
         Arc::new(source)
     })
-    // `T17.4`: an unusable `spec.syncWindows` entry is deny-all at runtime; this is the one
+    // An unusable `spec.syncWindows` entry is deny-all at runtime; this is the one
     // `AppProject` `/status` write that explains it (skipped unless the condition changed).
     .with_project_status(Arc::new(
         ApiProjectStatusSink::new(client.clone(), &config.namespace).with_cache(project_cache),
     ))
-    // `T20.2`: cluster-wide pre-sync policy rules, read per reconcile from
+    // Cluster-wide pre-sync policy rules, read per reconcile from
     // `ConfigMap/ferriscd-policies-cm` in the control-plane namespace (a scoped `GET`, never a
     // cluster-wide informer). `AppProject.spec.policyRules[]` is enforced either way, and a
     // rule that cannot be compiled refuses the sync instead of being skipped.
@@ -1360,11 +1374,11 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         client.clone(),
         &config.namespace,
     )))
-    // `T20.3`: metric-gated wave promotion. The Prometheus provider allowlist is read per reconcile
+    // Metric-gated wave promotion. The Prometheus provider allowlist is read per reconcile
     // from `ConfigMap/ferriscd-metrics-providers-cm` in the control-plane namespace (a scoped `GET`,
     // and only for an `Application` that declares a gate), and every query is bounded to 5 s. A gate
     // names a *provider*, never a URL, so a tenant `Application` cannot make the controller dial an
-    // arbitrary endpoint (SSRF trap guard).
+    // arbitrary endpoint (SSRF protection).
     .with_metric_providers(Arc::new(metric_gate::ApiMetricProviderSource::new(
         client.clone(),
         &config.namespace,
@@ -1373,43 +1387,43 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         metric_gate::ReqwestMetricTransport::build()
             .context("failed to build the bounded Prometheus query client")?,
     ))
-    // `T12.2`: the same scope the watcher uses, so a tenant `Application` is refused here even
+    // The same scope the watcher uses, so a tenant `Application` is refused here even
     // if it somehow reaches a reconcile.
     .with_application_scope(config.application_scope())
-    // `T12.3`: one pooled connector for every impersonated ServiceAccount. Building it reads
+    // One pooled connector for every impersonated ServiceAccount. Building it reads
     // the CA bundle, so it is moved off the async workers; it happens exactly once.
     .with_impersonation_source(impersonation_source)
-    // `T12.4`: Git credentials come from `ferriscd.io/secret-type=repository` Secrets in the
+    // Git credentials come from `ferriscd.io/secret-type=repository` Secrets in the
     // control-plane namespace only. The store holds a *namespaced* `Api<Secret>`, so no code
-    // path can ask for a cluster-wide `Secret` read (trap guard for `T12.4`); no match means
+    // path can ask for a cluster-wide `Secret` read; no match means
     // anonymous, which keeps public repositories working unchanged.
     .with_credential_source(Arc::new(credentials::SecretCredentialStore::new(
         client.clone(),
         &config.namespace,
     )))
-    // `T13.1`: `spec.destination.cluster` is resolved through the registry. Without this every
+    // `spec.destination.cluster` is resolved through the registry. Without this every
     // non-`in-cluster` destination is a terminal error, which is the pre-Phase-13 behaviour.
     .with_cluster_source(clusters.clone())
-    // `T18.4`: `spec.source.oci` is materialized through the bounded registry transport, under the
+    // `spec.source.oci` is materialized through the bounded registry transport, under the
     // same local-development opt-in that governs the Git remote policy.
     .with_oci_client(oci)
     .with_oci_url_policy(oci_url_policy)
-    // `T15.1`: Git fetch latency and the render-cache hit/miss bridge.
+    // Git fetch latency and the render-cache hit/miss bridge.
     .with_metrics(metrics.clone())
-    // `T17.2`: compliance audit emission for ServiceAccount impersonation resolutions.
+    // Compliance audit emission for ServiceAccount impersonation resolutions.
     .with_audit(audit.clone())
-    // `T18.1`: the opt-in ownership label pair (`--enable-drift-watcher`). Default off keeps the
+    // The opt-in ownership label pair (`--enable-drift-watcher`). Default off keeps the
     // `v1.0` body byte-for-byte identical (annotation only).
     .with_stamp_options(ferriscd_engine::inventory::StampOptions::from_flag(
         options.enable_drift_watcher,
     ));
-    // `T18.2`: record every confirmed apply/prune so the watcher can drop its own echo. Wired only
+    // Record every confirmed apply/prune so the watcher can drop its own echo. Wired only
     // when the flag is on, so the disabled path stays exactly as it was.
     if let Some(echo) = self_echo.clone() {
         pipeline = pipeline.with_self_echo(echo);
     }
     let pipeline: Arc<dyn SyncPipeline> = Arc::new(pipeline);
-    // `T19.4`: opt-in event-driven notifications. The observer decorates the `/status` writer (so it
+    // Opt-in event-driven notifications. The observer decorates the `/status` writer (so it
     // sees exactly the status a pass persisted, with zero extra API reads), and the delivery worker
     // runs on its own task behind a bounded queue: a hung receiver can delay alerts, never a
     // reconcile. Both the templates (`ConfigMap`) and the destinations (labelled `Secret`s) are
@@ -1422,7 +1436,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         .notifications
         .egress_policy()
         .context("failed to parse --notifications-allow-private-cidrs")?;
-    // Same for the tenancy boundary (finding R1-M6): a typo must fail startup, not silently widen
+    // Same for the tenancy boundary: a typo must fail startup, not silently widen
     // (or narrow) which tenants may page.
     let notification_namespaces = options
         .notifications
@@ -1439,7 +1453,7 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         .unwrap_or_default();
     let (status, notifications) = if options.notifications.enabled {
         let policy = notification_policy;
-        // Finding P19-M2: the tenant allowlist is default-open for compatibility, so the one combination
+        // The tenant allowlist is default-open for compatibility, so the one combination
         // that makes it dangerous — tenants outside the control plane, no allowlist — is announced
         // before the first alert rather than discovered by the first tenant that pages another team.
         let application_scope = config.application_scope();
@@ -1503,21 +1517,21 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         (status_before_notifications, None)
     };
 
-    // `T15.2`: rate-limited Kubernetes Events on `Application` CRs (deduplicates identical
+    // Rate-limited Kubernetes Events on `Application` CRs (deduplicates identical
     // consecutive `Warning` reasons within 5 minutes before calling `Recorder::publish`).
     let events = events::EventRecorder::for_client(client.clone());
     let ctx = Arc::new(
         ReconcileContext::new(apps_api, pipeline.clone(), status)
             .with_client(client.clone())
-            // `T15.1`: reconcile start/end/result plus the per-`Application` sync/health gauges,
+            // Reconcile start/end/result plus the per-`Application` sync/health gauges,
             // recorded from the `/status` the pass actually persisted.
             .with_metrics(metrics.clone())
-            // `T15.2`: `Normal SyncSucceeded`, `Normal ResourcePruned`, and rate-limited
+            // `Normal SyncSucceeded`, `Normal ResourcePruned`, and rate-limited
             // `Warning SyncFailed` events on `Application` CRs.
             .with_events(events),
     );
 
-    // `T18.2`: only a replica that opted in carries the supervisor's collaborators; the `T18.1`
+    // Only a replica that opted in carries the supervisor's collaborators; the
     // labels and this runtime are turned on by the same flag, so a watched label can never exist
     // without the watcher that selects on it.
     let drift = self_echo.map(|echo| drift_watcher::DriftRuntime {
@@ -1542,8 +1556,8 @@ pub async fn prepare(options: RunOptions) -> anyhow::Result<ControlPlane> {
         cluster_watch,
         audit_file,
         audit_webhook,
-        // `T18.2`: only a replica that opted in carries the supervisor's collaborators; the
-        // `T18.1` labels and this runtime are turned on by the same flag, so a watched label can
+        // Only a replica that opted in carries the supervisor's collaborators; the
+        // labels and this runtime are turned on by the same flag, so a watched label can
         // never exist without the watcher that selects on it.
         drift,
         audit,
@@ -1687,7 +1701,7 @@ async fn drive_leader_term(
 }
 
 /// External audit sinks cloned out of a [`ControlPlane`] so shutdown can flush them after every
-/// producer (controller and API) has drained (`T17.2`).
+/// producer (controller and API) has drained.
 #[derive(Clone)]
 pub struct AuditSinkHandles {
     file: Option<Arc<audit::JsonlFileAuditSink>>,
@@ -1696,7 +1710,7 @@ pub struct AuditSinkHandles {
 }
 
 impl AuditSinkHandles {
-    /// Closes and drains both external sinks within a bounded deadline (`T17.2`).
+    /// Closes and drains both external sinks within a bounded deadline.
     ///
     /// Records a dropped-event increment when a sink cannot finish in time instead of stalling
     /// process shutdown; stdout audit records are unaffected.
@@ -1729,13 +1743,13 @@ impl AuditSinkHandles {
 
 /// The optional per-term collaborators [`run_as_leader`] starts beside the `Application` loops.
 struct TermHooks {
-    /// `T17.1`: the startup readiness barrier the leader clears.
+    /// The startup readiness barrier the leader clears.
     readiness: ControlPlaneReadiness,
-    /// `T19.3`: the opt-in `ApplicationSet` controller, spawned per leadership term.
+    /// The opt-in `ApplicationSet` controller, spawned per leadership term.
     applicationsets: Option<Arc<applicationset_controller::ApplicationSetController>>,
 }
 
-/// Runs the active/standby loop (`T13.2`).
+/// Runs the active/standby loop.
 ///
 /// The standby waits for the `Lease`; the leader runs the controller set until the lease is lost
 /// (then it becomes a standby again) or the process is asked to stop (then it releases the lease
@@ -2105,7 +2119,7 @@ mod tests {
 
     use super::*;
 
-    /// **`T19.4`:** notifications are opt-in, and the private-CIDR allowlist fails closed — a
+    /// Notifications are opt-in, and the private-CIDR allowlist fails closed — a
     /// malformed or over-broad entry is an error, never a silently disabled guard.
     #[test]
     fn notifications_are_opt_in_and_the_egress_allowlist_fails_closed() {
@@ -2138,7 +2152,7 @@ mod tests {
                 .len(),
             1
         );
-        // Finding R1-M6: an unset tenant list means "no restriction", and the explicit list is parsed
+        // An unset tenant list means "no restriction", and the explicit list is parsed
         // and bounded (see `notifications::parse_allowed_namespaces`).
         assert_eq!(
             allowlisted
@@ -2174,7 +2188,7 @@ mod tests {
         assert!(printed.contains("10.20.0.0/16"), "{printed}");
     }
 
-    /// **`T19.4` finding P19-M2:** the tenant allowlist is default-open, so the option wiring announces
+    /// The tenant allowlist is default-open, so the option wiring announces
     /// the combination that makes it dangerous — notifications on, no allowlist, `Application`s
     /// outside the control-plane namespace — and stays silent in every other shape.
     #[test]
@@ -2245,7 +2259,7 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------
-    // `T13.3`: sharding is per-shard leader election
+    // Sharding is per-shard leader election
     // ---------------------------------------------------------------------
 
     /// The pre-Phase-13 default: no election, no shard, no `leases` RBAC required.
@@ -2273,7 +2287,7 @@ mod tests {
         }
     }
 
-    /// **`T13.3` wiring:** a sharded replica's `Lease` is `ferriscd-leader-shard-<id>` — never the
+    /// **Wiring:** a sharded replica's `Lease` is `ferriscd-leader-shard-<id>` — never the
     /// single-leader default, which would leave every other shard unreconciled.
     #[test]
     fn sharding_derives_the_per_shard_lease() {
@@ -2337,7 +2351,7 @@ mod tests {
         );
     }
 
-    /// **`T13.3` trap guard:** the two unsafe combinations are refused, and a half-specified pair is
+    /// The two unsafe combinations are refused, and a half-specified pair is
     /// never defaulted.
     #[test]
     fn sharding_cannot_be_combined_with_single_leader_election() {

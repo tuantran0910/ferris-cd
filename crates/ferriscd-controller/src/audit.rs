@@ -1,4 +1,18 @@
-//! Immutable compliance audit trail & security telemetry (`T17.2`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Immutable compliance audit trail & security telemetry.
 //!
 //! Every security-relevant event across the API server and controller — manual syncs/rollbacks,
 //! authentication/authorization denials, Git webhook deliveries, `ServiceAccount` impersonation
@@ -15,7 +29,7 @@
 //!   or unreachable SIEM endpoint can **never** stall production syncs, rollbacks, or
 //!   reconciliation; drops increment `ferriscd_audit_dropped_total` and emit a throttled warning.
 //!
-//! ## Secret hygiene (Trap Guard)
+//! ## Secret hygiene
 //!
 //! No raw `Secret.data`, bearer token, `Authorization` header, kubeconfig, webhook secret,
 //! `X-Gitlab-Token`, query-string token, or unredacted repository URL may ever serialize into an
@@ -43,7 +57,7 @@ pub const AUDIT_SCHEMA_VERSION: &str = "ferriscd.io/audit/v1";
 /// Tracing target for lossless structured JSON audit emission (`ferriscd::audit`).
 pub const AUDIT_TRACING_TARGET: &str = "ferriscd::audit";
 
-/// Bounded channel capacity for non-blocking external audit sinks (`T17.2`).
+/// Bounded channel capacity for non-blocking external audit sinks.
 pub const DEFAULT_AUDIT_CHANNEL_CAPACITY: usize = 1_024;
 
 /// Maximum characters retained in [`AuditEvent::reason`].
@@ -64,7 +78,7 @@ const WEBHOOK_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 /// Per-request timeout for the async audit webhook sink.
 const WEBHOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// All five low-cardinality audit categories (`T17.2`).
+/// All five low-cardinality audit categories.
 pub const AUDIT_CATEGORIES: [&str; 5] = [
     AuditCategory::ApiOperation.as_str(),
     AuditCategory::ApiAuthzDenied.as_str(),
@@ -73,7 +87,7 @@ pub const AUDIT_CATEGORIES: [&str; 5] = [
     AuditCategory::ClusterRegistry.as_str(),
 ];
 
-/// All four low-cardinality audit outcomes (`T17.2`).
+/// All four low-cardinality audit outcomes.
 pub const AUDIT_OUTCOMES: [&str; 4] = [
     AuditOutcome::Allowed.as_str(),
     AuditOutcome::Denied.as_str(),
@@ -334,7 +348,7 @@ pub enum AuditEmitResult {
     Dropped,
 }
 
-/// Pluggable compliance audit destination (`T17.2`).
+/// Pluggable compliance audit destination.
 ///
 /// Implementations **must not block** the caller's Tokio task on disk or network I/O when used as
 /// an external sink (use a bounded `try_send` queue).
@@ -930,7 +944,7 @@ impl WarnThrottle {
     }
 }
 
-/// Shared, cheaply cloneable compliance audit dispatcher (`T17.2`).
+/// Shared, cheaply cloneable compliance audit dispatcher.
 ///
 /// Fans each sanitized [`AuditEvent`] out to all registered [`AuditSink`]s, increments
 /// `ferriscd_audit_events_total{category, outcome}`, and increments `ferriscd_audit_dropped_total`

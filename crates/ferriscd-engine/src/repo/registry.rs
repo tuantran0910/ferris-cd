@@ -1,4 +1,18 @@
-//! The live OCI registry client (`T18.4`): the transport behind [`OciClient`].
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The live OCI registry client: the transport behind [`OciClient`].
 //!
 //! `super::FakeOciClient` proves the *seam*; this is the implementation that
 //! actually talks to `ghcr.io`, ECR, GAR, Harbor, or a `registry:2` running on `kind`. Everything a
@@ -30,7 +44,7 @@
 //! ## Authentication
 //!
 //! `.dockerconfigjson` and `ferriscd.io/secret-type=repository` `Secret`s are already mapped onto
-//! [`RepoCredentials`] by the controller (`T12.4`/`T18.3`), so this module only has to *present*
+//! [`RepoCredentials`] by the controller, so this module only has to *present*
 //! them:
 //!
 //! * a request starts with the credential the `Secret` carried (`Basic`, or `Bearer` for a token);
@@ -39,13 +53,13 @@
 //! * **every** challenge in the header is parsed (a registry may advertise `Negotiate` *and*
 //!   `Bearer` in one line), and the first `Bearer` — else `Basic` — is answered;
 //! * a plaintext realm is refused unless the local-development opt-in is set, and the realm's
-//!   **authority must be the registry's own** (finding M5): the token endpoint is the one place a
+//!   **authority must be the registry's own**: the token endpoint is the one place a
 //!   registry can send us to a *different* host with the credential in hand, so a split token
 //!   service has to be named explicitly in
 //!   [`RegistryOciClientConfig::token_service_hosts`]. Docker Hub is the single documented
 //!   exception (`WELL_KNOWN_TOKEN_HOSTS`);
 //! * tokens are cached per `(realm, service, scope)` — not per request URL — so the manifest `HEAD`,
-//!   the manifest `GET` and the blob `GET` of one pass share one minted token (finding M4). Both
+//!   the manifest `GET` and the blob `GET` of one pass share one minted token. Both
 //!   caches are bounded ([`MAX_CACHED_TOKENS`], [`MAX_CACHED_REALMS`]) and a refused token is
 //!   dropped and re-minted exactly once, so an expired token costs one extra round trip, never a
 //!   loop and never unbounded memory.
@@ -58,7 +72,7 @@
 //!
 //! The blob is written **once**: the download streams into `<scratch>/layer.tar.gz` while hashing
 //! it, and extraction consumes that same file ([`extract_spooled_layer`]) instead of re-spooling
-//! it into a second temporary file (finding M3).
+//! it into a second temporary file.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -86,7 +100,7 @@ pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default timeout for one registry round trip (including the streamed body).
 pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Largest number of minted bearer tokens the client retains (finding M-nits: bounded cache).
+/// Largest number of minted bearer tokens the client retains (nits: bounded cache).
 ///
 /// One token per `(realm, service, scope)`; a controller that pulls from a handful of registries
 /// needs a handful of entries, so this is generous. Reaching the cap clears the cache rather than
@@ -145,7 +159,7 @@ pub struct RegistryOciClientConfig {
     ///
     /// Empty by default, which means "the registry's own authority only": the `WWW-Authenticate`
     /// realm is registry-controlled, and the token request is exactly where the `Secret`'s
-    /// credential would be handed to a host of the registry's choosing (finding M5). Docker Hub is
+    /// credential would be handed to a host of the registry's choosing. Docker Hub is
     /// allowed out of the box (`WELL_KNOWN_TOKEN_HOSTS`); a split token service anywhere else —
     /// a corporate proxy, an ECR/GAR endpoint fronted by a different authority — has to be named
     /// here by the operator who owns both ends.
@@ -227,7 +241,7 @@ struct TokenRealm {
 /// Cache key of one minted bearer token: the token service, its optional `service` name, and the
 /// requested `scope`.
 ///
-/// Deliberately **not** the request URL (finding M4): a manifest `HEAD`, a manifest `GET` and a blob
+/// Deliberately **not** the request URL: a manifest `HEAD`, a manifest `GET` and a blob
 /// `GET` are three URLs for one repository scope, and keying on the URL minted three tokens per
 /// pass. The realm is part of the key so a token minted by one registry can never be presented to
 /// another that advertises the identical scope string.
@@ -447,7 +461,7 @@ impl RegistryOciClient {
     /// the request rather than after:
     ///
     /// * the cache key is `(realm, service, scope)`, so every URL of one repository scope reuses one
-    ///   minted token (finding M4);
+    ///   minted token;
     /// * the realm is only learned from a challenge, so the `origin -> realm` mapping is remembered
     ///   separately to make that lookup possible without a probe.
     async fn send(
@@ -459,7 +473,7 @@ impl RegistryOciClient {
         creds: &RepoCredentials,
     ) -> Result<reqwest::Response, RepoError> {
         if matches!(creds, RepoCredentials::SshKey { .. }) {
-            // `T18.3`: the credential store refuses SSH material on an `oci://` template, so this
+            // The credential store refuses SSH material on an `oci://` template, so this
             // can only be a caller that bypassed the store. Refusing beats sending nothing and
             // reporting a confusing 401.
             return Err(RepoError::AuthFailed {
@@ -975,7 +989,7 @@ impl OciClient for RegistryOciClient {
             self.download_layer(&endpoint, &layer, &spool, creds)
                 .await?;
 
-            // The blob is on disk now, so extraction consumes *that* file (finding M3): the bytes
+            // The blob is on disk now, so extraction consumes *that* file: the bytes
             // are written once, inside the work root, and `extract_spooled_layer` re-verifies the
             // digest while it reads them before decompressing anything.
             let limits = self.config.limits;
@@ -1751,7 +1765,7 @@ mod tests {
         }
     }
 
-    /// **Trap guard (`T18.3`/`T18.4`).** A plaintext registry is unreachable under the production
+    /// **Security invariant:** a plaintext registry is unreachable under the production
     /// policy — refused by validation *and* structurally by the `https_only` HTTP client.
     #[tokio::test]
     async fn a_plaintext_registry_is_refused_under_the_production_policy() {
@@ -2076,7 +2090,7 @@ mod tests {
         assert!(!error.to_string().contains("pass"), "{error}");
     }
 
-    /// **Finding M4.** The token cache is keyed on `(realm, service, scope)`, so a second request
+    /// The token cache is keyed on `(realm, service, scope)`, so a second request
     /// that needs the same scope — a different tag, or the blob of the same repository — reuses the
     /// minted token instead of minting another one.
     ///
@@ -2146,7 +2160,7 @@ mod tests {
         );
     }
 
-    /// **Finding M4.** A token minted by one registry is never presented to another that happens to
+    /// A token minted by one registry is never presented to another that happens to
     /// advertise the identical `repository:charts:pull` scope string.
     #[tokio::test]
     async fn tokens_are_never_shared_between_registries_with_the_same_scope() {
@@ -2223,7 +2237,7 @@ mod tests {
         );
     }
 
-    /// **Finding M5.** A registry may advertise its token service anywhere; the `Secret`'s
+    /// A registry may advertise its token service anywhere; the `Secret`'s
     /// credential must not be handed to a host the operator did not configure.
     ///
     /// The second server stands in for the attacker's host: it must see **zero** requests, which is
@@ -2403,7 +2417,7 @@ mod tests {
         );
     }
 
-    /// **Finding M3.** The blob is written **once**, inside the work root: the download streams it
+    /// The blob is written **once**, inside the work root: the download streams it
     /// to `<scratch>/layer.tar.gz`, and extraction consumes that same file.
     ///
     /// The check is byte accounting on the scratch directory, because that is what "spooled twice"
@@ -2480,7 +2494,7 @@ mod tests {
         );
     }
 
-    /// **Finding M3 (verification order).** A registry that serves bytes other than the manifest's
+    /// **(verification order).** A registry that serves bytes other than the manifest's
     /// layer is refused **during the download**, before anything is decompressed, and terminally.
     #[tokio::test]
     async fn a_blob_that_does_not_match_the_manifest_digest_is_refused_during_the_download() {

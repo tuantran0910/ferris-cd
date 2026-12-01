@@ -1,3 +1,17 @@
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   Activity,
   AlertTriangle,
@@ -39,15 +53,15 @@ import {
 export const TRIAGE_LIMIT = 8;
 
 /**
- * `/overview` — the fleet-wide executive dashboard (`T20.5`).
+ * `/overview` — the fleet-wide executive dashboard.
  *
  * # What it aggregates, and from where
  *
- * Three endpoints, all of them already **project-scoped by the server** (`T14.4`, `T17.1`):
+ * Three endpoints, all of them already **project-scoped by the server**:
  * `GET /api/v1/applications` (filtered to the caller's projects), `GET /api/v1/clusters` (only the
  * destinations a visible `AppProject` allows) and `GET /api/v1/projects` (the caller's catalogue).
- * Every figure on the page is a rollup over that payload — see `rollup.ts` for the Trap Guard that
- * keeps a restricted tenant from ever seeing a cluster-wide total.
+ * Every figure on the page is a rollup over that payload — see `rollup.ts` for the RBAC invariant
+ * that keeps a restricted tenant from ever seeing a cluster-wide total.
  *
  * The page never fetches a per-application diff: counting `Warn` advisories would cost one diff
  * computation per application, which is not a dashboard's job. A **blocking** `Enforce` violation

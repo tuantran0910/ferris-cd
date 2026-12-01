@@ -1,4 +1,18 @@
-//! Secret-based remote cluster registry (`T13.1`).
+// Copyright 2026 FerrisCD Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Secret-based remote cluster registry.
 //!
 //! One FerrisCD control plane reconciles `Application`s onto the cluster it runs in
 //! (`destination.cluster: in-cluster`) **and** onto remote workload clusters that an operator
@@ -10,7 +24,7 @@
 //!   Kubernetes version are per cluster: a remote cluster may run a different minor version, and a
 //!   kind the control plane serves may be absent there) and its own
 //!   [`ImpersonationPool`] — i.e. **one** HTTP/TLS
-//!   connector per cluster, shared by every impersonated identity on it (`T12.3`).
+//!   connector per cluster, shared by every impersonated identity on it.
 //! * [`ClusterSecret`] is the parsed form of a `ferriscd.io/secret-type=cluster` `Secret`: API
 //!   server URL, CA bundle, and static auth (bearer token, client certificate, or a full
 //!   kubeconfig). Parsing is pure, so every validation rule is unit-testable without a cluster.
@@ -24,17 +38,17 @@
 //!
 //! The re-list bracketing is part of that contract: Kubernetes delivers no `Delete` for a `Secret`
 //! that disappeared while the watch was reconnecting, so a completed list (`InitDone`) — not a
-//! delete — is what revokes a registration the list no longer reports (finding H2). Building a
+//! delete — is what revokes a registration the list no longer reports. Building a
 //! handle is asynchronous because loading a CA bundle into a `rustls` store and constructing a
-//! `kube::Client` are blocking, and they must never run on a Tokio worker (finding H1).
+//! `kube::Client` are blocking, and they must never run on a Tokio worker.
 //!
-//! ## Lifecycle broadcast (`T18.1`)
+//! ## Lifecycle broadcast
 //!
 //! Three events are the whole public surface of a registration change: a cluster became addressable
 //! ([`ClusterLifecycleEvent::Added`]), its handle was replaced because its `Secret` changed
 //! ([`ClusterLifecycleEvent::Rebuilt`]), or it stopped being addressable
 //! ([`ClusterLifecycleEvent::Removed`]) — the last one **also** for a registration that vanished
-//! from a completed re-list, i.e. exactly where no `Delete` is ever delivered (finding `P13-H2`).
+//! from a completed re-list, i.e. exactly where no `Delete` is ever delivered.
 //!
 //! [`ClusterManager::subscribe`] hands out receivers on a bounded
 //! [`tokio::sync::broadcast`] channel of [`CLUSTER_EVENT_CAPACITY`] events. The stream is a
@@ -49,7 +63,7 @@
 //! | Rule | Why |
 //! |---|---|
 //! | The `ferriscd.io/secret-type=cluster` label is required | the label is the opt-in: a `Secret` that merely exists in `ferriscd-system` is never used as cluster credentials |
-//! | The watch is a *namespaced* `Api<Secret>` | a cluster-wide `Secret` watch would show the controller every secret in the cluster (the `T12.4` trap guard, applied to cluster credentials) |
+//! | The watch is a *namespaced* `Api<Secret>` | a cluster-wide `Secret` watch would show the controller every secret in the cluster (least-privilege invariant applied to cluster credentials) |
 //! | TLS is verified: `insecureSkipTLSVerify: true` is refused unless the controller was started with the explicit local-dev opt-in | a MITM on the control-plane-to-workload path is a full cluster compromise |
 //! | `http://` API servers are refused unless the same opt-in is set | credentials and manifests would travel in the clear |
 //! | `exec`/`auth-provider` credentials, `proxy-url`, and path-based (`certificate-authority`, `client-certificate`, `client-key`, `tokenFile`) kubeconfig fields are refused | those make the controller run a binary or read a pod file chosen by whoever can write the `Secret` |
@@ -241,7 +255,7 @@ pub enum ClusterAuth {
 
 impl fmt::Debug for ClusterAuth {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Trap T4: a token, a key, or a kubeconfig body is secret material.
+        // A token, a key, or a kubeconfig body is secret material.
         match self {
             Self::BearerToken(_) => f.write_str("BearerToken(<redacted>)"),
             Self::ClientCertificate { .. } => f.write_str("ClientCertificate(<redacted>)"),
@@ -279,7 +293,7 @@ impl ClusterOptions {
 /// The parsed contents of one `ferriscd.io/secret-type=cluster` `Secret`.
 ///
 /// Holds credential material, so its `Debug` reports only *what kind* of auth it carries
-/// (trap T4). Equality is structural, which is exactly what [`ClusterManager`] compares to decide
+/// . Equality is structural, which is exactly what [`ClusterManager`] compares to decide
 /// whether a changed `Secret` needs a new handle.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ClusterSecret {
@@ -302,7 +316,7 @@ impl fmt::Debug for ClusterSecret {
             .field("secret", &self.secret_id())
             // An API server URL is written like a repository URL and routinely carries userinfo
             // (`https://user:token@api.example.com:6443`), so it goes through the shared redaction
-            // helper here too (finding M-new-2): a `Debug` line lands in the controller's logs.
+            // helper here too (new-2): a `Debug` line lands in the controller's logs.
             .field("server", &self.server.as_deref().map(redact_repo_url))
             .field("ca_cert", &self.ca_cert.as_ref().map(|_| "<redacted>"))
             .field("auth", &self.auth)
@@ -520,7 +534,7 @@ impl ClusterSecret {
         };
         // The document is written by whoever can create a `Secret`, so it goes through the engine's
         // YAML budgets and alias-replay limits: a billion-laughs bomb here would expand on the
-        // watch task that observed it (finding M4). The refusal is content-free — a parser message
+        // watch task that observed it. The refusal is content-free — a parser message
         // can quote the line it choked on, and that line may be the token or the private key.
         let kubeconfig: Kubeconfig =
             ferriscd_engine::manifest::parse_document(&document).map_err(|err| {
@@ -746,7 +760,7 @@ impl ClusterError {
     /// Whether the failure is "this cluster is not registered (any more)".
     ///
     /// The cleanup path uses this to release the finalizer instead of wedging a deleted
-    /// `Application` in `Terminating` (finding C5).
+    /// `Application` in `Terminating`.
     #[must_use]
     pub fn is_not_found(&self) -> bool {
         matches!(self, Self::NotFound { .. })
@@ -755,9 +769,9 @@ impl ClusterError {
     /// Whether the failure is a **blank** destination cluster name — a spec typo, never a
     /// registration.
     ///
-    /// `serde(default)` already covers the omitted field (finding M11), so a blank
+    /// `serde(default)` already covers the omitted field, so a blank
     /// `spec.destination.cluster` is an authoring mistake: no `Secret` can ever register it. The
-    /// cleanup path treats it like a missing registration (finding M-new-1) — otherwise a deleted
+    /// cleanup path treats it like a missing registration (new-1) — otherwise a deleted
     /// `Application` with a blank destination would sit in `Terminating` forever, because
     /// [`Self::InvalidName`] is not [`Self::is_not_found`].
     #[must_use]
@@ -768,7 +782,7 @@ impl ClusterError {
     /// Whether the failure means "there is nothing to clean up with".
     ///
     /// Combines [`Self::is_not_found`] and [`Self::is_blank_cluster_name`]: both release the
-    /// finalizer with a warning instead of retaining it (findings C5, M-new-1).
+    /// finalizer with a warning instead of retaining it.
     #[must_use]
     pub fn blocks_cleanup(&self) -> bool {
         self.is_not_found() || self.is_blank_cluster_name()
@@ -887,7 +901,7 @@ impl ClusterHandle {
     /// Wraps a client, its discovery cache and its one shared connector.
     ///
     /// `base_connector` is the per-cluster [`ImpersonationPool`]: every impersonated identity on
-    /// this cluster is a middleware stack over that single HTTP/TLS connector (`T12.3`, trap T12).
+    /// this cluster is a middleware stack over that single HTTP/TLS connector.
     #[must_use]
     pub fn new(
         name: ClusterName,
@@ -965,7 +979,7 @@ impl ClusterHandle {
 pub trait ClusterHandleBuilder: Send + Sync + 'static {
     /// Builds the handle for `material`.
     ///
-    /// **Asynchronous on purpose** (finding H1). Building the handle means loading the CA bundle
+    /// **Asynchronous on purpose**. Building the handle means loading the CA bundle
     /// into a `rustls` certificate store and constructing a `kube::Client` — both blocking, and
     /// both driven by a `Secret` an operator can write. Doing that inline would stall a Tokio
     /// worker (and the watch loop, and every reconcile on it) for the duration of the file and
@@ -1000,7 +1014,7 @@ impl KubeClusterBuilder {
     /// The blocking half of [`ClusterHandleBuilder::build`]: TLS certificate loading and client
     /// construction.
     ///
-    /// Never call this from an async task (finding H1): [`ImpersonationPool::new`] loads the CA
+    /// Never call this from an async task: [`ImpersonationPool::new`] loads the CA
     /// bundle into a `rustls` certificate store and [`Client::try_from`] builds the tower stack.
     /// It is only ever reached through [`Self::offload`].
     fn build_blocking(
@@ -1009,7 +1023,7 @@ impl KubeClusterBuilder {
         secret: String,
         namespace: String,
     ) -> Result<ClusterHandle, ClusterError> {
-        // Finding H1's proof, recorded *inside* the blocking half: if a future change inlined this
+        // Proof recorded *inside* the blocking half: if a future change inlined this
         // function into `build`, the recorded thread would be the async worker's and the test below
         // fails. Recording it from the caller's side would prove nothing.
         #[cfg(test)]
@@ -1028,7 +1042,7 @@ impl KubeClusterBuilder {
     /// Runs `work` on a blocking worker, mapping a panicking worker to a redacted error.
     ///
     /// The single place this module moves blocking work off the async workers, so the registry
-    /// never stalls a Tokio worker while a certificate store is built (finding H1). When `work`
+    /// never stalls a Tokio worker while a certificate store is built. When `work`
     /// panics the join error is reported as a terminal [`ClusterError::Transport`]: a panic in the
     /// blocking pool must still leave the registry consistent, and must not take the controller
     /// down.
@@ -1070,7 +1084,7 @@ impl ClusterHandleBuilder for KubeClusterBuilder {
     }
 }
 
-/// One registered cluster as the `T19.3` `clusters` generator sees it.
+/// One registered cluster as the `clusters` generator sees it.
 ///
 /// Deliberately credential-free: the cluster name, the registration `Secret`'s **labels** (which is
 /// what a label selector matches), and the optional default namespace. No API server URL, token, CA
@@ -1096,7 +1110,7 @@ pub enum ClusterChange {
     Unchanged,
 }
 
-/// Bound on the cluster lifecycle broadcast channel (`T18.1`).
+/// Bound on the cluster lifecycle broadcast channel.
 ///
 /// Events are one per registration change, so the bound is generous for the common case but **not**
 /// a guarantee: a re-list (or a burst of `Secret` edits) that changes more than
@@ -1109,13 +1123,13 @@ pub enum ClusterChange {
 /// consumer is slow, and a subscriber that fell behind needs a fresh `names()` snapshot anyway.
 pub const CLUSTER_EVENT_CAPACITY: usize = 64;
 
-/// A change to the set of addressable clusters (`T18.1`).
+/// A change to the set of addressable clusters.
 ///
 /// Emitted by [`ClusterManager::subscribe`]'s channel, from **every** path that registers, rebuilds
 /// or forgets a cluster — including a revocation discovered by a completed re-list (`InitDone`),
 /// which is the only signal for a `Secret` that disappeared while the watch was reconnecting
-/// (finding `P13-H2`). The payload is the cluster name only: no `Secret`, no credential, and no
-/// `kube::Client` ever travels through it (trap T4).
+/// . The payload is the cluster name only: no `Secret`, no credential, and no
+/// `kube::Client` ever travels through it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClusterLifecycleEvent {
     /// The cluster became addressable (a registration `Secret` was observed).
@@ -1158,7 +1172,7 @@ impl ClusterLifecycleEvent {
 pub struct ClusterManager {
     handles: DashMap<ClusterName, Arc<ClusterHandle>>,
     materials: DashMap<ClusterName, ClusterSecret>,
-    /// `T19.3`: the registration `Secret`'s labels, keyed by cluster name. Kept beside (not inside)
+    /// The registration `Secret`'s labels, keyed by cluster name. Kept beside (not inside)
     /// [`ClusterSecret`] on purpose: a label edit must not change the parsed material, otherwise
     /// every label change would rebuild the connector.
     labels: DashMap<ClusterName, BTreeMap<String, String>>,
@@ -1168,7 +1182,7 @@ pub struct ClusterManager {
     builder: Arc<dyn ClusterHandleBuilder>,
     rebuilds: AtomicUsize,
     audit: Option<crate::audit::AuditLogger>,
-    /// `T18.1`: bounded lifecycle fan-out. Kept even with no subscribers, so a consumer that
+    /// Bounded lifecycle fan-out. Kept even with no subscribers, so a consumer that
     /// subscribes later sees every change from that point on (never a partially built channel).
     events: broadcast::Sender<ClusterLifecycleEvent>,
 }
@@ -1216,7 +1230,7 @@ impl ClusterManager {
         }
     }
 
-    /// Subscribes to [`ClusterLifecycleEvent`]s (`T18.1`).
+    /// Subscribes to [`ClusterLifecycleEvent`]s.
     ///
     /// The receiver is a **notification stream, not a snapshot**: it only reports changes that
     /// happen after the call, so a consumer must take its initial set from [`Self::names`] (plus
@@ -1295,7 +1309,7 @@ impl ClusterManager {
     }
 
     /// Attaches a compliance [`AuditLogger`](crate::audit::AuditLogger) for `cluster.registry`
-    /// lifecycle events (`T17.2`).
+    /// lifecycle events.
     #[must_use]
     pub fn with_audit(mut self, audit: crate::audit::AuditLogger) -> Self {
         self.audit = Some(audit);
@@ -1353,7 +1367,7 @@ impl ClusterManager {
         names
     }
 
-    /// The `T19.3` cluster-generator view: every registered cluster with its `Secret` labels.
+    /// The cluster-generator view: every registered cluster with its `Secret` labels.
     ///
     /// Sorted by cluster name and credential-free. `in-cluster` is deliberately absent: an
     /// `ApplicationSet` selects *registered* clusters (`ferriscd.io/secret-type=cluster`), and the
@@ -1422,7 +1436,7 @@ impl ClusterManager {
 
     /// Registers (or refreshes) the cluster a `Secret` defines.
     ///
-    /// Async because the handle's transport is built off the async workers (finding H1).
+    /// Async because the handle's transport is built off the async workers.
     ///
     /// # Errors
     ///
@@ -1432,7 +1446,7 @@ impl ClusterManager {
     pub async fn seed(&self, secret: &Secret) -> Result<ClusterChange, ClusterError> {
         let material = ClusterSecret::parse(secret, self.options)?;
         let name = material.name.clone();
-        // `T19.3`: the labels are what the `clusters` generator's selector matches. They are tracked
+        // The labels are what the `clusters` generator's selector matches. They are tracked
         // separately from the connection material so a label-only edit never rebuilds a connector —
         // but it *is* a registration change, so it must be published and re-selected.
         let labels: BTreeMap<String, String> = secret
@@ -1491,7 +1505,7 @@ impl ClusterManager {
         } else {
             ClusterChange::Added
         };
-        // `T18.1`: the broadcast mirrors `ClusterChange` exactly — an unchanged `Secret` publishes
+        // The broadcast mirrors `ClusterChange` exactly — an unchanged `Secret` publishes
         // nothing, so a re-list of a stable fleet never wakes a single subscriber.
         match change {
             ClusterChange::Added => {
@@ -1577,7 +1591,7 @@ impl ClusterManager {
 
     /// Drops both maps together.
     ///
-    /// The one place a registration stops existing, which is why the `T18.1` [`Removed`] event is
+    /// The one place a registration stops existing, which is why the [`Removed`] event is
     /// published here: every revocation path (`forget`, `forget_secret`, a renamed `Secret`, an
     /// unusable `Secret`, and the `InitDone` re-list sweep) goes through it, so no consumer can be
     /// left believing a revoked cluster is still addressable.
@@ -1601,7 +1615,7 @@ impl ClusterManager {
     ///
     /// A re-list (`[Init, InitApply…, InitDone]`) is a **complete snapshot**, and it is the only
     /// thing that can report a `Secret` which disappeared while the watch was reconnecting:
-    /// Kubernetes sends no `Delete` for anything that vanished during the gap (finding H2). The
+    /// Kubernetes sends no `Delete` for anything that vanished during the gap. The
     /// registry therefore records the `Secret` names it saw between `Init` and `InitDone`, and on
     /// `InitDone` forgets every registration whose `Secret` was not observed — a revoked cluster
     /// credential must not stay addressable just because its deletion was never delivered.
@@ -1615,7 +1629,7 @@ impl ClusterManager {
 
     /// Drives the registry from a `Secret` event stream until `stop` is cancelled, optionally
     /// signalling [`ControlPlaneReadiness::mark_clusters_seeded`](crate::ControlPlaneReadiness::mark_clusters_seeded)
-    /// once a bracketed initial list (`Init`..`InitDone`) completes (`T17.1`).
+    /// once a bracketed initial list (`Init`..`InitDone`) completes.
     pub async fn run_with_readiness(
         self: Arc<Self>,
         source: Arc<dyn ClusterSecretSource>,
@@ -1758,7 +1772,7 @@ impl ClusterSource for ClusterManager {
 ///
 /// Mirrors the four things a Kubernetes watch can say, including the re-list bracketing: a
 /// `[Init, Upsert…, InitDone]` sequence is a complete snapshot, and it is the only way the registry
-/// learns that a `Secret` disappeared while the watch was reconnecting (finding H2).
+/// learns that a `Secret` disappeared while the watch was reconnecting.
 #[derive(Clone)]
 pub enum ClusterSecretEvent {
     /// A (re-)list is starting: the [`Self::Upsert`] events that follow are a complete snapshot.
@@ -1859,7 +1873,7 @@ impl ClusterSecretSource for SecretClusterSource {
                     Ok(watcher::Event::Delete(secret)) => {
                         Some(Ok(ClusterSecretEvent::Deleted(secret.name_any())))
                     }
-                    // The re-list bracketing is forwarded, never swallowed (finding H2): a
+                    // The re-list bracketing is forwarded, never swallowed: a
                     // `Secret` deleted while the watch was reconnecting produces no `Delete`, so
                     // `InitDone` is the only signal that the registry must re-derive its set.
                     Ok(watcher::Event::Init) => Some(Ok(ClusterSecretEvent::Init)),
@@ -1900,7 +1914,7 @@ fn parse_bool(value: &str) -> Option<bool> {
 /// The value is echoed only through [`redact_repo_url`]: an API server URL is written like a
 /// repository URL and routinely carries userinfo (`https://user:token@api.example.com:6443`), so
 /// quoting it verbatim would put a credential in `/status` and in the controller's logs
-/// (finding M11).
+/// .
 fn validate_server(
     context: &SecretContext<'_>,
     server: &str,
@@ -1909,7 +1923,7 @@ fn validate_server(
     validate_server_url(context, &format!("the {KEY_SERVER:?} key"), server, options)
 }
 
-/// The **one** rule every API server URL goes through, whichever key carried it (finding H3).
+/// The **one** rule every API server URL goes through, whichever key carried it.
 ///
 /// `kube::Config::try_from` happily accepts a plaintext `http://` server, so validating only the
 /// explicit `server` key would let a `Secret` author force plaintext credentials — and manifests —
@@ -1976,7 +1990,7 @@ fn validate_kubeconfig(
         let Some(cluster) = &named.cluster else {
             continue;
         };
-        // Finding H3: the API server URL inside a kubeconfig goes through the *same* rule as the
+        // The API server URL inside a kubeconfig goes through the *same* rule as the
         // explicit `server` key. `kube::Config::try_from` accepts `http://`, so skipping this would
         // let a `Secret` author opt into plaintext credentials without the local-dev flag.
         if let Some(server) = &cluster.server {
@@ -2090,7 +2104,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-/// The threads the blocking half of a build ran on (a test-only seam, finding H1).
+/// The threads the blocking half of a build ran on (a test-only seam).
 ///
 /// A `Vec` rather than a slot: the workspace's tests run in parallel, so a second builder recording
 /// at the same time must not overwrite the observation the assertion is about.
@@ -2098,7 +2112,7 @@ fn base64_encode(bytes: &[u8]) -> String {
 static BLOCKING_THREADS: std::sync::Mutex<Vec<std::thread::ThreadId>> =
     std::sync::Mutex::new(Vec::new());
 
-/// Records the current thread as a thread the blocking half ran on (test-only, finding H1).
+/// Records the current thread as a thread the blocking half ran on (test-only).
 #[cfg(test)]
 fn record_blocking_thread() {
     let mut threads = BLOCKING_THREADS
@@ -2217,7 +2231,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         builds: AtomicUsize,
         fail: AtomicBool,
         /// Yields once before answering, so "the registry awaits the builder's future" is
-        /// observable rather than implied (finding H1).
+        /// observable rather than implied.
         yields: AtomicUsize,
     }
 
@@ -2272,7 +2286,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         assert!(!parsed.insecure_skip_tls_verify());
         assert_eq!(parsed.secret_id(), "ferriscd-system/workload");
 
-        // Trap T4: the token never appears in Debug; only the auth *kind* is printed.
+        // The token never appears in Debug; only the auth *kind* is printed.
         let rendered = format!("{parsed:?}");
         assert!(!rendered.contains(TOKEN), "{rendered}");
         assert!(rendered.contains("BearerToken(<redacted>)"), "{rendered}");
@@ -2317,7 +2331,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         assert!(err.to_string().contains(KEY_TLS_CRT), "{err}");
     }
 
-    /// **Trap guard:** TLS verification is the default, and skipping it needs the explicit opt-in.
+    /// TLS verification is the default, and skipping it needs the explicit opt-in.
     #[tokio::test]
     async fn insecure_skip_tls_verify_is_rejected_without_the_local_dev_opt_in() {
         let insecure = with_data(
@@ -2365,7 +2379,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Finding H3:** a kubeconfig's `clusters[].cluster.server` goes through exactly the same rule
+    /// A kubeconfig's `clusters[].cluster.server` goes through exactly the same rule
     /// as the plain `server` key. `kube::Config::try_from` accepts `http://`, so validating only the
     /// explicit key would let a `Secret` author force plaintext credentials — and manifests —
     /// without the `--allow-insecure-cluster-tls` opt-in.
@@ -2538,7 +2552,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
                 "auth-provider",
                 "apiVersion: v1\nkind: Config\ncurrent-context: c\nclusters:\n- name: c\n  cluster:\n    server: https://workload:6443\ncontexts:\n- name: c\n  context:\n    cluster: c\n    user: u\nusers:\n- name: u\n  user:\n    auth-provider:\n      name: gcp\n",
             ),
-            // Finding M1: the four field kinds that were refused in code but never pinned by a
+            // The four field kinds that were refused in code but never pinned by a
             // test. Each one is a path to "the `Secret` writer chooses where the controller's
             // traffic goes or what it reads".
             (
@@ -2575,7 +2589,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
             );
         }
 
-        // `as-groups` alone is refused too (FerrisCD owns impersonation, `T12.3`).
+        // `as-groups` alone is refused too (FerrisCD owns impersonation).
         let as_groups = secret(
             "workload",
             &[(
@@ -2599,7 +2613,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
         let parsed = parse(&material).expect("a static-token kubeconfig must parse");
         assert_eq!(parsed.auth_kind(), "kubeconfig");
-        // Finding M1: the client configuration never carries a proxy, not even one the ambient
+        // The client configuration never carries a proxy, not even one the ambient
         // environment (`HTTPS_PROXY`) or the kubeconfig might suggest — cluster traffic is direct.
         assert!(
             parsed
@@ -2650,7 +2664,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Finding M4:** the kubeconfig is written by whoever can create the `Secret`, so it goes
+    /// The kubeconfig is written by whoever can create the `Secret`, so it goes
     /// through the same YAML budgets and alias-replay limits a rendered manifest does. A bomb here
     /// would otherwise expand on the watch task that observed it.
     #[tokio::test]
@@ -2669,7 +2683,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Finding M11:** an API server URL is written like a repository URL and routinely carries
+    /// An API server URL is written like a repository URL and routinely carries
     /// userinfo, so no refusal — and no log line — may echo it verbatim.
     #[tokio::test]
     async fn a_server_url_with_userinfo_is_redacted_in_every_refusal() {
@@ -2702,7 +2716,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
             "{err}"
         );
 
-        // Finding M-new-2: an *accepted* server with userinfo lands in `Debug` too (a `Secret` is
+        // new-2: an *accepted* server with userinfo lands in `Debug` too (a `Secret` is
         // logged when it is seeded), so the parsed material is redacted the same way.
         let material = with_data(
             token_secret("workload"),
@@ -2747,7 +2761,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         ));
     }
 
-    /// **Trap guard:** an unregistered cluster is a terminal error naming what to register.
+    /// An unregistered cluster is a terminal error naming what to register.
     #[tokio::test]
     async fn an_unregistered_cluster_is_a_terminal_not_found() {
         let manager = manager(Arc::new(FakeBuilder::default()));
@@ -2841,7 +2855,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         assert_eq!(manager.rebuilds(), 0);
     }
 
-    /// **Finding H1:** the blocking half of a build runs on a blocking worker, never on the async
+    /// The blocking half of a build runs on a blocking worker, never on the async
     /// worker that observed the `Secret`. Loading a CA bundle into a `rustls` store stalls whatever
     /// thread it runs on, and that thread also drives the watch loop and every queued reconcile.
     #[tokio::test(flavor = "current_thread")]
@@ -2860,7 +2874,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Finding H1 (the seam):** the registry awaits the builder's future instead of calling a
+    /// The registry awaits the builder's future instead of calling a
     /// blocking `build`, and the production builder really produces a handle through that seam.
     #[tokio::test]
     async fn seeding_awaits_the_builders_future_and_the_production_builder_builds_a_handle() {
@@ -2892,7 +2906,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Finding H1 (the proof):** the production builder's blocking half really runs on a blocking
+    /// The production builder's blocking half really runs on a blocking
     /// worker. The thread is recorded *inside* `build_blocking`, so inlining it into `build` later —
     /// the regression this guards — would run it on the current-thread runtime's own thread and fail
     /// here.
@@ -2922,7 +2936,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
         assert!(
             !threads.contains(&caller),
-            "the blocking half of a cluster build must not run on the async worker (finding H1)"
+            "the blocking half of a cluster build must not run on the async worker"
         );
     }
 
@@ -2930,7 +2944,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
     // The watch seam (no cluster needed)
     // -----------------------------------------------------------------
 
-    /// **`T19.3`:** the `clusters` generator's view is sorted, credential-free, and tracks the
+    /// The `clusters` generator's view is sorted, credential-free, and tracks the
     /// registration `Secret`'s **labels** — including a label-only edit, which must publish a
     /// `Rebuilt` event (a selector result changed) without rebuilding the connector.
     #[tokio::test]
@@ -3119,7 +3133,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         assert!(manager.get("workload").is_err());
     }
 
-    /// **Finding H2:** a `Secret` deleted while the watch was reconnecting produces **no**
+    /// A `Secret` deleted while the watch was reconnecting produces **no**
     /// `Delete`, so a completed re-list is what has to revoke it. A registration that survives that
     /// gap stays addressable with a credential the operator already deleted.
     ///
@@ -3221,7 +3235,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Trap guard:** a `Secret` that becomes unusable invalidates the previous handle instead of
+    /// A `Secret` that becomes unusable invalidates the previous handle instead of
     /// leaving an `Application` deploying with credentials the operator already revoked.
     #[tokio::test]
     async fn an_unusable_secret_invalidates_the_previous_registration() {
@@ -3378,7 +3392,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         assert!(!rendered.contains("not-a-real-key"), "{rendered}");
     }
 
-    /// **`T17.2`:** `ClusterManager` emits secret-free `cluster.registry` audit events on Added,
+    /// `ClusterManager` emits secret-free `cluster.registry` audit events on Added,
     /// Rebuilt, Removed (including re-list omission), and Rejected cluster secrets.
     #[tokio::test]
     async fn cluster_registry_lifecycle_emits_secret_free_audit_events() {
@@ -3444,7 +3458,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
     }
 
     // -----------------------------------------------------------------
-    // `T18.1`: the lifecycle broadcast
+    // The lifecycle broadcast
     // -----------------------------------------------------------------
 
     /// Every registration change is broadcast exactly once, and an unchanged `Secret` publishes
@@ -3513,7 +3527,7 @@ VvvhRCE9YVNC/nP/0IrzmyUJjadxsSjY9K50kjOxukR8diF5fBhlpWz5n11sh+Sw
         );
     }
 
-    /// **Finding `P13-H2`:** a `Secret` deleted while the watch was reconnecting produces no
+    /// A `Secret` deleted while the watch was reconnecting produces no
     /// `Delete`, so only the completed re-list revokes it — and that revocation has to reach
     /// subscribers, or a consumer keeps watching a cluster whose credentials were deleted.
     #[tokio::test]
