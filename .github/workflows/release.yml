@@ -245,6 +245,14 @@ jobs:
             cat "ferriscd-${VERSION}.tgz.sha256"
           )
 
+      - name: Log in to GitHub Container Registry
+        if: needs.metadata.outputs.should_push == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Push Helm chart to GHCR OCI registry
         id: push-helm
         if: needs.metadata.outputs.should_push == 'true'
