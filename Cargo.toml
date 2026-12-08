@@ -52,7 +52,7 @@ subtle = "2"
 # evaluation independent of the host's `/usr/share/zoneinfo`, which `debian:bookworm-slim` does not
 # ship. Enabling the feature adds no package: `jiff-tzdb` and `jiff-static` are already in
 # `Cargo.lock`.
-jiff = { version = "0.2", default-features = false, features = [
+jiff = { version = "1.1", default-features = false, features = [
     "std",
     "tzdb-bundle-always",
 ] }
