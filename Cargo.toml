@@ -128,7 +128,7 @@ serde_json = "1"
 serde-saphyr = "2.2"
 # SHA-256 of OCI manifests and layers, compared against the immutable
 # `sha256:<64-hex>` digest before any byte is extracted or handed to a renderer.
-sha2 = "0.10"
+sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["full"] }
