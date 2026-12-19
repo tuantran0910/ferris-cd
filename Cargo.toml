@@ -65,7 +65,7 @@ ring = "0.17"
 tower = { version = "0.5", features = ["retry", "util"] }
 # `utoipa` generates the OpenAPI 3.1 contract `GET /api/v1/openapi.json` serves and
 # `docs/api/openapi.json` freezes; the TypeScript web UI is typed from it.
-utoipa = "5"
+utoipa = "6"
 gix = { version = "0.90", default-features = false, features = [
     "sha1",
     "max-performance",
